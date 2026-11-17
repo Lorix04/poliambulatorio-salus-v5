@@ -1,0 +1,147 @@
+"""Scoped, metadata-only projections used by governance and administration UI."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session as DbSession
+
+from app.v2.authorization.service import Principal
+from app.v2.clinical.models import CareRelationship
+from app.v2.clinical.care_relationships import relationship_scope
+from app.v2.identity.api import _db, authenticated_session
+from app.v2.identity.models import Role
+from app.v2.identity.service import AuthenticatedSession, STAFF_ROLE_CODES
+from app.v2.organization.models import (
+    HealthcareService,
+    Location,
+    Organization,
+    Patient,
+    Practitioner,
+    PractitionerRole,
+    PractitionerService,
+    ProfessionalCredential,
+    Room,
+    Specialty,
+    StaffMember,
+)
+from app.v2.privacy.models import PrivacyNoticeVersion
+from app.v2.scheduling.read import AvailabilityRulePage, AvailabilityRuleQuery, read_availability_rules
+from app.v2.shared.pagination import page_response
+
+
+router = APIRouter(prefix="/api/v2", tags=["Governance V2"])
+
+
+def _require(request: Request, db: DbSession, authenticated: AuthenticatedSession, permission: str) -> Principal:
+    return request.app.state.authorization_service.require(
+        db, authenticated, permission, request_id=request.headers.get("X-Request-ID")
+    )
+
+
+def _paged(request: Request, db: DbSession, statement, mapper, page: int, page_size: int, order_by):
+    total = db.scalar(select(func.count()).select_from(statement.order_by(None).subquery())) or 0
+    rows = db.execute(statement.order_by(*order_by).offset((page - 1) * page_size).limit(page_size)).all()
+    return page_response(request, [mapper(row) for row in rows], page=page, page_size=page_size, total=total)
+
+
+@router.get("/governance/availability-rules", response_model=AvailabilityRulePage)
+def availability_rule_projection(
+    request: Request,
+    response: Response,
+    filters: Annotated[AvailabilityRuleQuery, Query()],
+    db: DbSession = Depends(_db),
+    authenticated: AuthenticatedSession = Depends(authenticated_session),
+) -> dict[str, object]:
+    principal = _require(request, db, authenticated, "organization.manage")
+    response.headers["Cache-Control"] = "no-store"
+    return read_availability_rules(db, principal, request, filters, request.app.state.settings.organization_timezone)
+
+
+@router.get("/governance/organization")
+def organization_projection(request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _require(request, db, authenticated, "organization.read")
+    row = db.get(Organization, principal.organization_id) if principal.organization_id else None
+    return {"data": None if row is None else {"public_id": str(row.public_id), "code": row.code, "name": row.name, "status": row.status, "version": row.version}}
+
+
+@router.get("/governance/locations")
+def locations_projection(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _require(request, db, authenticated, "organization.read")
+    statement = select(Location).where(Location.organization_id == principal.organization_id)
+    if principal.location_id is not None:
+        statement = statement.where(Location.id == principal.location_id)
+    return _paged(request, db, statement, lambda result: {"public_id": str(result[0].public_id), "code": result[0].code, "name": result[0].name, "address": result[0].address, "status": result[0].status, "version": result[0].version}, page, page_size, (Location.code, Location.public_id))
+
+
+@router.get("/governance/rooms")
+def rooms_projection(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _require(request, db, authenticated, "organization.read")
+    statement = select(Room, Location).join(Location, Location.id == Room.location_id).where(Location.organization_id == principal.organization_id)
+    if principal.location_id is not None:
+        statement = statement.where(Location.id == principal.location_id)
+    return _paged(request, db, statement, lambda result: {"public_id": str(result[0].public_id), "code": result[0].code, "name": result[0].name, "room_type": result[0].room_type, "capacity": result[0].capacity, "status": result[0].status, "location_name": result[1].name, "version": result[0].version}, page, page_size, (Location.name, Room.code, Room.public_id))
+
+
+@router.get("/governance/services")
+def services_projection(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), q: str | None = Query(None, max_length=160), specialty: str | None = Query(None, max_length=160), status: str | None = Query(None, pattern="^(ACTIVE|INACTIVE)$"), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _require(request, db, authenticated, "catalog.manage")
+    statement = select(HealthcareService, Specialty).join(Specialty, Specialty.id == HealthcareService.specialty_id).where(HealthcareService.organization_id == principal.organization_id)
+    if q and q.strip():
+        statement = statement.where(HealthcareService.name.ilike(f"%{q.strip()}%"))
+    if specialty:
+        statement = statement.where(Specialty.name == specialty)
+    if status:
+        statement = statement.where(HealthcareService.status == status)
+    return _paged(request, db, statement, lambda result: {"public_id": str(result[0].public_id), "code": result[0].code, "name": result[0].name, "specialty": result[1].name, "duration_minutes": result[0].duration_minutes, "price_amount": str(result[0].price_amount) if result[0].price_amount is not None else None, "price_currency": result[0].price_currency, "status": result[0].status, "version": result[0].version}, page, page_size, (HealthcareService.code, HealthcareService.public_id))
+
+
+def _practitioner_data(db: DbSession, practitioner: Practitioner, staff: StaffMember) -> dict[str, object]:
+    credentials = db.scalars(select(ProfessionalCredential).where(ProfessionalCredential.practitioner_id == practitioner.id).order_by(ProfessionalCredential.valid_until.desc())).all()
+    roles = db.execute(select(PractitionerRole, Specialty, Location).outerjoin(Specialty, Specialty.id == PractitionerRole.specialty_id).outerjoin(Location, Location.id == PractitionerRole.location_id).where(PractitionerRole.practitioner_id == practitioner.id).order_by(PractitionerRole.created_at.desc())).all()
+    services = db.execute(select(PractitionerService, HealthcareService, Location).join(HealthcareService, HealthcareService.id == PractitionerService.healthcare_service_id).outerjoin(Location, Location.id == PractitionerService.location_id).where(PractitionerService.practitioner_id == practitioner.id).order_by(HealthcareService.name)).all()
+    return {
+        "public_id": str(practitioner.public_id), "staff_public_id": str(staff.public_id),
+        "display_name": f"{staff.first_name} {staff.last_name}", "employee_code": staff.employee_code,
+        "status": practitioner.status, "staff_status": staff.status,
+        "registration_scheme": practitioner.registration_scheme, "registration_number": practitioner.registration_number,
+        "credentials": [{"issuer": item.issuer, "credential_number": item.credential_number, "valid_from": item.valid_from.isoformat(), "valid_until": item.valid_until.isoformat(), "status": item.status, "verified": item.verified_at is not None} for item in credentials],
+        "roles": [{"code": role.code, "specialty": specialty.name if specialty else None, "location": location.name if location else None, "status": role.status, "valid_until": role.valid_until.isoformat() if role.valid_until else None} for role, specialty, location in roles],
+        "services": [{"name": service.name, "location": location.name if location else None, "status": assignment.status, "valid_until": assignment.valid_until.isoformat() if assignment.valid_until else None} for assignment, service, location in services],
+    }
+
+
+@router.get("/governance/practitioners")
+def practitioners_projection(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _require(request, db, authenticated, "staff.read")
+    statement = select(Practitioner, StaffMember).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(StaffMember.organization_id == principal.organization_id)
+    return _paged(request, db, statement, lambda result: _practitioner_data(db, result[0], result[1]), page, page_size, (StaffMember.last_name, StaffMember.first_name, Practitioner.public_id))
+
+
+@router.get("/governance/privacy-notices")
+def privacy_notices_projection(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _require(request, db, authenticated, "privacy.notice.manage")
+    statement = select(PrivacyNoticeVersion).where(PrivacyNoticeVersion.organization_id == principal.organization_id)
+    return _paged(request, db, statement, lambda result: {"public_id": str(result[0].public_id), "version_code": result[0].version_code, "title": result[0].title, "body": result[0].body, "status": result[0].status, "published_at": result[0].published_at.isoformat() if result[0].published_at else None, "retired_at": result[0].retired_at.isoformat() if result[0].retired_at else None, "version": result[0].version}, page, page_size, (PrivacyNoticeVersion.created_at.desc(), PrivacyNoticeVersion.public_id))
+
+
+@router.get("/governance/care-relationships")
+def care_relationships_projection(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _require(request, db, authenticated, "care_relationship.manage")
+    statement = select(CareRelationship, Patient, Practitioner, StaffMember, Location).outerjoin(Location, Location.id == CareRelationship.location_id).join(Patient, Patient.id == CareRelationship.patient_id).join(Practitioner, Practitioner.id == CareRelationship.practitioner_id).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(relationship_scope(principal.organization_id, principal.location_id))
+    return _paged(request, db, statement, lambda result: {"public_id": str(result[0].public_id), "patient": {"public_id": str(result[1].public_id), "display_name": f"{result[1].first_name} {result[1].last_name}", "date_of_birth": result[1].date_of_birth.isoformat()}, "practitioner": {"public_id": str(result[2].public_id), "display_name": f"{result[3].first_name} {result[3].last_name}"}, "scope": result[0].scope, "scope_level": result[0].scope_level, "location_public_id": str(result[4].public_id) if result[4] else None, "source": result[0].source, "status": result[0].status, "valid_from": result[0].valid_from.isoformat(), "valid_until": result[0].valid_until.isoformat() if result[0].valid_until else None, "version": result[0].version}, page, page_size, (CareRelationship.created_at.desc(), CareRelationship.public_id))
+
+
+@router.get("/admin/provisioning-options")
+def provisioning_options(request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _require(request, db, authenticated, "identity.user.manage")
+    organizations = db.scalars(select(Organization).where(Organization.status == "ACTIVE").order_by(Organization.name)).all()
+    organization_ids = [row.id for row in organizations]
+    locations = db.scalars(select(Location).where(Location.organization_id.in_(organization_ids), Location.status == "ACTIVE").order_by(Location.name)).all() if organization_ids else []
+    roles = db.scalars(select(Role).where(Role.code.in_(STAFF_ROLE_CODES), Role.active.is_(True)).order_by(Role.display_name)).all()
+    if principal.organization_id is not None:
+        organizations = [row for row in organizations if row.id == principal.organization_id]
+        locations = [row for row in locations if row.organization_id == principal.organization_id and (principal.location_id is None or row.id == principal.location_id)]
+    return {"data": {"organizations": [{"public_id": str(row.public_id), "name": row.name} for row in organizations], "locations": [{"public_id": str(row.public_id), "organization_public_id": str(next(org.public_id for org in organizations if org.id == row.organization_id)), "name": row.name} for row in locations], "roles": [{"code": row.code, "display_name": row.display_name} for row in roles]}}

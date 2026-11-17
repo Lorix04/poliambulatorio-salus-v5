@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "phase": "F47",
+  "manifest_sha256": "98e053183526e4c6af5b98d4a38eda515fae2575bb093858fd6b4a833567f784",
+  "reviewer": {
+    "name": "",
+    "reviewed_at": "",
+    "human_confirmation": false
+  },
+  "environment": {
+    "runtime_kind": "docker-compose",
+    "base_url": "",
+    "commit_sha": "",
+    "browser": "",
+    "os": "",
+    "synthetic_data": true
+  },
+  "roles": [
+    {
+      "role_code": "PATIENT",
+      "account_alias": "synthetic-patient",
+      "checks": [
+        {
+          "id": "PATIENT-01",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "patient/01-landing-desktop.png",
+            "patient/01-landing-mobile.png"
+          ]
+        },
+        {
+          "id": "PATIENT-02",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "patient/02-forced-browsing.png"
+          ]
+        },
+        {
+          "id": "PATIENT-03",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "patient/03-own-scope.txt"
+          ]
+        },
+        {
+          "id": "PATIENT-04",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "patient/04-post-logout.png"
+          ]
+        }
+      ]
+    },
+    {
+      "role_code": "RECEPTION",
+      "account_alias": "synthetic-reception",
+      "checks": [
+        {
+          "id": "RECEPTION-01",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "reception/01-landing-desktop.png",
+            "reception/01-landing-mobile.png"
+          ]
+        },
+        {
+          "id": "RECEPTION-02",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "reception/02-forced-browsing.png"
+          ]
+        },
+        {
+          "id": "RECEPTION-03",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "reception/03-clinical-deny.txt"
+          ]
+        },
+        {
+          "id": "RECEPTION-04",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "reception/04-post-logout.png"
+          ]
+        }
+      ]
+    },
+    {
+      "role_code": "DOCTOR",
+      "account_alias": "synthetic-doctor",
+      "checks": [
+        {
+          "id": "DOCTOR-01",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "doctor/01-landing-desktop.png",
+            "doctor/01-landing-mobile.png"
+          ]
+        },
+        {
+          "id": "DOCTOR-02",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "doctor/02-forced-browsing.png"
+          ]
+        },
+        {
+          "id": "DOCTOR-03",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "doctor/03-relationship-boundary.txt"
+          ]
+        },
+        {
+          "id": "DOCTOR-04",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "doctor/04-post-logout.png"
+          ]
+        }
+      ]
+    },
+    {
+      "role_code": "NURSE",
+      "account_alias": "synthetic-nurse",
+      "checks": [
+        {
+          "id": "NURSE-01",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "nurse/01-landing-desktop.png",
+            "nurse/01-landing-mobile.png"
+          ]
+        },
+        {
+          "id": "NURSE-02",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "nurse/02-forced-browsing.png"
+          ]
+        },
+        {
+          "id": "NURSE-03",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "nurse/03-assignment-boundary.txt"
+          ]
+        },
+        {
+          "id": "NURSE-04",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "nurse/04-post-logout.png"
+          ]
+        }
+      ]
+    },
+    {
+      "role_code": "HEALTH_MANAGER",
+      "account_alias": "synthetic-health-manager",
+      "checks": [
+        {
+          "id": "HEALTH_MANAGER-01",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "health-manager/01-landing-desktop.png",
+            "health-manager/01-landing-mobile.png"
+          ]
+        },
+        {
+          "id": "HEALTH_MANAGER-02",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "health-manager/02-forced-browsing.png"
+          ]
+        },
+        {
+          "id": "HEALTH_MANAGER-03",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "health-manager/03-governance-boundary.txt"
+          ]
+        },
+        {
+          "id": "HEALTH_MANAGER-04",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "health-manager/04-post-logout.png"
+          ]
+        }
+      ]
+    },
+    {
+      "role_code": "AUDITOR",
+      "account_alias": "synthetic-auditor",
+      "checks": [
+        {
+          "id": "AUDITOR-01",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "auditor/01-landing-desktop.png",
+            "auditor/01-landing-mobile.png"
+          ]
+        },
+        {
+          "id": "AUDITOR-02",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "auditor/02-forced-browsing.png"
+          ]
+        },
+        {
+          "id": "AUDITOR-03",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "auditor/03-metadata-boundary.txt"
+          ]
+        },
+        {
+          "id": "AUDITOR-04",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "auditor/04-post-logout.png"
+          ]
+        }
+      ]
+    },
+    {
+      "role_code": "SYSADMIN",
+      "account_alias": "synthetic-sysadmin",
+      "checks": [
+        {
+          "id": "SYSADMIN-01",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "sysadmin/01-landing-desktop.png",
+            "sysadmin/01-landing-mobile.png"
+          ]
+        },
+        {
+          "id": "SYSADMIN-02",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "sysadmin/02-forced-browsing.png"
+          ]
+        },
+        {
+          "id": "SYSADMIN-03",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "sysadmin/03-no-clinical.txt"
+          ]
+        },
+        {
+          "id": "SYSADMIN-04",
+          "status": "PENDING",
+          "notes": "",
+          "evidence": [
+            "sysadmin/04-post-logout.png"
+          ]
+        }
+      ]
+    }
+  ],
+  "findings": []
+}

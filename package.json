@@ -1,0 +1,15 @@
+{
+  "name": "poliambulatorio-salus-frontend-tools",
+  "private": true,
+  "version": "2.0.0-rc2",
+  "description": "Build-time tooling for the Salus V2 frontend. The browser runtime remains Vanilla JS/ES Modules.",
+  "scripts": {
+    "build:css": "node scripts/build_css.mjs",
+    "watch:css": "node scripts/build_css.mjs --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "postcss": "8.5.33",
+    "tailwindcss": "4.3.5"
+  }
+}

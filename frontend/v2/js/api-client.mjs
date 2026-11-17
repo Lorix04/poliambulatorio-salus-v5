@@ -1,0 +1,200 @@
+export class ApiError extends Error {
+  constructor(status, payload) {
+    super(payload?.message ?? "Request failed");
+    this.status = status;
+    this.code = payload?.code ?? "UNKNOWN_ERROR";
+    this.details = payload?.details ?? {};
+  }
+}
+
+export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorized = () => {}, routeSignal }) {
+  const requestSignal = () => {
+    const timeout = globalThis.AbortSignal?.timeout?.(15000);
+    return routeSignal && timeout && globalThis.AbortSignal?.any ? AbortSignal.any([routeSignal, timeout]) : routeSignal ?? timeout;
+  };
+  async function request(path, {
+    method = "GET", body, authenticated = false, extraHeaders = {}, unwrap = true,
+  } = {}) {
+    const headers = { Accept: "application/json", ...extraHeaders };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (authenticated && method !== "GET") {
+      const csrf = getCsrfToken();
+      if (!csrf) throw new Error("Missing in-memory CSRF token");
+      headers["X-CSRF-Token"] = csrf;
+    }
+    const signal = requestSignal();
+    const response = await fetchImpl(path, {
+      method,
+      headers,
+      credentials: "include",
+      cache: "no-store",
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    });
+    const payload = response.status === 204 ? null : await response.json();
+    // Some transports finish parsing despite cancellation. Never publish stale data.
+    signal?.throwIfAborted();
+    if (!response.ok) {
+      if (response.status === 401 && !path.startsWith("/api/v2/auth/")) onUnauthorized();
+      throw new ApiError(response.status, payload);
+    }
+    if (!unwrap) return { payload, headers: response.headers };
+    return payload?.data ?? null;
+  }
+
+  const query = (values) => new URLSearchParams(
+    Object.entries(values).filter(([, value]) => value !== undefined && value !== null),
+  ).toString();
+
+  return {
+    setRouteSignal: (signal) => { routeSignal = signal; },
+    forRoute: (signal) => createApiClient({ fetchImpl, getCsrfToken, onUnauthorized, routeSignal: signal }),
+    getCurrentPrivacyNotice: () => request("/api/v2/privacy/notices/current"),
+    listOwnConsents: (page = 1, pageSize = 25) => request(`/api/v2/patients/me/consents?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listOwnAccessLog: (page = 1, pageSize = 25) => request(`/api/v2/patients/me/access-log?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listAuditEvents: (values = {}) => request(`/api/v2/audit-events?${query(values)}`, { unwrap: false }),
+    exportAuditEvents: (body) => request("/api/v2/audit-exports", { method: "POST", body, authenticated: true }),
+    listNotifications: (values = {}) => request(`/api/v2/notifications?${query(values)}`, { unwrap: false }),
+    markNotificationRead: (id, etag) => request(`/api/v2/notifications/${id}/read`, {
+      method: "POST", authenticated: true, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    listReports: (page = 1, pageSize = 25, encounterPublicId = null) => request(`/api/v2/reports?${query({ page, page_size: pageSize, encounter_public_id: encounterPublicId })}`, { unwrap: false }),
+    getReport: (id) => request(`/api/v2/reports/${id}`, { unwrap: false }),
+    createReport: (encounter, body) => request(`/api/v2/encounters/${encounter}/reports`, { method:"POST", body, authenticated:true, unwrap:false }),
+    changeReport: (id, action, body, etag) => request(`/api/v2/reports/${id}/${action}`, { method:action === "draft" ? "PATCH" : "POST", body, authenticated:true, unwrap:false, extraHeaders:{"If-Match":etag} }),
+    async uploadDocument(form) {
+      const signal = requestSignal();
+      const response = await fetchImpl("/api/v2/documents", { method:"POST", credentials:"include", cache:"no-store", headers:{"X-CSRF-Token":getCsrfToken()}, body:form, signal });
+      const payload = await response.json();
+      signal?.throwIfAborted();
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok) throw new ApiError(response.status, payload);
+      return payload.data;
+    },
+    async downloadDocument(id) {
+      const signal = requestSignal();
+      const response = await fetchImpl(`/api/v2/documents/${id}/content`, { credentials:"include", cache:"no-store", signal });
+      signal?.throwIfAborted();
+      if (response.status === 401) onUnauthorized();
+      if (!response.ok) throw new ApiError(response.status, await response.json());
+      const blob = await response.blob();
+      signal?.throwIfAborted();
+      return blob;
+    },
+    login: (payload) => request("/api/v2/auth/login", { method: "POST", body: payload }),
+    restore: () => request("/api/v2/auth/session"),
+    logout: () => request("/api/v2/auth/logout", { method: "POST", authenticated: true }),
+    activate: (token, newPassword) => request("/api/v2/auth/invitations/activate", {
+      method: "POST", body: { token, new_password: newPassword },
+    }),
+    recover: (email) => request("/api/v2/auth/password-recovery", {
+      method: "POST", body: { email },
+    }),
+    resetPassword: (token, newPassword) => request("/api/v2/auth/password-reset", {
+      method: "POST", body: { token, new_password: newPassword },
+    }),
+    searchAvailability: (values) => request(`/api/v2/availability?${query(values)}`, { unwrap: false }),
+    listServices: (page = 1, pageSize = 100) => request(`/api/v2/services?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listLocations: (page = 1, pageSize = 100) => request(`/api/v2/locations?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listPractitioners: (page = 1, pageSize = 100) => request(`/api/v2/practitioners?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listSpecialties: (page = 1, pageSize = 25) => request(`/api/v2/specialties?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listStaff: (page = 1, pageSize = 25) => request(`/api/v2/staff?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    firstAvailable: (values) => request(`/api/v2/availability/first?${query(values)}`),
+    listAppointments: (values = {}) => request(`/api/v2/appointments?${query(values)}`, { unwrap: false }),
+    listReceptionAgenda: (values = {}) => request(`/api/v2/appointments/agenda?${query(values)}`, { unwrap: false }),
+    getAppointment: (publicId) => request(`/api/v2/appointments/${publicId}`, { unwrap: false }),
+    createAppointment: (body, idempotencyKey) => request("/api/v2/appointments", {
+      method: "POST", authenticated: true, body, unwrap: false,
+      extraHeaders: { "Idempotency-Key": idempotencyKey },
+    }),
+    rescheduleAppointment: (publicId, body, etag) => request(`/api/v2/appointments/${publicId}/reschedule`, {
+      method: "POST", authenticated: true, body, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    cancelAppointment: (publicId, reasonCode, etag) => request(`/api/v2/appointments/${publicId}/cancel`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    markNoShow: (publicId, reasonCode, etag) => request(`/api/v2/appointments/${publicId}/no-show`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    checkInAppointment: (publicId, etag) => request(`/api/v2/appointments/${publicId}/check-in`, {
+      method: "POST", authenticated: true, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    listEncounters: (page = 1, pageSize = 25) => request(`/api/v2/encounters?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    getEncounter: (publicId) => request(`/api/v2/encounters/${publicId}`, { unwrap: false }),
+    listNurseOptions: (id, page, pageSize) => request(`/api/v2/encounters/${id}/participant-options?${query({ page, page_size: pageSize })}`, { unwrap: false }),
+    listNurseAssignments: (id, page, pageSize) => request(`/api/v2/encounters/${id}/participants?${query({ page, page_size: pageSize })}`, { unwrap: false }),
+    assignNurse: (id, body) => request(`/api/v2/encounters/${id}/participants`, { method: "POST", authenticated: true, body }),
+    endNurseAssignment: (id, etag) => request(`/api/v2/encounter-participants/${id}/end`, {
+      method: "POST", authenticated: true, extraHeaders: { "If-Match": etag },
+    }),
+    startEncounter: (publicId, etag) => request(`/api/v2/encounters/${publicId}/start`, {
+      method: "POST", authenticated: true, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    completeEncounter: (publicId, etag) => request(`/api/v2/encounters/${publicId}/complete`, {
+      method: "POST", authenticated: true, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    getDossier: (patientPublicId) => request(`/api/v2/patients/${patientPublicId}/dossier`),
+    createObservation: (encounterPublicId, body) => request(`/api/v2/encounters/${encounterPublicId}/observations`, {
+      method: "POST", authenticated: true, body, unwrap: false,
+    }),
+    createClinicalAssertion: (encounterPublicId, kind, body) => request(`/api/v2/encounters/${encounterPublicId}/${kind}`, { method: "POST", authenticated: true, body, unwrap: false }),
+    listClinicalCodes: (page = 1, pageSize = 100) => request(`/api/v2/clinical-codes?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    governanceOrganization: () => request("/api/v2/governance/organization"),
+    governanceLocations: (page = 1) => request(`/api/v2/governance/locations?page=${page}`, { unwrap: false }),
+    governanceRooms: (page = 1) => request(`/api/v2/governance/rooms?page=${page}`, { unwrap: false }),
+    governanceServices: (page = 1, filters = {}) => request(`/api/v2/governance/services?${query({ page, ...filters })}`, { unwrap: false }),
+    governancePractitioners: (page = 1) => request(`/api/v2/governance/practitioners?page=${page}`, { unwrap: false }),
+    createAvailabilityTemplate: (body) => request("/api/v2/admin/availability-templates", { method: "POST", authenticated: true, body }),
+    createAvailabilityException: (body) => request("/api/v2/admin/availability-exceptions", { method: "POST", authenticated: true, body }),
+    createClosureDay: (body) => request("/api/v2/admin/closure-days", { method: "POST", authenticated: true, body }),
+    createScheduleBlock: (body) => request("/api/v2/admin/schedule-blocks", { method: "POST", authenticated: true, body }),
+    listAvailabilityRules: (filters) => request(`/api/v2/governance/availability-rules?${query(filters)}`, { unwrap: false }),
+    governancePrivacyNotices: (page = 1) => request(`/api/v2/governance/privacy-notices?page=${page}`, { unwrap: false }),
+    governanceCareRelationships: (page = 1) => request(`/api/v2/governance/care-relationships?page=${page}`, { unwrap: false }),
+    createCareRelationship: (body) => request("/api/v2/care-relationships/longitudinal", {
+      method: "POST", authenticated: true, body,
+    }),
+    revokeCareRelationship: (id, reasonCode, version) => request(`/api/v2/care-relationships/${id}/revoke`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode },
+      extraHeaders: { "If-Match": `"care-relationship:${id}:${version}"` },
+    }),
+    createPrivacyNotice: (body) => request("/api/v2/privacy/notices", { method: "POST", authenticated: true, body, unwrap: false }),
+    publishPrivacyNotice: (id, etag) => request(`/api/v2/privacy/notices/${id}/publish`, { method: "POST", authenticated: true, unwrap: false, extraHeaders: { "If-Match": etag } }),
+    listAdminUsers: (values = {}) => request(`/api/v2/admin/users?${query(values)}`, { unwrap: false }),
+    getAdminUser: (id) => request(`/api/v2/admin/users/${id}`, { unwrap: false }),
+    listAdminUserSessions: (id, page = 1, pageSize = 25) => request(`/api/v2/admin/users/${id}/sessions?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listAdminRoles: () => request("/api/v2/admin/roles?page_size=100", { unwrap: false }),
+    getProvisioningOptions: () => request("/api/v2/admin/provisioning-options"),
+    provisionStaffAccount: (body) => request("/api/v2/admin/staff-accounts", { method: "POST", authenticated: true, body }),
+    changeAdminUserStatus: (id, body, etag) => request(`/api/v2/admin/users/${id}/status`, { method: "PATCH", authenticated: true, body, unwrap: false, extraHeaders: { "If-Match": etag } }),
+    reassignAdminUser: (id, body, etag) => request(`/api/v2/admin/users/${id}/roles`, { method: "POST", authenticated: true, body, unwrap: false, extraHeaders: { "If-Match": etag } }),
+    revokeAdminUserSessions: (id) => request(`/api/v2/admin/users/${id}/sessions/revoke`, { method: "POST", authenticated: true, unwrap: false }),
+    listPatients: (values = {}) => request(`/api/v2/patients?${query(values)}`, { unwrap: false }),
+    getPatient: (publicId) => request(`/api/v2/patients/${publicId}`, { unwrap: false }),
+    createPatient: (body) => request("/api/v2/patients", {
+      method: "POST", authenticated: true, body, unwrap: false,
+    }),
+    updatePatient: (publicId, body, etag) => request(`/api/v2/patients/${publicId}`, {
+      method: "PATCH", authenticated: true, body, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    invitePatientPortal: (publicId, reasonCode) => request(`/api/v2/patients/${publicId}/portal-invitations`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
+    }),
+    revokePatientPortal: (publicId, reasonCode) => request(`/api/v2/patients/${publicId}/portal-link/revoke`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
+    }),
+    getOwnPatient: () => request("/api/v2/patients/me", { unwrap: false }),
+    updateOwnPatient: (body, etag) => request("/api/v2/patients/me", {
+      method: "PATCH", authenticated: true, body, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+  };
+}

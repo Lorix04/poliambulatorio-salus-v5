@@ -1,0 +1,162 @@
+import { h, mountDialog } from "./components.mjs";
+import { icon } from "./icons.mjs";
+export const ROUTES = Object.freeze([
+  ["/patient/login", "login", "public"], ["/staff/login", "login", "public"], ["/administration/login", "login", "public"],
+  ["/:context/activate", "activate", "public"], ["/:context/recovery", "recovery", "public"], ["/:context/reset", "reset", "public"],
+  ["/app/reception/today", "reception-today", "RECEPTION"], ["/app/reception/agenda", "reception-agenda", "RECEPTION"],
+  ["/app/reception/patients", "reception-patients", "RECEPTION"], ["/app/reception/patients/new", "reception-patient-new", "RECEPTION"],
+  ["/app/reception/patients/:id", "reception-patient-detail", "RECEPTION"], ["/app/reception/book", "reception-book", "RECEPTION"],
+  ["/app/reception/appointments/:id", "reception-appointment", "RECEPTION"], ["/app/reception/notifications", "notifications", "RECEPTION"],
+  ["/app/patient/home", "patient-home", "PATIENT"], ["/app/patient/appointments", "patient-appointments", "PATIENT"],
+  ["/app/patient/appointments/:id", "patient-appointment", "PATIENT"], ["/app/patient/book", "patient-book", "PATIENT"],
+  ["/app/patient/reports", "patient-reports", "PATIENT"], ["/app/patient/reports/:id", "patient-report", "PATIENT"],
+  ["/app/patient/profile", "patient-profile", "PATIENT"], ["/app/patient/privacy", "patient-privacy", "PATIENT"],
+  ["/app/doctor/today", "doctor-today", "DOCTOR"], ["/app/doctor/accesses", "doctor-accesses", "DOCTOR"], ["/app/doctor/patients", "doctor-patients", "DOCTOR"], ["/app/doctor/encounters/:id", "doctor-encounter", "DOCTOR"],
+  ["/app/doctor/encounters/:id/observations", "doctor-observations", "DOCTOR"], ["/app/doctor/encounters/:id/conditions", "doctor-conditions", "DOCTOR"],
+  ["/app/doctor/encounters/:id/report", "doctor-encounter-report", "DOCTOR"], ["/app/doctor/reports", "doctor-reports", "DOCTOR"],
+  ["/app/doctor/reports/:id", "doctor-report", "DOCTOR"], ["/app/doctor/reports/:id/amend", "doctor-report-amend", "DOCTOR"], ["/app/doctor/notifications", "notifications", "DOCTOR"],
+  ["/app/nurse/today", "nurse-today", "NURSE"], ["/app/nurse/accesses", "nurse-accesses", "NURSE"], ["/app/nurse/activities", "nurse-activities", "NURSE"], ["/app/nurse/encounters/:id", "nurse-encounter", "NURSE"],
+  ["/app/nurse/encounters/:id/observations", "nurse-observations", "NURSE"], ["/app/nurse/notifications", "notifications", "NURSE"],
+  ["/app/auditor/audit", "auditor-audit", "AUDITOR"], ["/app/auditor/exports", "auditor-exports", "AUDITOR"], ["/app/auditor/notifications", "notifications", "AUDITOR"],
+  ["/app/manager/overview", "manager-overview", "HEALTH_MANAGER"], ["/app/manager/organization", "manager-organization", "HEALTH_MANAGER"], ["/app/manager/locations-rooms", "manager-locations-rooms", "HEALTH_MANAGER"], ["/app/manager/staff", "manager-staff", "HEALTH_MANAGER"], ["/app/manager/services", "manager-services", "HEALTH_MANAGER"],
+  ["/app/manager/practitioners", "manager-practitioners", "HEALTH_MANAGER"], ["/app/manager/privacy", "manager-privacy", "HEALTH_MANAGER"],
+  ["/app/manager/care-relationships", "manager-care-relationships", "HEALTH_MANAGER"],
+  ["/app/manager/availability", "manager-availability", "HEALTH_MANAGER"],
+  ["/administration/users", "administration-users", "SYSADMIN"], ["/administration/users/new", "administration-user-new", "SYSADMIN"],
+  ["/administration/users/:id", "administration-user", "SYSADMIN"], ["/administration/users/:id/assignment", "administration-user-assignment", "SYSADMIN"],
+  ["/administration/roles", "administration-roles", "SYSADMIN"], ["/administration/sessions", "administration-sessions", "SYSADMIN"],
+  ["/administration/security", "administration-security", "SYSADMIN"],
+  ["/app/staff", "staff-placeholder", "STAFF_ANY"],
+  ["/administration", "administration-users", "SYSADMIN"],
+]);
+
+export function matchRoute(pathname) {
+  const clean = pathname !== "/" ? pathname.replace(/\/$/, "") : pathname;
+  for (const [pattern, name, role] of ROUTES) {
+    const keys = [];
+    const source = pattern.replace(/:[^/]+/g, (part) => { keys.push(part.slice(1)); return "([^/]+)"; });
+    const match = clean.match(new RegExp(`^${source}$`));
+    if (match) {
+      let params;
+      try { params = Object.fromEntries(keys.map((key, index) => [key, decodeURIComponent(match[index + 1])])); } catch { return null; }
+      if (params.context && !["patient", "staff", "administration"].includes(params.context)) return null;
+      if (Object.values(params).some((value) => /[/\\?#]/.test(value))) return null;
+      return { pattern, name, role, params };
+    }
+  }
+  return null;
+}
+
+export function landingPath(session) {
+  const role = session?.active_role?.role_code;
+  if (role === "PATIENT") return "/app/patient/home";
+  if (role === "RECEPTION") return "/app/reception/today";
+  if (role === "DOCTOR") return "/app/doctor/today";
+  if (role === "NURSE") return "/app/nurse/today";
+  if (role === "AUDITOR") return "/app/auditor/audit";
+  if (role === "HEALTH_MANAGER") return "/app/manager/organization";
+  if (role === "SYSADMIN") return "/administration/users";
+  return "/app/staff";
+}
+
+export function createRouter({ onRoute, windowRef = window }) {
+  let controller = null;
+  let isDirty = () => false;
+  let index = 0;
+  let restoring = false;
+  let confirmedHistoryIndex = null;
+  let pendingLeaveDialog = null;
+  windowRef.history.replaceState({ ...windowRef.history.state, salusIndex: index }, "", windowRef.location.pathname + (windowRef.location.search || "") + (windowRef.location.hash || ""));
+  // The browser's native beforeunload prompt is required for reload/exit.
+  // Only SPA navigation gets a branded <dialog>; no state is discarded until confirmation.
+  const canLeave = () => !isDirty();
+  const requestLeave = (continueNavigation) => {
+    if (pendingLeaveDialog) return;
+    const doc = windowRef.document;
+    // Preserve lightweight, non-DOM router consumers (unit tests/embedders).
+    if (!doc?.createElement || !doc.querySelector?.("#overlay-root")) {
+      if (windowRef.confirm?.("Sono presenti modifiche non salvate. Vuoi uscire e perderle?")) continueNavigation();
+      return;
+    }
+    const stay = h("button", { type: "button", className: "button", text: "Resta qui" });
+    const leave = h("button", { type: "button", className: "button button--danger-outline", text: "Lascia pagina" });
+    const close = h("button", { type: "button", className: "icon-button state-dialog__close", "aria-label": "Chiudi finestra" }, icon("x"));
+    const dialog = h("dialog", { className: "state-dialog state-dialog--unsaved", "aria-labelledby": "salus-unsaved-title", "aria-describedby": "salus-unsaved-description" },
+      close,
+      h("div", { className: "dialog__body" },
+        h("span", { className: "state-dialog__icon", "aria-hidden": "true" }, icon("triangle-alert")),
+        h("h2", { id: "salus-unsaved-title", text: "Modifiche non salvate" }),
+        h("p", { id: "salus-unsaved-description", text: "Se lasci questa pagina perderai le modifiche." })),
+      h("div", { className: "dialog__actions" }, stay, leave));
+    pendingLeaveDialog = dialog;
+    const clearPending = () => { if (pendingLeaveDialog === dialog) pendingLeaveDialog = null; };
+    stay.addEventListener("click", () => { clearPending(); dialog.close(); });
+    close.addEventListener("click", () => { clearPending(); dialog.close(); });
+    leave.addEventListener("click", () => {
+      if (!dialog.open) return;
+      clearPending(); dialog.close();
+      continueNavigation();
+    });
+    // The native 'close' event is asynchronous: clear state synchronously on Escape
+    // so an immediate second navigation can still present a new confirmation.
+    dialog.addEventListener("cancel", clearPending, { once: true });
+    dialog.addEventListener("close", clearPending, { once: true });
+    mountDialog(dialog, doc.activeElement);
+    stay.focus();
+  };
+  const dispatch = async ({ focus = true } = {}) => {
+    controller?.abort();
+    controller = new AbortController();
+    isDirty = () => false;
+    const signal = controller.signal;
+    await onRoute(matchRoute(windowRef.location.pathname), { signal, focus, setLeaveGuard: (guard) => { if (!signal.aborted) isDirty = guard; } });
+  };
+  const navigate = (path, { replace = false, force = false } = {}) => {
+    if (!force && !canLeave()) {
+      // Keep existing content and form values visible until user explicitly leaves.
+      requestLeave(() => navigate(path, { replace, force: true }));
+      return false;
+    }
+    if (path === windowRef.location.pathname) return dispatch();
+    if (!replace) index += 1;
+    windowRef.history[replace ? "replaceState" : "pushState"]({ salusIndex: index }, "", path);
+    return dispatch();
+  };
+  const popstate = (event) => {
+    if (restoring) { restoring = false; return; }
+    const nextIndex = event?.state?.salusIndex ?? index;
+    if (confirmedHistoryIndex === nextIndex) {
+      confirmedHistoryIndex = null;
+      index = nextIndex;
+      return dispatch();
+    }
+    if (!canLeave()) {
+      // Return to the dirty page before showing the asynchronous application dialog.
+      const delta = nextIndex - index;
+      restoring = true;
+      windowRef.history.go(-delta);
+      requestLeave(() => {
+        confirmedHistoryIndex = nextIndex;
+        windowRef.history.go(delta);
+      });
+      return;
+    }
+    index = nextIndex;
+    return dispatch();
+  };
+  const beforeunload = (event) => { if (isDirty()) { event.preventDefault(); event.returnValue = ""; } };
+  const click = (event) => {
+    const anchor = event.target.closest?.("a[data-route]");
+    if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (anchor.origin !== windowRef.location.origin || anchor.target || anchor.hasAttribute("download")) return;
+    event.preventDefault();
+    navigate(anchor.pathname + anchor.search + anchor.hash);
+  };
+  windowRef.addEventListener("popstate", popstate);
+  windowRef.addEventListener("beforeunload", beforeunload);
+  windowRef.document.addEventListener("click", click);
+  return { start: dispatch, navigate, canLeave, abort: () => { isDirty = () => false; controller?.abort(); }, destroy: () => {
+    pendingLeaveDialog?.close?.(); pendingLeaveDialog = null;
+    isDirty = () => false; controller?.abort(); windowRef.removeEventListener("popstate", popstate); windowRef.removeEventListener("beforeunload", beforeunload); windowRef.document.removeEventListener("click", click);
+  } };
+}

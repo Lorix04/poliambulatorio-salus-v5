@@ -1,0 +1,13 @@
+{
+  "labels": [
+    "Home",
+    "Appuntamenti",
+    "Referti",
+    "Profilo"
+  ],
+  "current": "Profilo",
+  "privacyPrimary": false,
+  "hasBack": true,
+  "clientWidth": 412,
+  "scrollWidth": 412
+}

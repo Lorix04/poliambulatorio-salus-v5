@@ -1,0 +1,1558 @@
+/* style.css — Restyle "sanitario moderno".
+ *
+ * Personalizzazione estetica costruita sopra Bootstrap 5: sovrascrive colori,
+ * tipografia, forme e spaziature per dare un'identità pulita e professionale,
+ * senza toccare markup funzionale, struttura dati o logica dell'app.
+ */
+
+/* --------------------------------------------------------------------------
+ * Design tokens (palette, tipografia, forme).
+ * ------------------------------------------------------------------------ */
+:root {
+  --primario: #0f6e56;
+  --primario-medio: #1d9e75;
+  --primario-tenue: #e1f5ee;
+
+  --sfondo: #f7f9f9;
+  --superficie: #ffffff;
+  --bordo: #e3eae8;
+
+  --testo: #12211e;
+  --testo-2: #5f6b68;
+  --testo-3: #687572;
+
+  /* Stati visita: pill morbide (sfondo tenue + testo scuro della stessa
+     famiglia), non badge pieni e saturi. */
+  --prenotata-bg: #fbf1dc;
+  --prenotata-fg: #8f6409;
+  --effettuata-bg: #e1f5ee;
+  --effettuata-fg: #0f6e56;
+  --annullata-bg: #fbe6e6;
+  --annullata-fg: #b23b3b;
+  --neutro-bg: #eef1f0;
+  --neutro-fg: #5f6b68;
+
+  --raggio-card: 12px;
+  --raggio-controllo: 8px;
+  --ombra-morbida: 0 1px 2px rgba(18, 33, 30, 0.04), 0 2px 8px rgba(18, 33, 30, 0.04);
+
+  /* Altezza condivisa tra navbar desktop e ancoraggio della sidebar. */
+  --h-navbar: 68px;
+  --h-navbar-mobile: 60px;
+  --h-bottom-nav: 68px;
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* --------------------------------------------------------------------------
+ * Base: tipografia Inter e sfondo grigio-verde chiarissimo.
+ * ------------------------------------------------------------------------ */
+body {
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--sfondo);
+  color: var(--testo);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+}
+
+main {
+  padding-top: 0.5rem;
+}
+
+/* Titoli di sezione. */
+main section > h2,
+main section .d-flex > h2 {
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--testo);
+}
+
+/* Sottotitolo tenue sotto il titolo. */
+#sottotitoloDashboard {
+  font-size: 13px;
+  color: var(--testo-3);
+}
+
+/* --------------------------------------------------------------------------
+ * Navbar: bianca, hairline inferiore, logo in quadratino teal.
+ * ------------------------------------------------------------------------ */
+.app-navbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1.25rem;
+  min-height: var(--h-navbar);
+  padding: 0.5rem 1.25rem;
+  background: var(--superficie);
+  border-bottom: 1px solid var(--bordo);
+  box-shadow: 0 1px 3px rgba(18, 33, 30, 0.04);
+  z-index: 1020;
+}
+
+.identita-mobile,
+.menu-mobile-toggle,
+.bottom-navigation {
+  display: none;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  justify-self: start;
+  min-width: 0;
+}
+.brand-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--raggio-controllo);
+  background: var(--primario-tenue);
+  color: var(--primario);
+  font-size: 1.1rem;
+}
+.brand-nome {
+  font-size: 1.1rem;
+  font-weight: 500;
+  color: var(--primario);
+  letter-spacing: -0.01em;
+}
+
+.navbar-controlli {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  justify-self: center;
+  white-space: nowrap;
+}
+.navbar-filtro {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.navbar-controlli label {
+  font-size: 12px;
+  color: var(--testo-2);
+  margin-bottom: 0;
+}
+.app-navbar .form-select {
+  border: 1px solid var(--bordo);
+  border-radius: var(--raggio-controllo);
+  color: var(--testo);
+  background-color: var(--superficie);
+  font-size: 13px;
+}
+.app-navbar .form-select:focus {
+  border-color: var(--primario-medio);
+  box-shadow: 0 0 0 0.2rem rgba(29, 158, 117, 0.15);
+}
+
+/* Scheda utente nell'area destra dell'header. È informativa, non cliccabile. */
+.navbar-utente {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 0.65rem;
+  min-width: 0;
+  padding-left: 1.25rem;
+  border-left: 1px solid var(--bordo);
+}
+.navbar-utente-testo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.navbar-utente-nome {
+  max-width: 190px;
+  overflow: hidden;
+  color: var(--testo);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.navbar-utente-ruolo {
+  max-width: 190px;
+  overflow: hidden;
+  color: var(--testo-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+ * Barra laterale: bianca, separata da hairline, voce attiva teal tenue.
+ * ------------------------------------------------------------------------ */
+.sidebar {
+  background: var(--superficie) !important;
+  min-height: calc(100vh - var(--h-navbar));
+  border-right: 1px solid var(--bordo);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  /* Barra di scorrimento interna discreta (visibile solo quando serve). */
+  scrollbar-width: thin;
+  scrollbar-color: var(--bordo) transparent;
+}
+.sidebar::-webkit-scrollbar {
+  width: 8px;
+}
+.sidebar::-webkit-scrollbar-thumb {
+  background: var(--bordo);
+  border-radius: 8px;
+}
+.sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Menu di navigazione. */
+.sidebar-menu {
+  padding: 0.75rem;
+}
+
+#menu .nav-link {
+  display: flex;
+  align-items: center;
+  color: var(--testo-2);
+  border: none;
+  background: none;
+  border-radius: var(--raggio-controllo);
+  font-size: 14px;
+  font-weight: 400;
+  padding: 0.5rem 0.75rem;
+}
+#menu .nav-link i {
+  color: var(--testo-3);
+  font-size: 1rem;
+}
+#menu .nav-link:hover {
+  background-color: #f0f3f2;
+  color: var(--testo);
+}
+/* Voce attiva (classe applicata via JS): niente blocco pieno blu. */
+#menu .nav-link.attivo {
+  background-color: var(--primario-tenue);
+  color: var(--primario);
+  font-weight: 500;
+}
+#menu .nav-link.attivo i {
+  color: var(--primario);
+}
+
+/* Blocco azione + contesto (in basso): spinto in fondo con flex. */
+.sidebar-contesto {
+  margin-top: auto;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.sidebar-scheda {
+  background: #f0f3f2;
+  border: 1px solid var(--bordo);
+  border-radius: var(--raggio-controllo);
+  padding: 0.7rem 0.75rem;
+}
+.sidebar-scheda-titolo {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--testo-3);
+  margin-bottom: 0.4rem;
+}
+.sidebar-scheda-corpo {
+  font-size: 13px;
+  color: var(--testo-2);
+}
+.sidebar-conteggio {
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--testo);
+}
+.sidebar-prossima {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+.sidebar-prossima .data {
+  font-weight: 500;
+  color: var(--testo);
+}
+/* Nota sul ruolo ridotta a una riga breve e discreta. */
+.sidebar-nota {
+  font-size: 12px;
+  color: var(--testo-3);
+  margin: 0;
+}
+
+/* Da tablet in su la sidebar è fissa: resta ferma sotto la navbar mentre il
+   contenuto principale scorre. Occupa l'altezza della finestra meno la navbar
+   e, se il suo contenuto è più alto, scorre internamente (overflow-y). */
+@media (min-width: 768px) {
+  .sidebar {
+    position: sticky;
+    top: var(--h-navbar);
+    align-self: flex-start; /* non stirarsi all'altezza del contenuto a destra */
+    height: calc(100vh - var(--h-navbar));
+    overflow-y: auto;
+  }
+}
+
+/* Tablet e portatili compatti: i tre blocchi restano sulla stessa riga senza
+   perdere la centratura reale dei selettori rispetto alla navbar. */
+@media (min-width: 768px) and (max-width: 991.98px) {
+  .app-navbar {
+    gap: 0.75rem;
+    padding-inline: 0.75rem;
+  }
+  .brand-nome {
+    font-size: 1rem;
+  }
+  .navbar-controlli {
+    gap: 0.75rem;
+  }
+  #selettoreRuolo {
+    max-width: 96px;
+  }
+  #selettoreSoggetto {
+    max-width: 155px;
+  }
+  .navbar-utente {
+    gap: 0.5rem;
+    padding-left: 0.75rem;
+  }
+  .navbar-utente .avatar {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+  }
+  .navbar-utente-nome,
+  .navbar-utente-ruolo {
+    max-width: 120px;
+  }
+}
+
+/* Shell mobile: header compatto, contenuto immediato e navigazione inferiore. */
+@media (max-width: 767.98px) {
+  body {
+    padding-bottom: calc(var(--h-bottom-nav) + var(--safe-area-bottom));
+  }
+
+  .app-navbar {
+    grid-template-columns: minmax(34px, 1fr) minmax(0, auto) 44px;
+    gap: 0.5rem;
+    height: var(--h-navbar-mobile);
+    min-height: var(--h-navbar-mobile);
+    padding: 0.5rem 0.75rem;
+  }
+
+  .brand {
+    overflow: hidden;
+  }
+
+  .brand-logo {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+  }
+
+  .brand-nome {
+    overflow: hidden;
+    font-size: 1rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .app-navbar > .navbar-controlli,
+  .app-navbar > .navbar-utente {
+    display: none;
+  }
+
+  .identita-mobile {
+    display: flex;
+    align-items: center;
+    justify-self: end;
+    gap: 0.45rem;
+    max-width: 132px;
+    min-width: 0;
+  }
+
+  .identita-mobile .avatar {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 32px;
+  }
+
+  .identita-mobile-nome {
+    overflow: hidden;
+    min-width: 0;
+    color: var(--testo);
+    font-size: 13px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .menu-mobile-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    justify-self: end;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid var(--bordo);
+    background: var(--superficie);
+    color: var(--testo);
+    font-size: 1.45rem;
+  }
+
+  .menu-mobile-toggle:hover,
+  .menu-mobile-toggle:focus-visible {
+    border-color: var(--primario-medio);
+    background: var(--primario-tenue);
+    color: var(--primario);
+  }
+
+  .sidebar {
+    display: none !important;
+  }
+
+  .container-fluid > .row > main {
+    width: 100%;
+    padding-top: 1rem !important;
+    padding-bottom: calc(var(--h-bottom-nav) + var(--safe-area-bottom) + 1rem) !important;
+  }
+
+  #areaMessaggi {
+    top: var(--h-navbar-mobile) !important;
+    padding: 0.5rem !important;
+  }
+
+  .bottom-navigation {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1025;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    min-height: calc(var(--h-bottom-nav) + var(--safe-area-bottom));
+    padding: 0.25rem 0.25rem var(--safe-area-bottom);
+    background: var(--superficie);
+    border-top: 1px solid var(--bordo);
+    box-shadow: 0 -2px 10px rgba(18, 33, 30, 0.08);
+  }
+
+  .bottom-navigation[data-ruolo="paziente"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .bottom-navigation-item {
+    display: flex;
+    min-width: 0;
+    min-height: 60px;
+    padding: 0.35rem 0.15rem;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 0.15rem;
+    border: 0;
+    border-radius: var(--raggio-controllo);
+    background: transparent;
+    color: var(--testo-2);
+    font-size: 10.5px;
+    line-height: 1.15;
+  }
+
+  .bottom-navigation-item i {
+    font-size: 1.15rem;
+    line-height: 1;
+  }
+
+  .bottom-navigation-item span {
+    overflow: hidden;
+    max-width: 100%;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bottom-navigation-item.attivo {
+    background: var(--primario-tenue);
+    color: var(--primario);
+    font-weight: 500;
+  }
+
+  .bottom-navigation-item.attivo::after {
+    width: 18px;
+    height: 2px;
+    content: "";
+    border-radius: 2px;
+    background: currentColor;
+  }
+
+  .bottom-navigation-item:focus-visible {
+    outline: 2px solid var(--primario-medio);
+    outline-offset: -2px;
+  }
+
+  .offcanvas-contesto-mobile {
+    --bs-offcanvas-width: min(90vw, 360px);
+    --bs-offcanvas-zindex: 1045;
+  }
+
+  .offcanvas-contesto-mobile .offcanvas-header {
+    min-height: var(--h-navbar-mobile);
+    border-bottom: 1px solid var(--bordo);
+  }
+
+  .offcanvas-contesto-mobile .btn-close {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    background-size: 1rem;
+  }
+
+  .offcanvas-contesto-mobile .offcanvas-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding-bottom: calc(1rem + var(--safe-area-bottom));
+  }
+
+  .offcanvas-identita,
+  .offcanvas-sezione {
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--bordo);
+  }
+
+  .offcanvas-sezione-titolo {
+    margin-bottom: 0.75rem;
+    color: var(--testo-3);
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .offcanvas-contesto-mobile .navbar-utente {
+    max-width: none;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .offcanvas-contesto-mobile .navbar-utente-nome,
+  .offcanvas-contesto-mobile .navbar-utente-ruolo {
+    max-width: 240px;
+  }
+
+  .offcanvas-contesto-mobile .navbar-controlli {
+    display: flex;
+    align-items: stretch;
+    flex-direction: column;
+    gap: 0.75rem;
+    white-space: normal;
+  }
+
+  .offcanvas-contesto-mobile .navbar-filtro {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .offcanvas-contesto-mobile .navbar-filtro .form-select {
+    width: 100% !important;
+    min-height: 44px;
+  }
+
+  .offcanvas-contesto-mobile .sidebar-contesto {
+    margin-top: 0;
+    padding: 0;
+  }
+
+  .offcanvas-contesto-mobile #sidebarAzione {
+    min-height: 44px;
+  }
+}
+
+/* Telefoni molto stretti: resta l'icona del brand con nome accessibile. */
+@media (max-width: 359.98px) {
+  .brand-nome {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Card generiche e superfici.
+ * ------------------------------------------------------------------------ */
+.card {
+  background: var(--superficie);
+  border: 1px solid var(--bordo);
+  border-radius: var(--raggio-card);
+  box-shadow: var(--ombra-morbida);
+}
+.card-header {
+  background: transparent;
+  border-bottom: 1px solid var(--bordo);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--testo-2);
+  padding: 0.85rem 1rem;
+}
+.card-header i {
+  color: var(--testo-3);
+}
+
+/* I canvas dei grafici non devono crescere a dismisura in altezza. */
+.card-body canvas {
+  max-height: 280px;
+}
+
+.contenitore-grafico {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+}
+
+.contenitore-grafico canvas {
+  display: block;
+  max-width: 100%;
+}
+
+@media (max-width: 767.98px) {
+  .contenitore-grafico-cartesiano {
+    height: 230px;
+    min-height: 230px;
+  }
+
+  .contenitore-grafico-ciambella {
+    height: 265px;
+    min-height: 265px;
+  }
+
+  .contenitore-grafico canvas {
+    width: 100% !important;
+    height: 100% !important;
+    max-height: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Card KPI: bianche, icona in quadratino tenue, numero grande, etichetta.
+ * ------------------------------------------------------------------------ */
+.kpi .card-body {
+  padding: 1.1rem 1.15rem;
+}
+.kpi-icona {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--raggio-controllo);
+  font-size: 1.15rem;
+  margin-bottom: 0.75rem;
+}
+.kpi-icona-teal {
+  background: var(--primario-tenue);
+  color: var(--primario);
+}
+.kpi-icona-blu {
+  background: #e7f0f7;
+  color: #3e7ca8;
+}
+.kpi-icona-viola {
+  background: #eeeaf7;
+  color: #6b5ca5;
+}
+.kpi-icona-ambra {
+  background: #fbf1dc;
+  color: #9a6b10;
+}
+.kpi-numero {
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--testo);
+  margin: 0;
+}
+.kpi-etichetta {
+  font-size: 12px;
+  color: var(--testo-3);
+  margin: 0.15rem 0 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Tabelle: righe ariose, hairline sottili, intestazioni tenui.
+ * ------------------------------------------------------------------------ */
+.table {
+  --bs-table-bg: transparent;
+  color: var(--testo);
+  margin-bottom: 0;
+}
+.table > thead th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--testo-3);
+  border-bottom: 1px solid var(--bordo);
+  background: transparent;
+  padding: 0.65rem 0.9rem;
+}
+.table > tbody td {
+  padding: 0.85rem 0.9rem;
+  border-top: none;
+  border-bottom: 1px solid var(--bordo);
+  vertical-align: middle;
+}
+.table > tbody tr:last-child td {
+  border-bottom: none;
+}
+.table.table-hover > tbody tr:hover td {
+  background-color: #f6f8f7;
+}
+/* Dati secondari (telefono, codice fiscale, n. albo) in grigio. */
+.dato-secondario {
+  color: var(--testo-2);
+}
+/* Le tabelle "a schede" vivono dentro una card. */
+.card > .table-responsive {
+  border-bottom-left-radius: var(--raggio-card);
+  border-bottom-right-radius: var(--raggio-card);
+  overflow: hidden;
+}
+/* Le tabelle a piena sezione (pazienti, medici, visite, referti) ricevono la
+   stessa superficie bianca con hairline e ombra morbida. */
+main > section > .table-responsive {
+  background: var(--superficie);
+  border: 1px solid var(--bordo);
+  border-radius: var(--raggio-card);
+  box-shadow: var(--ombra-morbida);
+  overflow: hidden;
+}
+
+/* Su mobile Bootstrap deve poter gestire lo scorrimento orizzontale delle
+   tabelle. L'override resta limitato al wrapper, senza propagare overflow al
+   documento, e conserva bordi e raggi definiti sopra. */
+@media (max-width: 768px) {
+  .container-fluid > .row > main {
+    min-width: 0;
+  }
+
+  .card > .table-responsive,
+  main > section > .table-responsive {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-inline: contain;
+  }
+}
+
+/* Contenuti aggiuntivi delle card: sul desktop resta identica la tabella. */
+.testo-card-mobile {
+  display: none;
+}
+
+/* Pazienti, Medici e Visite conservano una sola tabella semantica. Sotto il
+   breakpoint mobile ogni riga diventa una card leggibile senza scroll laterale. */
+@media (max-width: 767.98px) {
+  main > section > .table-responsive-card-mobile {
+    max-width: 100%;
+    overflow: visible;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .tabella-card-mobile,
+  .tabella-card-mobile > tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* Le intestazioni restano nell'albero accessibile e collegate tramite
+     headers, ma non occupano spazio nella presentazione a card. */
+  .tabella-card-mobile > thead {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .tabella-card-mobile > tbody > tr:not(.riga-vuota) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.9rem 1rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.95rem;
+    margin-bottom: 0.875rem;
+    background: var(--superficie);
+    border: 1px solid var(--bordo);
+    border-radius: var(--raggio-card);
+    box-shadow: var(--ombra-morbida);
+  }
+
+  .tabella-card-mobile > tbody > tr:last-child {
+    margin-bottom: 0;
+  }
+
+  .tabella-card-mobile > tbody > tr:not(.riga-vuota) > td {
+    display: flex;
+    min-width: 0;
+    padding: 0;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.25rem;
+    overflow-wrap: anywhere;
+    border: 0;
+    text-align: left !important;
+  }
+
+  /* Su touch l'hover della riga può restare attivo dopo un tap. Bootstrap lo
+     rende con una grande ombra inset su ogni cella: nelle card diventerebbe un
+     mosaico grigio. Le sole tabelle-card mantengono quindi la superficie neutra. */
+  .tabella-pazienti-mobile.table-hover > tbody > tr:hover > td,
+  .tabella-medici-mobile.table-hover > tbody > tr:hover > td,
+  .tabella-visite-mobile.table-hover > tbody > tr:hover > td {
+    --bs-table-color-state: var(--bs-table-color);
+    --bs-table-bg-state: transparent;
+    background-color: transparent;
+    box-shadow: none;
+  }
+
+  .tabella-card-mobile > tbody > tr:not(.riga-vuota) > td::before {
+    content: attr(data-label);
+    color: var(--testo-3);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.25;
+    text-transform: uppercase;
+    letter-spacing: 0.035em;
+  }
+
+  .tabella-card-mobile > tbody > tr:not(.riga-vuota) > .cella-identita {
+    grid-column: 1 / -1;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--bordo);
+  }
+
+  .tabella-card-mobile .cella-identita::before,
+  .tabella-card-mobile .cella-azioni::before {
+    display: none;
+  }
+
+  .tabella-card-mobile .persona,
+  .tabella-card-mobile .persona-testo {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .tabella-card-mobile .persona-email,
+  .tabella-card-mobile .cella-motivo,
+  .tabella-card-mobile [data-label="Codice fiscale"],
+  .tabella-card-mobile [data-label="Specialità"] {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .tabella-card-mobile .testo-tabella-desktop {
+    display: none;
+  }
+
+  .tabella-card-mobile .testo-card-mobile {
+    display: inline;
+  }
+
+  .tabella-card-mobile .cella-azioni {
+    grid-column: 1 / -1;
+    width: 100%;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--bordo);
+  }
+
+  .tabella-card-mobile .azioni-riga-card {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    align-items: stretch;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .tabella-card-mobile .azioni-riga-card > .btn,
+  .tabella-card-mobile .azioni-riga-card > .azione-disabilitata,
+  .tabella-card-mobile .azione-disabilitata > .btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .tabella-card-mobile .azioni-riga-card > .btn,
+  .tabella-card-mobile .azione-disabilitata > .btn {
+    display: inline-flex;
+    padding: 0.625rem 0.75rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+  }
+
+  .tabella-card-mobile .azione-disabilitata {
+    display: inline-flex;
+  }
+
+  .tabella-card-mobile .azione-disabilitata > .btn {
+    width: 100%;
+  }
+
+  .tabella-card-mobile .btn-azione-negativa {
+    background: var(--annullata-bg);
+    border-color: #d99a9a;
+    color: var(--annullata-fg);
+  }
+
+  .tabella-card-mobile .btn:focus-visible {
+    outline: 2px solid var(--primario-medio);
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+
+  .tabella-card-mobile .testo-nessuna-azione {
+    color: var(--testo-3);
+    font-size: 13px;
+  }
+
+  /* La visita porta data e stato in testata, soggetti e motivo nel corpo,
+     azioni in fondo. L'ordine dei controlli resta quello del DOM. */
+  .tabella-visite-mobile > tbody > tr:not(.riga-vuota) {
+    grid-template-areas:
+      "data stato"
+      "paziente paziente"
+      "medico medico"
+      "motivo motivo"
+      "azioni azioni";
+  }
+
+  .tabella-visite-mobile .cella-data-visita {
+    grid-area: data;
+  }
+
+  .tabella-visite-mobile .cella-paziente {
+    grid-area: paziente;
+  }
+
+  .tabella-visite-mobile .cella-medico {
+    grid-area: medico;
+  }
+
+  .tabella-visite-mobile .cella-motivo {
+    grid-area: motivo;
+  }
+
+  .tabella-visite-mobile .cella-stato-visita {
+    grid-area: stato;
+    align-items: flex-end;
+  }
+
+  .tabella-visite-mobile .cella-azioni {
+    grid-area: azioni;
+  }
+
+  .tabella-visite-mobile .data-ora-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    line-height: 1.3;
+  }
+
+  .tabella-visite-mobile .data-ora-card strong {
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  /* Nel ruolo Paziente l'identità del paziente è già esplicita nel contesto;
+     le azioni riservate al Medico non entrano nella card mobile. */
+  .tabella-visite-mobile .visita-ruolo-paziente .cella-paziente,
+  .tabella-visite-mobile .visita-ruolo-paziente .cella-azioni {
+    display: none;
+  }
+
+  .tabella-card-mobile > tbody > .riga-vuota {
+    display: block;
+    width: 100%;
+    margin: 0;
+    background: var(--superficie);
+    border: 1px solid var(--bordo);
+    border-radius: var(--raggio-card);
+    box-shadow: var(--ombra-morbida);
+  }
+
+  .tabella-card-mobile > tbody > .riga-vuota > td {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .tabella-card-mobile .azioni-riga-card > .btn,
+  .tabella-card-mobile .azioni-riga-card > .azione-disabilitata {
+    flex: 1 1 116px;
+  }
+}
+
+/* Cella persona: avatar con iniziali + nome + email. */
+.persona {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 50%;
+  background: var(--primario-tenue);
+  color: var(--primario);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.persona-testo {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.persona-nome {
+  font-weight: 500;
+  color: var(--testo);
+}
+.persona-email {
+  font-size: 12px;
+  color: var(--testo-3);
+}
+
+/* --------------------------------------------------------------------------
+ * Pill di stato (visite, consenso, attività medico).
+ * ------------------------------------------------------------------------ */
+.pill {
+  display: inline-block;
+  padding: 0.15rem 0.6rem;
+  border-radius: var(--raggio-controllo);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.pill-prenotata {
+  background: var(--prenotata-bg);
+  color: var(--prenotata-fg);
+}
+.pill-effettuata {
+  background: var(--effettuata-bg);
+  color: var(--effettuata-fg);
+}
+.pill-annullata {
+  background: var(--annullata-bg);
+  color: var(--annullata-fg);
+}
+.pill-neutro {
+  background: var(--neutro-bg);
+  color: var(--neutro-fg);
+}
+
+/* --------------------------------------------------------------------------
+ * Pulsanti: primario teal, azioni discrete con bordo sottile.
+ * ------------------------------------------------------------------------ */
+.btn {
+  border-radius: var(--raggio-controllo);
+  font-size: 14px;
+  font-weight: 500;
+}
+.btn-primary {
+  --bs-btn-bg: var(--primario);
+  --bs-btn-border-color: var(--primario);
+  --bs-btn-hover-bg: #0c5b47;
+  --bs-btn-hover-border-color: #0c5b47;
+  --bs-btn-active-bg: #0c5b47;
+  --bs-btn-active-border-color: #0c5b47;
+  --bs-btn-disabled-bg: var(--primario);
+  --bs-btn-disabled-border-color: var(--primario);
+}
+.btn-outline-primary {
+  --bs-btn-color: var(--primario);
+  --bs-btn-border-color: var(--bordo);
+  --bs-btn-hover-bg: var(--primario-tenue);
+  --bs-btn-hover-border-color: var(--primario-medio);
+  --bs-btn-hover-color: var(--primario);
+  --bs-btn-active-bg: var(--primario-tenue);
+  --bs-btn-active-border-color: var(--primario-medio);
+  --bs-btn-active-color: var(--primario);
+}
+/* Azioni di riga: bordo tenue, non pieni e colorati. */
+.btn-azione {
+  --bs-btn-border-color: var(--bordo);
+  background: var(--superficie);
+  color: var(--testo-2);
+}
+.btn-azione:hover {
+  background: #f0f3f2;
+  border-color: var(--testo-3);
+  color: var(--testo);
+}
+.btn-azione-positiva:hover {
+  background: var(--effettuata-bg);
+  border-color: var(--primario-medio);
+  color: var(--primario);
+}
+.btn-azione-negativa:hover {
+  background: var(--annullata-bg);
+  border-color: #d99a9a;
+  color: var(--annullata-fg);
+}
+
+/* --------------------------------------------------------------------------
+ * Nota discreta (al posto dei banner alert pieni).
+ * ------------------------------------------------------------------------ */
+.nota {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  background: #f0f3f2;
+  border: 1px solid var(--bordo);
+  border-radius: var(--raggio-controllo);
+  color: var(--testo-2);
+  font-size: 13px;
+  padding: 0.7rem 0.9rem;
+}
+.nota i {
+  color: var(--testo-3);
+}
+.nota strong {
+  color: var(--testo);
+  font-weight: 500;
+}
+
+/* --------------------------------------------------------------------------
+ * Stato vuoto: messaggio garbato con icona tenue al centro.
+ * ------------------------------------------------------------------------ */
+.vuoto {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 1.75rem 1rem;
+  color: var(--testo-3);
+  font-size: 13px;
+}
+.vuoto i {
+  font-size: 1.6rem;
+  color: #b9c4c1;
+}
+.riga-vuota:hover td {
+  background: transparent !important;
+}
+
+/* --------------------------------------------------------------------------
+ * Form.
+ * ------------------------------------------------------------------------ */
+.form-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--testo-2);
+}
+.form-control,
+.form-select {
+  border: 1px solid var(--bordo);
+  border-radius: var(--raggio-controllo);
+  font-size: 14px;
+  color: var(--testo);
+}
+.form-control:focus,
+.form-select:focus {
+  border-color: var(--primario-medio);
+  box-shadow: 0 0 0 0.2rem rgba(29, 158, 117, 0.15);
+}
+
+/* Ricerca locale e filtri: superficie compatta condivisa da tabella e card. */
+.strumenti-lista {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.campo-ricerca-locale {
+  width: min(100%, 32rem);
+}
+
+.strumenti-filtri .input-group-text {
+  background: var(--superficie);
+  border-color: var(--bordo);
+  color: var(--testo-3);
+}
+
+.btn-azzera-ricerca {
+  width: 42px;
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.riepilogo-risultati {
+  min-height: 1.25rem;
+  margin: 0;
+  color: var(--testo-3);
+  font-size: 13px;
+}
+
+.strumenti-lista .riepilogo-risultati {
+  flex: 0 0 auto;
+  padding-bottom: 0.55rem;
+}
+
+.pannello-filtri-visite .card-body {
+  padding: 1rem;
+}
+
+.intestazione-prenotazione-mobile,
+.attivatore-altri-filtri-visite {
+  display: none;
+}
+
+.filtri-visite-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas:
+    "stato data-iniziale"
+    "data-finale ricerca"
+    "azioni azioni";
+  gap: 0.8rem 1rem;
+  align-items: end;
+}
+
+.campo-filtro-stato {
+  grid-area: stato;
+}
+
+.filtro-ricerca-visite {
+  grid-area: ricerca;
+}
+
+.filtri-date-visite {
+  display: contents;
+}
+
+.campo-data-iniziale-visite {
+  grid-area: data-iniziale;
+}
+
+.campo-data-finale-visite {
+  grid-area: data-finale;
+}
+
+.filtro-azioni-visite {
+  grid-area: azioni;
+}
+
+.riepilogo-filtri-visite {
+  display: flex;
+  min-height: 1.25rem;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+#conteggioFiltriAttivi {
+  display: none;
+  text-align: right;
+}
+
+.messaggio-validazione {
+  margin: 0.75rem 0 0.25rem;
+  color: var(--annullata-fg);
+  font-size: 13px;
+}
+
+@media (min-width: 1200px) {
+  .filtri-visite-grid {
+    grid-template-columns:
+      minmax(130px, 0.8fr)
+      minmax(140px, 0.85fr)
+      minmax(140px, 0.85fr)
+      minmax(210px, 1.4fr)
+      auto;
+    grid-template-areas: "stato data-iniziale data-finale ricerca azioni";
+  }
+}
+
+/* Angoli arrotondati coerenti anche per le modali. */
+.modal-content {
+  border: 1px solid var(--bordo);
+  border-radius: var(--raggio-card);
+}
+
+/* Form principali: target tattili leggibili senza alterare la resa desktop. */
+@media (max-width: 767.98px) {
+  #sezione-visite > h2 {
+    margin-bottom: 1rem !important;
+  }
+
+  .card-prenotazione-visita {
+    margin-bottom: 0.75rem !important;
+  }
+
+  .intestazione-prenotazione-desktop {
+    display: none;
+  }
+
+  .intestazione-prenotazione-mobile {
+    display: block;
+    padding: 0;
+  }
+
+  .pulsante-pannello-mobile {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.7rem 1rem;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .pulsante-pannello-mobile:focus-visible {
+    outline: 3px solid rgba(29, 158, 117, 0.28);
+    outline-offset: -3px;
+  }
+
+  .chevron-pannello {
+    transition: transform 160ms ease;
+  }
+
+  .pulsante-pannello-mobile[aria-expanded="true"] .chevron-pannello {
+    transform: rotate(180deg);
+  }
+
+  .strumenti-lista {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.35rem;
+  }
+
+  .campo-ricerca-locale {
+    width: 100%;
+  }
+
+  .strumenti-lista .riepilogo-risultati {
+    padding-bottom: 0;
+  }
+
+  .strumenti-filtri :is(.form-control, .form-select, .btn, .input-group-text) {
+    min-height: 44px;
+  }
+
+  .btn-azzera-ricerca {
+    width: 44px;
+  }
+
+  .filtri-visite-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "stato ricerca"
+      "data-iniziale data-finale"
+      "azioni azioni";
+  }
+
+  .btn-azzera-filtri-visite {
+    border-color: var(--bordo);
+    color: var(--testo-2);
+  }
+
+  .btn-azzera-filtri-visite:hover:not(:disabled),
+  .btn-azzera-filtri-visite:focus-visible {
+    border-color: var(--testo-3);
+    background: var(--sfondo);
+    color: var(--testo);
+  }
+
+  .btn-azzera-filtri-visite:disabled {
+    border-color: var(--bordo);
+    background: transparent;
+    color: var(--testo-3);
+    opacity: 1;
+  }
+
+  .filtro-azioni-visite .btn {
+    min-width: min(100%, 12rem);
+  }
+
+  .riepilogo-filtri-visite {
+    margin-top: 0.35rem;
+    justify-content: space-between;
+  }
+
+  #conteggioFiltriAttivi {
+    display: block;
+  }
+
+  :is(.modal-anagrafica, #formVisita, #formReferto) :is(.form-control, .form-select) {
+    min-height: 44px;
+  }
+
+  .modal-anagrafica .form-check {
+    display: flex;
+    min-height: 44px;
+    padding-left: 0;
+    align-items: center;
+  }
+
+  .modal-anagrafica .form-check-input {
+    flex: 0 0 auto;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0;
+  }
+
+  .modal-anagrafica .form-check-label {
+    display: flex;
+    min-height: 44px;
+    padding: 0.5rem 0.25rem 0.5rem 0.65rem;
+    align-items: center;
+  }
+
+  .modal-anagrafica .btn-close {
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+  }
+
+  .modal-anagrafica .modal-footer .btn,
+  #modaleConfermaAnnullamento .modal-footer .btn,
+  #formVisita button[type="submit"],
+  #formReferto button[type="submit"] {
+    min-height: 44px;
+  }
+
+  #areaMessaggi {
+    width: min(100%, 24rem);
+  }
+}
+
+@media (max-width: 575.98px) {
+  .pannello-filtri-visite .card-body {
+    padding: 0.8rem;
+  }
+
+  .filtri-visite-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "stato"
+      "ricerca"
+      "altri"
+      "date"
+      "azioni";
+    gap: 0.7rem;
+  }
+
+  .attivatore-altri-filtri-visite {
+    display: block;
+    grid-area: altri;
+  }
+
+  #toggleAltriFiltriVisite {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .filtri-date-visite {
+    display: grid;
+    grid-area: date;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.7rem;
+  }
+
+  .filtri-date-visite[hidden] {
+    display: none;
+  }
+
+  .campo-data-iniziale-visite,
+  .campo-data-finale-visite {
+    grid-area: auto;
+  }
+
+  .filtro-azioni-visite .btn {
+    width: 100%;
+  }
+
+  .riepilogo-filtri-visite {
+    align-items: flex-start;
+  }
+}
+
+/* Le anagrafiche diventano fullscreen solo sugli smartphone. Il corpo è
+   l'unica area scrollabile; header e footer restano sempre raggiungibili. */
+@media (max-width: 575.98px) {
+  .modal-anagrafica .modal-dialog {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .modal-anagrafica .modal-content {
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .modal-anagrafica .modal-header,
+  .modal-anagrafica .modal-footer {
+    flex: 0 0 auto;
+  }
+
+  .modal-anagrafica .modal-body {
+    min-width: 0;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-bottom: 1rem;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .modal-anagrafica .modal-footer {
+    padding-bottom: calc(0.75rem + var(--safe-area-bottom));
+  }
+
+  .modal-anagrafica .modal-footer .btn {
+    flex: 1 1 0;
+  }
+
+  #formVisita button[type="submit"],
+  #formReferto button[type="submit"] {
+    width: 100%;
+  }
+}

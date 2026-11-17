@@ -1,0 +1,31 @@
+{
+  "phase": "F40 Fidelity Fix 2",
+  "modified_files": [
+    "frontend/v2/js/reception-pages.mjs",
+    "frontend/v2/js/workflow-pages.mjs",
+    "frontend/v2/styles/pages.css",
+    "tests_v2/frontend_f40_reception.test.mjs",
+    "tests_v2/frontend_f40_fidelity_fix.test.mjs",
+    "tests_v2/frontend_f40_fidelity_fix2.test.mjs"
+  ],
+  "visual_surfaces": [
+    "Nuovo paziente",
+    "Dettaglio appuntamento",
+    "Notifiche",
+    "Check-in registrato"
+  ],
+  "tests": {
+    "f40_targeted": "17/17",
+    "frontend_v2": "116/116",
+    "frontend_v1": "112/112",
+    "mjs_syntax": "PASS"
+  },
+  "responsive_widths": [
+    412,
+    390,
+    360,
+    320
+  ],
+  "horizontal_overflow": false,
+  "backend_changed": false
+}

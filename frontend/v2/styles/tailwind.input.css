@@ -1,0 +1,58 @@
+/*
+ * F35 Salus Design System adapter.
+ * Tailwind stays build-time only; Preflight remains intentionally omitted.
+ * The `tw:` prefix isolates utility classes from existing semantic CSS.
+ */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme) prefix(tw);
+@import "tailwindcss/utilities.css" layer(utilities) source(none) prefix(tw);
+
+/*
+ * Tailwind utilities are an adapter over the semantic runtime tokens defined in
+ * tokens.css. This keeps one visual vocabulary while allowing incremental F36+
+ * adoption. `static` exposes the complete Salus token API even before a given
+ * utility is used by a production component.
+ */
+@theme static {
+  --color-salus-50: var(--salus-primary-surface);
+  --color-salus-600: var(--salus-primary);
+  --color-salus-700: var(--salus-primary-strong);
+  --color-canvas: var(--salus-page-bg);
+  --color-surface: var(--salus-surface);
+  --color-border: var(--salus-border);
+  --color-control-border: var(--salus-control-border);
+  --color-heading: var(--salus-heading);
+  --color-text: var(--salus-text);
+  --color-muted: var(--salus-text-secondary);
+  --color-success: var(--salus-success);
+  --color-warning: var(--salus-warning);
+  --color-danger: var(--salus-danger);
+  --color-info: var(--salus-info);
+
+  --font-salus: var(--font);
+
+  --spacing-salus-1: var(--space-1);
+  --spacing-salus-2: var(--space-2);
+  --spacing-salus-3: var(--space-3);
+  --spacing-salus-4: var(--space-4);
+  --spacing-salus-5: var(--space-5);
+  --spacing-salus-6: var(--space-6);
+  --spacing-salus-7: var(--space-7);
+
+  --radius-control: var(--radius-sm);
+  --radius-card: var(--radius-md);
+  --radius-panel: var(--radius-lg);
+  --radius-pill: var(--radius-pill);
+
+  --shadow-card: var(--shadow-card);
+  --shadow-floating: var(--shadow-floating);
+  --shadow-drawer: var(--shadow-drawer);
+
+  --breakpoint-compact: 48rem;
+  --breakpoint-shell: 64rem;
+}
+
+/* Scan only V2 browser sources. Class names must be complete/static strings. */
+@source "../index.html";
+@source "../js";

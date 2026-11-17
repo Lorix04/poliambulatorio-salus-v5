@@ -1,0 +1,58 @@
+name: V2 release evidence
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v2.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Python
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: 3.12.13
+      - name: uv
+        uses: astral-sh/setup-uv@85856786d1ce8acfbcc2f13a5f3fbd6b938f9f41 # v7.1.2
+        with:
+          version: 0.11.32
+          enable-cache: true
+          cache-dependency-glob: requirements.txt
+      - name: Install from lock and validate workflows
+        run: |
+          uv venv --python 3.12.13 .venv-ci
+          uv pip sync --python .venv-ci/bin/python requirements.txt
+          .venv-ci/bin/python scripts/ci/validate_workflows.py
+      - name: Generate non-sensitive release evidence
+        env:
+          APP_ENV: test
+          DATABASE_URL: postgresql+psycopg://ci:synthetic@127.0.0.1:5432/salus_test_ci
+          SALUS_TEST_DATABASE: "1"
+          AUDIT_IP_HMAC_KEY: 1111111111111111111111111111111111111111111111111111111111111111
+          AUTH_THROTTLE_HMAC_KEY: 2222222222222222222222222222222222222222222222222222222222222222
+        run: |
+          mkdir -p build/release
+          .venv-ci/bin/python scripts/export_v2_openapi.py
+          git diff --exit-code -- docs/v2/openapi-v2.json
+          .venv-ci/bin/python scripts/ci/generate_sbom.py --commit "${GITHUB_SHA}" --output build/release/sbom.cdx.json
+          .venv-ci/bin/python scripts/ci/generate_release_metadata.py --commit "${GITHUB_SHA}" --sbom build/release/sbom.cdx.json --output build/release/release-metadata.json
+          cp docs/v2/openapi-v2.json build/release/openapi-v2.json
+      - name: Upload release evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: salus-v2-release-evidence-${{ github.sha }}
+          path: |
+            build/release/sbom.cdx.json
+            build/release/release-metadata.json
+            build/release/openapi-v2.json
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 14

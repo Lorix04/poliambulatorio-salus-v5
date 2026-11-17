@@ -1,0 +1,106 @@
+# Registro delle decisioni
+
+## Correzione V5 autorizzata — 2026-10-29
+
+[ADR-036](adr/ADR-036-care-relationship-site-snapshot.md) introduce snapshot di
+sede per CareRelationship e migrazione limitata ai database di test verificati.
+La scelta è stata autorizzata dall'utente durante il collaudo V5; non avanza una
+fase della roadmap né introduce permission. Legacy manuali ambigue restano
+UNRESOLVED, senza inferenze da assegnazioni attuali.
+
+## Decisione corrente F29
+
+[ADR-021](adr/ADR-021-single-role-account-contexts.md) risolve B29-01 e approva il
+modello A: account/e-mail distinti fra Patient, Staff e Administration, e-mail
+globalmente unique. Reassignment solo amministrativo, nuova riga, revoca globale
+sessioni e audit atomico. I parametri/evidence F0–F28 sotto sono storici dove
+superseded; nessun nuovo schema implementato. Gap nell'[impact plan](ui-redesign-impact-plan.md).
+
+## Decisioni congelate
+
+| ID | Decisione | Stato |
+|---|---|---|
+| ADR-001 | Modular Monolith con confini applicativi | Accepted |
+| ADR-002 | PostgreSQL unico database runtime V2 | Accepted |
+| ADR-003 | Sessioni opache server-side | Accepted; switch/timeout alternatives superseded by ADR-021 |
+| ADR-004 | Un solo active role per sessione (HISTORICAL RC1) | Superseded by ADR-021 |
+| ADR-005 | CareRelationship deterministica e time-bounded | Accepted |
+| ADR-006 | Slot liberi calcolati e rivalidati | Accepted |
+| ADR-007 | Constraint PostgreSQL sugli overlap tramite occupancy comune | Accepted |
+| ADR-008 | First-available ordinato deterministicamente | Accepted |
+| ADR-009 | Room allocata dal backend | Accepted |
+| ADR-010 | Europe/Rome con timestamp aware | Accepted |
+| ADR-011 | API versionata `/api/v2` | Accepted |
+| ADR-012 | Vanilla JS con ES Modules progressivi | Accepted |
+| ADR-013 | Storage documenti controllato e separato | Accepted |
+| ADR-014 | Transactional Outbox limitato | Accepted |
+| ADR-015 | Notifiche in-app nel Core | Accepted |
+| ADR-016 | AuditEvent sincrono | Accepted |
+| ADR-017 | Versioning ottimistico degli aggregate critici | Accepted |
+| ADR-018 | Migrazioni classificate e rollback esplicito | Accepted |
+| ADR-019 | Configurazione runtime e sicurezza database test | Accepted |
+| ADR-020 | Stateful Identity Security Model | Accepted; multi-role/switch superseded by ADR-021 |
+| ADR-021 | Single-role accounts, contesti separati e UserRole storico | Accepted — F29, 2026-09-17 |
+
+Gli ADR completi sono in [`adr/`](adr/).
+
+## Parametri Core risolti in FASE 0
+
+- public ID: UUID v4 server-generated, immutabile, non sequenziale all'esterno;
+- timezone organizzativa: `Europe/Rome`; persistenza degli istanti in UTC `timestamptz`;
+- booking horizon: 180 giorni; step slot: 15 minuti;
+- cancellazione/riprogrammazione paziente: almeno 24 ore prima;
+- late threshold: 10 minuti derivato; no-show eleggibile dopo 15 minuti e confermato manualmente;
+- follow-up: 30 giorni dalla completion dell'Encounter;
+- invito: 24 ore, monouso; password reset: 30 minuti, monouso;
+- idempotency booking: 24 ore, scope user+endpoint+key e fingerprint SHA-256 canonicale;
+- pagination: default 25, massimo 100;
+- documenti: PDF/JPEG/PNG validati, massimo 10 MiB, SHA-256;
+- sessione DEMO configurabile: Staff idle 30 minuti/absolute 8 ore; Patient idle 60 minuti/absolute 24 ore; revoca immediata server-side;
+- optimistic concurrency: `If-Match`/`ETag` sul contatore `version`.
+
+## Support matrix Core
+
+Python `3.12.x`, PostgreSQL `17.x` con `btree_gist`, SQLAlchemy `2.0.x`, `psycopg 3.x` e una linea Alembic compatibile con SQLAlchemy 2.0 sono congelati. FastAPI/Pydantic restano su una combinazione compatibile con V1 e Python 3.12 senza cambi major non necessari. Le patch esatte vengono scelte e bloccate in FASE 1 e registrate per ogni release.
+
+La readiness è incrementale: FASE 1 verifica configurazione, PostgreSQL e Alembic; FASE 11 aggiunge document storage; FASE 12 aggiunge worker/outbox se presente. Non si dichiara non-ready per una capability non ancora installata.
+
+## Parametri implementativi FASE 1
+
+La Platform V2 vive in `app/v2/` nel Modular Monolith, usa l'entry point
+`app.v2.main:app` e conserva `app.main:app` come V1 immutata. Le versioni risolte
+sono Python 3.12.13, PostgreSQL 17.11, SQLAlchemy 2.0.36, psycopg 3.3.4,
+Alembic 1.19.1, FastAPI 0.115.6, Pydantic 2.10.4, pydantic-settings 2.15.0 e
+tzdata 2026.3. La baseline Alembic `20260824_0001` è `DOWNGRADE_SAFE` e non
+crea entità di dominio.
+
+L'implementazione Identity FASE 2 usa `pwdlib 0.3.1` mantenendo invariato il
+profilo Argon2id congelato. Le pseudonimizzazioni a bassa entropia usano due
+chiavi HMAC-SHA-256 obbligatorie e distinte; i token ad alta entropia restano
+digest SHA-256 come previsto da ADR-020.
+
+## Configurazione Core
+
+`APP_ENV` è obbligatoria senza default e ammette esclusivamente `development`, `test`, `demo`, `production_like`. `DATABASE_URL` è obbligatoria senza default e usa PostgreSQL/psycopg; `ORGANIZATION_TIMEZONE` ha default `Europe/Rome`. Process environment prevale su `.env`, consentito solo per development/test/demo; `production_like` usa process environment/secret injection. Configurazione invalida fallisce prima di Engine/server senza fallback SQLite.
+
+Il guard DB mutativo richiede insieme `APP_ENV=test`, `SALUS_TEST_DATABASE=1` esatto, DSN PostgreSQL/psycopg e un dbname che sia esattamente `salus_test` oppure `salus_test_<suffix>` conforme a `^salus_test(?:_[a-z0-9]+(?:_[a-z0-9]+)*)?$`. La specifica e il rationale sono in ADR-019.
+
+## Ambiguità e compatibilità V1
+
+Nessuna ambiguità bloccante resta aperta per il re-audit. Il profilo Argon2id FASE 2 è fissato a 19456 KiB/2/1 con salt 16/hash 32 e deve essere benchmarkato senza autotuning; budget connessioni e soglie di alert hanno criteri e fase di misura definiti, ma non cambiano il modello architetturale.
+
+La V1 non ha concetti equivalenti per account, room, service, care relationship o audit. Non si inventano valori clinici: i dati mancanti sono colmati solo da mapping espliciti, record tecnici di migrazione o coda di remediation. Si veda [migration-plan.md](migration-plan.md).
+
+## Architecture Freeze Identity FASE 2
+
+ADR-020 congela il profilo Identity stateful e il sequencing: FASE 2 crea User/Role/Session/token/throttle e AuditEvent minimale; FASE 3 catalogo Permission/enforcement RBAC e API admin; FASE 4 Organization/Patient master/StaffMember/scope; FASE 8 PatientAccountLink; FASE 9 CareRelationship resource-aware; FASE 12 query/governance Audit; FASE 18 password blocklist e hardening distribuito/proxy-aware. Nessuna entità deferred compare nella migration Identity.
+
+Il contratto persistence finale congela inoltre `User` con campi, CHECK, version/credential_version, timestamp e indici espliciti; `AuditEvent` con FK actor interne nullable `RESTRICT`, snapshot ruolo/target, outcome checked, JSONB allowlisted, IP hash, schema version e indici minimi. La FASE 8 richiede una revision Alembic propria attesa `DOWNGRADE_SAFE` per PatientAccountLink e le sole estensioni Identity del Patient Portal.
+
+## Regola di modifica
+
+Una decisione Accepted non si modifica in-place: un nuovo ADR deve indicare `Supersedes`, motivazione, impatto su schema/API/security/migration e aggiornare roadmap e traceability. Una semplice scelta implementativa può essere registrata qui solo se non cambia i contratti congelati.
+
+## Errata dell'audit Architecture Freeze
+
+La revisione pre-implementazione del 2026-08-23 ha corretto ambiguità e contraddizioni interne prima che esistesse codice V2. Gli ADR pertinenti sono stati chiariti in-place su richiesta della revisione perché non viene sostituita un'implementazione o una decisione rilasciata: support matrix/readiness, User/Session, CareRelationship, ResourceOccupancy/lock, masking 403/404, Report/Document, Audit/Outbox, pricing, import, performance, UAT e CI ora hanno una sola regola normativa. Il gate finale del 2026-08-24 ha inoltre congelato record storici PatientAccountLink, configurazione FASE 1 tramite ADR-019 e stato Document `PENDING_UPLOAD`. Modifiche successive tornano alla normale regola `Supersedes`.

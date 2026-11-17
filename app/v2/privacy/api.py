@@ -1,0 +1,86 @@
+"""Privacy Core HTTP contracts."""
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.v2.identity.api import _db, authenticated_mutation, authenticated_session
+from app.v2.identity.service import AuthenticatedSession
+from app.v2.shared.http import strong_etag
+from app.v2.shared.pagination import page_response
+
+
+router = APIRouter(prefix="/api/v2", tags=["Privacy V2"])
+
+
+class NoticeInput(BaseModel):
+    version_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=50_000)
+
+
+class ConsentInput(BaseModel):
+    notice_public_id: UUID
+    purpose_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z0-9_]+$")
+    decision: str = Field(pattern=r"^(GRANTED|WITHDRAWN)$")
+    collection_channel: str = Field(pattern=r"^(IN_PERSON|PORTAL|PHONE)$")
+    correction_of: UUID | None = None
+    reason_code: str | None = Field(default=None, max_length=64, pattern=r"^[A-Z0-9_]+$")
+
+
+def _principal(request, db, authenticated, permission):
+    return request.app.state.authorization_service.require(
+        db, authenticated, permission, request_id=request.headers.get("X-Request-ID")
+    )
+
+
+def _page(request, items, page, page_size, total):
+    return page_response(request, items, page=page, page_size=page_size, total=total)
+
+
+@router.post("/privacy/notices", status_code=201)
+def create_notice(payload: NoticeInput, request: Request, response: Response, db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    principal = _principal(request, db, authenticated, "privacy.notice.manage")
+    row = request.app.state.privacy_service.create_notice(db, principal, **payload.model_dump(), request_id=request.headers.get("X-Request-ID"))
+    response.headers["ETag"] = strong_etag("privacy-notice", row.public_id, row.version)
+    return {"data": {"public_id": str(row.public_id), "version_code": row.version_code, "status": row.status, "version": row.version}}
+
+
+@router.post("/privacy/notices/{public_id}/publish")
+def publish_notice(public_id: UUID, request: Request, response: Response, db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    principal = _principal(request, db, authenticated, "privacy.notice.manage")
+    row = request.app.state.privacy_service.publish_notice(db, principal, public_id=public_id, if_match=request.headers.get("If-Match"), request_id=request.headers.get("X-Request-ID"))
+    response.headers["ETag"] = strong_etag("privacy-notice", row.public_id, row.version)
+    return {"data": {"public_id": str(row.public_id), "version_code": row.version_code, "status": row.status, "version": row.version}}
+
+
+@router.get("/privacy/notices/current")
+def current_notice(request: Request, db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = request.app.state.authorization_service.principal(db, authenticated)
+    row = request.app.state.privacy_service.current_notice(db, principal)
+    if row is None:
+        return {"data": None}
+    return {"data": {"public_id": str(row.public_id), "version_code": row.version_code, "title": row.title, "body": row.body, "published_at": row.published_at.isoformat()}}
+
+
+@router.post("/patients/{patient_public_id}/consents", status_code=201)
+def record_consent(patient_public_id: UUID, payload: ConsentInput, request: Request, db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    principal = _principal(request, db, authenticated, "privacy.consent.collect")
+    row = request.app.state.privacy_service.record_consent(db, principal, patient_public_id=patient_public_id, **payload.model_dump(), request_id=request.headers.get("X-Request-ID"))
+    return {"data": {"public_id": str(row.public_id), "status": row.status, "decision": row.decision, "recorded_at": row.recorded_at.isoformat()}}
+
+
+@router.get("/patients/me/consents")
+def own_consents(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _principal(request, db, authenticated, "privacy.read.own")
+    items, total = request.app.state.privacy_service.consent_history(db, principal, page=page, page_size=page_size, request_id=request.headers.get("X-Request-ID"))
+    return _page(request, items, page, page_size, total)
+
+
+@router.get("/patients/me/access-log")
+def own_access_log(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _principal(request, db, authenticated, "privacy.read.own")
+    items, total = request.app.state.privacy_service.access_log(db, principal, page=page, page_size=page_size, request_id=request.headers.get("X-Request-ID"))
+    return _page(request, items, page, page_size, total)

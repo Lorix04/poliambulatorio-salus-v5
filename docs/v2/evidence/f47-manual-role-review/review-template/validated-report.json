@@ -1,0 +1,263 @@
+{
+  "schema_version": 1,
+  "phase": "F47",
+  "status": "FAIL",
+  "manifest_sha256": "98e053183526e4c6af5b98d4a38eda515fae2575bb093858fd6b4a833567f784",
+  "reviewer": {
+    "name": "",
+    "reviewed_at": "",
+    "human_confirmation": false
+  },
+  "environment": {
+    "runtime_kind": "docker-compose",
+    "base_url": "",
+    "commit_sha": "",
+    "browser": "",
+    "os": "",
+    "synthetic_data": true
+  },
+  "checks": [
+    {
+      "id": "PATIENT-01",
+      "role_code": "PATIENT",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "PATIENT-02",
+      "role_code": "PATIENT",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "PATIENT-03",
+      "role_code": "PATIENT",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "PATIENT-04",
+      "role_code": "PATIENT",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "RECEPTION-01",
+      "role_code": "RECEPTION",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "RECEPTION-02",
+      "role_code": "RECEPTION",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "RECEPTION-03",
+      "role_code": "RECEPTION",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "RECEPTION-04",
+      "role_code": "RECEPTION",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "DOCTOR-01",
+      "role_code": "DOCTOR",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "DOCTOR-02",
+      "role_code": "DOCTOR",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "DOCTOR-03",
+      "role_code": "DOCTOR",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "DOCTOR-04",
+      "role_code": "DOCTOR",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "NURSE-01",
+      "role_code": "NURSE",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "NURSE-02",
+      "role_code": "NURSE",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "NURSE-03",
+      "role_code": "NURSE",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "NURSE-04",
+      "role_code": "NURSE",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "HEALTH_MANAGER-01",
+      "role_code": "HEALTH_MANAGER",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "HEALTH_MANAGER-02",
+      "role_code": "HEALTH_MANAGER",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "HEALTH_MANAGER-03",
+      "role_code": "HEALTH_MANAGER",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "HEALTH_MANAGER-04",
+      "role_code": "HEALTH_MANAGER",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "AUDITOR-01",
+      "role_code": "AUDITOR",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "AUDITOR-02",
+      "role_code": "AUDITOR",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "AUDITOR-03",
+      "role_code": "AUDITOR",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "AUDITOR-04",
+      "role_code": "AUDITOR",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "SYSADMIN-01",
+      "role_code": "SYSADMIN",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "SYSADMIN-02",
+      "role_code": "SYSADMIN",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "SYSADMIN-03",
+      "role_code": "SYSADMIN",
+      "status": "PENDING",
+      "evidence": []
+    },
+    {
+      "id": "SYSADMIN-04",
+      "role_code": "SYSADMIN",
+      "status": "PENDING",
+      "evidence": []
+    }
+  ],
+  "findings": [],
+  "evidence_sha256": {},
+  "errors": [
+    "reviewer.name is required",
+    "reviewer.human_confirmation must be true",
+    "reviewer.reviewed_at must be timezone-aware ISO-8601",
+    "environment.commit_sha must be a 40-hex commit SHA",
+    "environment.base_url is required",
+    "environment.browser is required",
+    "environment.os is required",
+    "PATIENT-01: status is PENDING, gate requires PASS",
+    "PATIENT-01: missing/non-empty evidence patient/01-landing-desktop.png",
+    "PATIENT-01: missing/non-empty evidence patient/01-landing-mobile.png",
+    "PATIENT-02: status is PENDING, gate requires PASS",
+    "PATIENT-02: missing/non-empty evidence patient/02-forced-browsing.png",
+    "PATIENT-03: status is PENDING, gate requires PASS",
+    "PATIENT-03: missing/non-empty evidence patient/03-own-scope.txt",
+    "PATIENT-04: status is PENDING, gate requires PASS",
+    "PATIENT-04: missing/non-empty evidence patient/04-post-logout.png",
+    "RECEPTION-01: status is PENDING, gate requires PASS",
+    "RECEPTION-01: missing/non-empty evidence reception/01-landing-desktop.png",
+    "RECEPTION-01: missing/non-empty evidence reception/01-landing-mobile.png",
+    "RECEPTION-02: status is PENDING, gate requires PASS",
+    "RECEPTION-02: missing/non-empty evidence reception/02-forced-browsing.png",
+    "RECEPTION-03: status is PENDING, gate requires PASS",
+    "RECEPTION-03: missing/non-empty evidence reception/03-clinical-deny.txt",
+    "RECEPTION-04: status is PENDING, gate requires PASS",
+    "RECEPTION-04: missing/non-empty evidence reception/04-post-logout.png",
+    "DOCTOR-01: status is PENDING, gate requires PASS",
+    "DOCTOR-01: missing/non-empty evidence doctor/01-landing-desktop.png",
+    "DOCTOR-01: missing/non-empty evidence doctor/01-landing-mobile.png",
+    "DOCTOR-02: status is PENDING, gate requires PASS",
+    "DOCTOR-02: missing/non-empty evidence doctor/02-forced-browsing.png",
+    "DOCTOR-03: status is PENDING, gate requires PASS",
+    "DOCTOR-03: missing/non-empty evidence doctor/03-relationship-boundary.txt",
+    "DOCTOR-04: status is PENDING, gate requires PASS",
+    "DOCTOR-04: missing/non-empty evidence doctor/04-post-logout.png",
+    "NURSE-01: status is PENDING, gate requires PASS",
+    "NURSE-01: missing/non-empty evidence nurse/01-landing-desktop.png",
+    "NURSE-01: missing/non-empty evidence nurse/01-landing-mobile.png",
+    "NURSE-02: status is PENDING, gate requires PASS",
+    "NURSE-02: missing/non-empty evidence nurse/02-forced-browsing.png",
+    "NURSE-03: status is PENDING, gate requires PASS",
+    "NURSE-03: missing/non-empty evidence nurse/03-assignment-boundary.txt",
+    "NURSE-04: status is PENDING, gate requires PASS",
+    "NURSE-04: missing/non-empty evidence nurse/04-post-logout.png",
+    "HEALTH_MANAGER-01: status is PENDING, gate requires PASS",
+    "HEALTH_MANAGER-01: missing/non-empty evidence health-manager/01-landing-desktop.png",
+    "HEALTH_MANAGER-01: missing/non-empty evidence health-manager/01-landing-mobile.png",
+    "HEALTH_MANAGER-02: status is PENDING, gate requires PASS",
+    "HEALTH_MANAGER-02: missing/non-empty evidence health-manager/02-forced-browsing.png",
+    "HEALTH_MANAGER-03: status is PENDING, gate requires PASS",
+    "HEALTH_MANAGER-03: missing/non-empty evidence health-manager/03-governance-boundary.txt",
+    "HEALTH_MANAGER-04: status is PENDING, gate requires PASS",
+    "HEALTH_MANAGER-04: missing/non-empty evidence health-manager/04-post-logout.png",
+    "AUDITOR-01: status is PENDING, gate requires PASS",
+    "AUDITOR-01: missing/non-empty evidence auditor/01-landing-desktop.png",
+    "AUDITOR-01: missing/non-empty evidence auditor/01-landing-mobile.png",
+    "AUDITOR-02: status is PENDING, gate requires PASS",
+    "AUDITOR-02: missing/non-empty evidence auditor/02-forced-browsing.png",
+    "AUDITOR-03: status is PENDING, gate requires PASS",
+    "AUDITOR-03: missing/non-empty evidence auditor/03-metadata-boundary.txt",
+    "AUDITOR-04: status is PENDING, gate requires PASS",
+    "AUDITOR-04: missing/non-empty evidence auditor/04-post-logout.png",
+    "SYSADMIN-01: status is PENDING, gate requires PASS",
+    "SYSADMIN-01: missing/non-empty evidence sysadmin/01-landing-desktop.png",
+    "SYSADMIN-01: missing/non-empty evidence sysadmin/01-landing-mobile.png",
+    "SYSADMIN-02: status is PENDING, gate requires PASS",
+    "SYSADMIN-02: missing/non-empty evidence sysadmin/02-forced-browsing.png",
+    "SYSADMIN-03: status is PENDING, gate requires PASS",
+    "SYSADMIN-03: missing/non-empty evidence sysadmin/03-no-clinical.txt",
+    "SYSADMIN-04: status is PENDING, gate requires PASS",
+    "SYSADMIN-04: missing/non-empty evidence sysadmin/04-post-logout.png"
+  ]
+}

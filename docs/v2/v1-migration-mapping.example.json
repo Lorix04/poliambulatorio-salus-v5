@@ -1,0 +1,23 @@
+{
+  "organization": {
+    "code": "SALUS-V1-IMPORT",
+    "name": "Poliambulatorio Salus — import V1"
+  },
+  "location": {
+    "address": null,
+    "code": "V1-LOCATION",
+    "name": "Sede legacy da verificare"
+  },
+  "room_by_specialty": {
+    "1": {"capacity": 1, "code": "V1-CARD", "name": "Ambulatorio Cardiologia legacy", "room_type": "GENERAL"},
+    "2": {"capacity": 1, "code": "V1-DERM", "name": "Ambulatorio Dermatologia legacy", "room_type": "GENERAL"},
+    "3": {"capacity": 1, "code": "V1-ORTO", "name": "Ambulatorio Ortopedia legacy", "room_type": "GENERAL"},
+    "4": {"capacity": 1, "code": "V1-PEDI", "name": "Ambulatorio Pediatria legacy", "room_type": "GENERAL"}
+  },
+  "service_by_specialty": {
+    "1": {"buffer_after_minutes": 0, "buffer_before_minutes": 0, "code": "V1-CARD", "duration_minutes": 30, "name": "Visita cardiologica legacy", "room_type": "GENERAL"},
+    "2": {"buffer_after_minutes": 0, "buffer_before_minutes": 0, "code": "V1-DERM", "duration_minutes": 30, "name": "Visita dermatologica legacy", "room_type": "GENERAL"},
+    "3": {"buffer_after_minutes": 0, "buffer_before_minutes": 0, "code": "V1-ORTO", "duration_minutes": 30, "name": "Visita ortopedica legacy", "room_type": "GENERAL"},
+    "4": {"buffer_after_minutes": 0, "buffer_before_minutes": 0, "code": "V1-PEDI", "duration_minutes": 30, "name": "Visita pediatrica legacy", "room_type": "GENERAL"}
+  }
+}

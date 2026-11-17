@@ -1,0 +1,286 @@
+{
+  "status": "PASS",
+  "phase": "F46",
+  "policy": {
+    "pixel_delta_threshold": 24,
+    "max_diff_ratio": 0.0002,
+    "animations": "disabled",
+    "screenshot_scale": "css",
+    "full_page": false,
+    "baseline_updates_require_acknowledgement": "F46_VISUAL_CHANGE_REVIEWED"
+  },
+  "source_digest": "b90fa91b37b5dde59839f3dbe7fbf4086e46643016fa62c03108fae9f77324a7",
+  "baseline_source_digest": "b90fa91b37b5dde59839f3dbe7fbf4086e46643016fa62c03108fae9f77324a7",
+  "environment_drift": [],
+  "expected_environment": {
+    "browser": "144.0.7559.96",
+    "browser_executable": "chromium",
+    "playwright": "1.57.0",
+    "python": "3.13.5",
+    "os": "Linux 6.18.44",
+    "machine": "x86_64",
+    "locale": "it-IT",
+    "timezone": "Europe/Rome",
+    "device_scale_factor": 1,
+    "color_scheme": "light",
+    "reduced_motion": "reduce"
+  },
+  "actual_environment": {
+    "browser": "144.0.7559.96",
+    "browser_executable": "chromium",
+    "playwright": "1.57.0",
+    "python": "3.13.5",
+    "os": "Linux 6.18.44",
+    "machine": "x86_64",
+    "locale": "it-IT",
+    "timezone": "Europe/Rome",
+    "device_scale_factor": 1,
+    "color_scheme": "light",
+    "reduced_motion": "reduce"
+  },
+  "cases": [
+    {
+      "baseline": "tests_v2/visual_baselines/f46/patient-home__desktop-1440x900.png",
+      "actual": "docs/v2/evidence/f47-manual-role-review/after-visual/actual/patient-home__desktop-1440x900.png",
+      "expected_size": [
+        1440,
+        900
+      ],
+      "actual_size": [
+        1440,
+        900
+      ],
+      "pixel_delta_threshold": 24,
+      "max_diff_ratio": 0.0002,
+      "status": "PASS",
+      "reason": null,
+      "diff_pixels": 0,
+      "total_pixels": 1296000,
+      "diff_ratio": 0.0,
+      "mean_channel_delta": 0.0,
+      "id": "patient-home/desktop",
+      "scenario": "patient-home",
+      "viewport": {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "baseline": "tests_v2/visual_baselines/f46/patient-home__tablet-768x1024.png",
+      "actual": "docs/v2/evidence/f47-manual-role-review/after-visual/actual/patient-home__tablet-768x1024.png",
+      "expected_size": [
+        768,
+        1024
+      ],
+      "actual_size": [
+        768,
+        1024
+      ],
+      "pixel_delta_threshold": 24,
+      "max_diff_ratio": 0.0002,
+      "status": "PASS",
+      "reason": null,
+      "diff_pixels": 0,
+      "total_pixels": 786432,
+      "diff_ratio": 0.0,
+      "mean_channel_delta": 0.0,
+      "id": "patient-home/tablet",
+      "scenario": "patient-home",
+      "viewport": {
+        "name": "tablet",
+        "width": 768,
+        "height": 1024
+      }
+    },
+    {
+      "baseline": "tests_v2/visual_baselines/f46/patient-home__mobile-390x844.png",
+      "actual": "docs/v2/evidence/f47-manual-role-review/after-visual/actual/patient-home__mobile-390x844.png",
+      "expected_size": [
+        390,
+        844
+      ],
+      "actual_size": [
+        390,
+        844
+      ],
+      "pixel_delta_threshold": 24,
+      "max_diff_ratio": 0.0002,
+      "status": "PASS",
+      "reason": null,
+      "diff_pixels": 0,
+      "total_pixels": 329160,
+      "diff_ratio": 0.0,
+      "mean_channel_delta": 0.0,
+      "id": "patient-home/mobile",
+      "scenario": "patient-home",
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "baseline": "tests_v2/visual_baselines/f46/reception-agenda__desktop-1440x900.png",
+      "actual": "docs/v2/evidence/f47-manual-role-review/after-visual/actual/reception-agenda__desktop-1440x900.png",
+      "expected_size": [
+        1440,
+        900
+      ],
+      "actual_size": [
+        1440,
+        900
+      ],
+      "pixel_delta_threshold": 24,
+      "max_diff_ratio": 0.0002,
+      "status": "PASS",
+      "reason": null,
+      "diff_pixels": 0,
+      "total_pixels": 1296000,
+      "diff_ratio": 0.0,
+      "mean_channel_delta": 0.0,
+      "id": "reception-agenda/desktop",
+      "scenario": "reception-agenda",
+      "viewport": {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "baseline": "tests_v2/visual_baselines/f46/reception-agenda__tablet-768x1024.png",
+      "actual": "docs/v2/evidence/f47-manual-role-review/after-visual/actual/reception-agenda__tablet-768x1024.png",
+      "expected_size": [
+        768,
+        1024
+      ],
+      "actual_size": [
+        768,
+        1024
+      ],
+      "pixel_delta_threshold": 24,
+      "max_diff_ratio": 0.0002,
+      "status": "PASS",
+      "reason": null,
+      "diff_pixels": 0,
+      "total_pixels": 786432,
+      "diff_ratio": 0.0,
+      "mean_channel_delta": 0.0,
+      "id": "reception-agenda/tablet",
+      "scenario": "reception-agenda",
+      "viewport": {
+        "name": "tablet",
+        "width": 768,
+        "height": 1024
+      }
+    },
+    {
+      "baseline": "tests_v2/visual_baselines/f46/reception-agenda__mobile-390x844.png",
+      "actual": "docs/v2/evidence/f47-manual-role-review/after-visual/actual/reception-agenda__mobile-390x844.png",
+      "expected_size": [
+        390,
+        844
+      ],
+      "actual_size": [
+        390,
+        844
+      ],
+      "pixel_delta_threshold": 24,
+      "max_diff_ratio": 0.0002,
+      "status": "PASS",
+      "reason": null,
+      "diff_pixels": 0,
+      "total_pixels": 329160,
+      "diff_ratio": 0.0,
+      "mean_channel_delta": 0.0,
+      "id": "reception-agenda/mobile",
+      "scenario": "reception-agenda",
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "baseline": "tests_v2/visual_baselines/f46/doctor-encounter__desktop-1440x900.png",
+      "actual": "docs/v2/evidence/f47-manual-role-review/after-visual/actual/doctor-encounter__desktop-1440x900.png",
+      "expected_size": [
+        1440,
+        900
+      ],
+      "actual_size": [
+        1440,
+        900
+      ],
+      "pixel_delta_threshold": 24,
+      "max_diff_ratio": 0.0002,
+      "status": "PASS",
+      "reason": null,
+      "diff_pixels": 0,
+      "total_pixels": 1296000,
+      "diff_ratio": 0.0,
+      "mean_channel_delta": 0.0,
+      "id": "doctor-encounter/desktop",
+      "scenario": "doctor-encounter",
+      "viewport": {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      }
+    },
+    {
+      "baseline": "tests_v2/visual_baselines/f46/doctor-encounter__tablet-768x1024.png",
+      "actual": "docs/v2/evidence/f47-manual-role-review/after-visual/actual/doctor-encounter__tablet-768x1024.png",
+      "expected_size": [
+        768,
+        1024
+      ],
+      "actual_size": [
+        768,
+        1024
+      ],
+      "pixel_delta_threshold": 24,
+      "max_diff_ratio": 0.0002,
+      "status": "PASS",
+      "reason": null,
+      "diff_pixels": 0,
+      "total_pixels": 786432,
+      "diff_ratio": 0.0,
+      "mean_channel_delta": 0.0,
+      "id": "doctor-encounter/tablet",
+      "scenario": "doctor-encounter",
+      "viewport": {
+        "name": "tablet",
+        "width": 768,
+        "height": 1024
+      }
+    },
+    {
+      "baseline": "tests_v2/visual_baselines/f46/doctor-encounter__mobile-390x844.png",
+      "actual": "docs/v2/evidence/f47-manual-role-review/after-visual/actual/doctor-encounter__mobile-390x844.png",
+      "expected_size": [
+        390,
+        844
+      ],
+      "actual_size": [
+        390,
+        844
+      ],
+      "pixel_delta_threshold": 24,
+      "max_diff_ratio": 0.0002,
+      "status": "PASS",
+      "reason": null,
+      "diff_pixels": 0,
+      "total_pixels": 329160,
+      "diff_ratio": 0.0,
+      "mean_channel_delta": 0.0,
+      "id": "doctor-encounter/mobile",
+      "scenario": "doctor-encounter",
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      }
+    }
+  ]
+}

@@ -1,0 +1,299 @@
+import { alertBox, emptyState, formatDate, h, loadingState, mountDialog, pageHeader,
+  serviceError, setBusy, summaryList, validationSummary } from "./components.mjs";
+import { createAvailabilityRuleList } from "./availability-rule-list.mjs";
+
+const TIME_ZONE = "Europe/Rome";
+const OFFSET = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, timeZoneName: "longOffset" });
+const CIVIL = new Intl.DateTimeFormat("sv-SE", { timeZone: TIME_ZONE, year: "numeric",
+  month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const WEEKDAYS = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"];
+const OPERATIONS = {
+  template: { label: "Template ricorrente", command: "createAvailabilityTemplate" },
+  exception: { label: "Eccezione del professionista", command: "createAvailabilityException" },
+  closure: { label: "Chiusura della sede", command: "createClosureDay" },
+  block: { label: "Blocco di una stanza", command: "createScheduleBlock" },
+};
+
+export function romeOffsets(value) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return [];
+  const nominal = Date.parse(`${value}:00Z`);
+  if (!Number.isFinite(nominal)) return [];
+  // Sample both sides of the possible Rome transition and round-trip each candidate.
+  const offsets = new Set([-86_400_000, 0, 86_400_000].map((delta) =>
+    OFFSET.formatToParts(nominal + delta).find(({ type }) => type === "timeZoneName").value.slice(3)));
+  return [...offsets].filter((offset) => {
+    if (!/^[+-]\d{2}:\d{2}$/.test(offset)) return false;
+    const candidate = Date.parse(`${value}:00${offset}`);
+    if (!Number.isFinite(candidate)) return false;
+    const parts = Object.fromEntries(CIVIL.formatToParts(candidate)
+      .map(({ type, value: part }) => [type, part]));
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}` === value;
+  }).sort().reverse();
+}
+
+async function readCatalog(load, { includeInactive = false } = {}) {
+  const items = [];
+  let page = 1;
+  let next;
+  do {
+    const { payload } = await load(page++);
+    items.push(...payload.items);
+    next = payload.links?.next;
+  } while (next);
+  return includeInactive ? items : items.filter((item) => item.status === "ACTIVE" && (!item.staff_status || item.staff_status === "ACTIVE"));
+}
+
+const field = (label, input) => h("div", { className: "gov-field" },
+  h("label", { for: input.id }, h("span", { text: label })), input);
+const controlId = (kind, name) => `availability-${kind}-${name}`;
+const selectControl = (kind, name, options, { required = true, placeholder = "Seleziona…" } = {}) => h("select",
+  { id: controlId(kind, name), name, required },
+  h("option", { value: "", text: placeholder }),
+  options.map(([value, text]) => h("option", { value, text })));
+const timeInput = (kind, name, type) => h("input", {
+  id: controlId(kind, name), name, type, required: true, autocomplete: "off",
+  min: type === "date" ? "0001-01-01" : undefined, max: type === "date" ? "9999-12-31" : undefined,
+});
+const civilDate = (value) => formatDate(`${value}T12:00:00Z`, { dateStyle: "long", timeZone: TIME_ZONE });
+const selectedLabel = (form, name) => form.elements[name].selectedOptions[0].textContent;
+const optionsFor = (items, label) => items.map((row) => [row.public_id, label(row)]);
+const hourRange = (from, to) => `${from}–${to}`;
+
+function addOffsets(grid, kind, label, input) {
+  const offset = selectControl(kind, `${input.name}_offset`, []);
+  const wrapper = field(label, offset);
+  grid.append(wrapper);
+  function sync() {
+    const offsets = romeOffsets(input.value);
+    const previous = offset.value;
+    wrapper.hidden = offset.disabled = offsets.length < 2;
+    offset.replaceChildren(h("option", { value: "", text: "Seleziona l’offset…" }),
+      ...offsets.map((value) => h("option", { value, text: `UTC${value}` })));
+    if (offsets.includes(previous)) offset.value = previous;
+    return offsets;
+  }
+  input.addEventListener("input", sync);
+  sync();
+  return {
+    sync,
+    instant() {
+      const offsets = sync();
+      if (!offsets.length && input.value) input.setCustomValidity("Quest’ora non esiste nel fuso Europe/Rome.");
+      const chosen = offsets.length > 1 ? offset.value : offsets[0];
+      return input.value && chosen ? `${input.value}:00${chosen}` : null;
+    },
+  };
+}
+
+function showConfirmation({ payload, rows, command, onSuccess, trigger, signal }) {
+  const cancel = h("button", { type: "button", className: "button button--secondary", text: "Indietro" });
+  const confirm = h("button", { type: "button", className: "button", text: "Conferma" });
+  const feedback = h("div");
+  const dialog = h("dialog", { className: "state-dialog gov-availability-confirm", "aria-labelledby": "availability-confirm-title" },
+    h("div", { className: "dialog__body" },
+      h("h2", { id: "availability-confirm-title", text: "Conferma registrazione" }),
+      h("p", { text: "Controlla il periodo e le risorse interessate prima di registrare la regola." }),
+      summaryList(rows), feedback),
+    h("div", { className: "dialog__actions" }, cancel, confirm));
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", (event) => { if (confirm.disabled && cancel.disabled) event.preventDefault(); });
+  confirm.addEventListener("click", async () => {
+    if (confirm.disabled) return;
+    cancel.disabled = true;
+    setBusy(confirm, true, "Registrazione…");
+    feedback.replaceChildren();
+    let uncertain = false;
+    try {
+      const receipt = await command(payload);
+      if (signal?.aborted || !dialog.open) return;
+      onSuccess(receipt);
+      dialog.close();
+    } catch (error) {
+      if (signal?.aborted || !dialog.open) return;
+      const conflict = error.status === 409;
+      uncertain = !error.status || error.status >= 500;
+      const message = conflict ? "Conflitto con una regola o un’occupazione esistente. Rivedi l’intervallo prima di riprovare."
+        : uncertain ? "Esito della registrazione incerto. Verifica con chi gestisce l’agenda prima di inviare di nuovo."
+        : "Registrazione rifiutata. Verifica l’accesso e i dati selezionati prima di riprovare.";
+      const alert = alertBox(message, "danger");
+      alert.tabIndex = -1;
+      feedback.replaceChildren(alert);
+      alert.focus();
+    } finally {
+      setBusy(confirm, false);
+      confirm.disabled = uncertain;
+      cancel.disabled = false;
+    }
+  });
+  mountDialog(dialog, trigger);
+  cancel.focus();
+}
+
+function formFor(kind, api, catalogs, state) {
+  const operation = OPERATIONS[kind];
+  const grid = h("div", { className: "gov-availability-fields" });
+  const form = h("form", { className: "gov-availability-form", novalidate: true }, grid);
+  const select = (name, label, choices, config) => grid.append(field(label, selectControl(kind, name, choices, config)));
+  const input = (name, label, type) => {
+    const node = timeInput(kind, name, type);
+    grid.append(field(label, node));
+    return node;
+  };
+  if (kind !== "block") select("location_public_id", "Sede", optionsFor(catalogs.sites, (site) => site.name));
+  if (kind === "template" || kind === "exception") {
+    select("practitioner_public_id", "Professionista", optionsFor(catalogs.practitioners, (row) =>
+      [row.display_name, row.employee_code].filter(Boolean).join(" · ")));
+    select("service_public_id", "Prestazione", optionsFor(catalogs.services, (row) => row.name),
+      { required: false, placeholder: "Tutte le prestazioni compatibili" });
+    if (kind === "template") select("weekday", "Giorno della settimana", WEEKDAYS.map((label, index) => [index, label]));
+    if (kind === "exception") {
+      select("kind", "Effetto", [["ADD", "Aggiungi disponibilità"], ["REMOVE", "Rimuovi disponibilità"]]);
+      input("local_date", "Data", "date");
+    }
+    input("local_start", "Ora di inizio", "time");
+    input("local_end", "Ora di fine", "time");
+    if (kind === "template") {
+      input("valid_from", "Valido dal", "date");
+      input("valid_until", "Valido fino al", "date");
+    }
+  }
+  if (kind === "closure") input("closed_date", "Data", "date");
+  let startOffset;
+  let endOffset;
+  if (kind === "block") {
+    select("room_public_id", "Stanza", optionsFor(catalogs.rooms, (room) =>
+      [room.location_name, room.name, room.code].filter(Boolean).join(" · ")));
+    const starts = input("starts_at", "Inizio blocco", "datetime-local");
+    const ends = input("ends_at", "Fine blocco", "datetime-local");
+    startOffset = addOffsets(grid, kind, "Offset dell’inizio", starts);
+    endOffset = addOffsets(grid, kind, "Offset della fine", ends);
+  }
+  if (kind !== "template") {
+    const reason = h("textarea", { id: controlId(kind, "reason"), name: "reason",
+      required: true, maxlength: 500, rows: 3, autocomplete: "off" });
+    grid.append(field("Motivo", reason));
+  }
+  const review = h("button", { type: "submit", className: "button", text: "Verifica e continua" });
+  form.append(h("div", { className: "cluster" }, review));
+  form.addEventListener("input", (event) => {
+    event.target.setCustomValidity("");
+    state.drafts.add(kind);
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    for (const control of form.elements) control.setCustomValidity?.("");
+    const initial = Object.fromEntries(new FormData(form));
+    const { local_start: start, local_end: end, valid_from: from, valid_until: until, local_date: day } = initial;
+    if (start && end && start >= end) form.elements.local_end.setCustomValidity("L’ora di fine deve seguire l’ora di inizio.");
+    if (from && until && from > until) form.elements.valid_until.setCustomValidity("La data di fine deve essere uguale o successiva alla data di inizio.");
+    if (day && start && end) {
+      for (const name of ["local_start", "local_end"]) {
+        if (!romeOffsets(`${day}T${initial[name]}`).length) {
+          form.elements[name].setCustomValidity("Quest’ora non esiste nel fuso Europe/Rome.");
+        }
+      }
+    }
+    if (kind === "block") {
+      initial.starts_at = startOffset.instant();
+      initial.ends_at = endOffset.instant();
+      if (initial.starts_at && initial.ends_at && Date.parse(initial.ends_at) <= Date.parse(initial.starts_at)) {
+        form.elements.ends_at.setCustomValidity("La fine del blocco deve seguire l’inizio.");
+      }
+      delete initial.starts_at_offset;
+      delete initial.ends_at_offset;
+    }
+    if ("reason" in initial) {
+      initial.reason = initial.reason.trim();
+      if (!initial.reason) form.elements.reason.setCustomValidity("Inserisci il motivo.");
+    }
+    if (validationSummary(form)) return;
+    const rows = [["Operazione", operation.label]];
+    if (initial.location_public_id) rows.push(["Sede", selectedLabel(form, "location_public_id")]);
+    if (initial.practitioner_public_id) {
+      rows.push(["Professionista", selectedLabel(form, "practitioner_public_id")],
+        ["Prestazione", selectedLabel(form, "service_public_id")], ["Orario", hourRange(start, end)]);
+      initial.service_public_id ||= null;
+    }
+    if (kind === "template") {
+      initial.weekday = Number(initial.weekday);
+      rows.push(["Giorno", WEEKDAYS[initial.weekday]], ["Dal", civilDate(from)], ["Al", civilDate(until)]);
+    }
+    if (kind === "exception") rows.push(["Data", civilDate(day)], ["Effetto", selectedLabel(form, "kind")]);
+    if (kind === "closure") rows.push(["Data", civilDate(initial.closed_date)]);
+    if (kind === "block") rows.push(["Stanza", selectedLabel(form, "room_public_id")],
+      ["Inizio", initial.starts_at.replace("T", " ")], ["Fine", initial.ends_at.replace("T", " ")]);
+    if (initial.reason) rows.push(["Motivo", initial.reason]);
+    showConfirmation({
+      payload: initial, rows, command: api[operation.command], trigger: review, signal: state.signal,
+      onSuccess(receipt) {
+        form.reset();
+        startOffset?.sync();
+        endOffset?.sync();
+        state.drafts.delete(kind);
+        const notice = alertBox(`Registrazione salvata. ${operation.label}. Riferimento ${receipt.public_id}.`, "success");
+        notice.removeAttribute("role");
+        state.receipt.replaceChildren(notice);
+        state.inventory.showCreated(kind);
+      },
+    });
+  });
+  return form;
+}
+
+export function governanceAvailability({ api, session, signal, setLeaveGuard }) {
+  const main = h("main", { className: "page-main governance-main gov-availability", id: "main-content", tabindex: "-1" },
+    pageHeader("Disponibilità professionisti", "Registra orari ricorrenti, eccezioni e indisponibilità nel fuso Europe/Rome."));
+  if (!session?.capabilities?.includes("organization.manage")) {
+    main.append(serviceError({ status: 403 }));
+    return main;
+  }
+  const inventory = createAvailabilityRuleList({ api, signal });
+  const state = { drafts: new Set(), receipt: h("div", { className: "gov-availability-receipt",
+    role: "status", "aria-atomic": "true" }), signal, inventory };
+  const body = h("div", { className: "gov-availability-layout" });
+  main.append(body, inventory.root);
+  setLeaveGuard?.(() => state.drafts.size > 0);
+  async function load() {
+    body.replaceChildren(loadingState("Caricamento dei cataloghi…"));
+    try {
+      const [sites, practitioners, services, rooms] = await Promise.all([
+        readCatalog(api.governanceLocations, { includeInactive: true }).then((locations) => {
+          if (!signal?.aborted) inventory.setLocations(locations);
+          return locations.filter((site) => site.status === "ACTIVE");
+        }),
+        readCatalog(api.governancePractitioners),
+        readCatalog(api.governanceServices), readCatalog(api.governanceRooms),
+      ]);
+      if (signal?.aborted) return;
+      const possible = Object.entries(OPERATIONS).filter(([kind]) => kind === "block" ? rooms.length
+        : sites.length && (kind === "closure" || practitioners.length));
+      if (!possible.length) {
+        body.replaceChildren(emptyState("Nessuna risorsa disponibile", "Servono sedi, professionisti o stanze attivi nel tuo perimetro."));
+        return;
+      }
+      const choice = selectControl("page", "operation", possible.map(([kind, item]) => [kind, item.label]));
+      choice.remove(0);
+      const forms = new Map(possible.map(([kind]) =>
+        [kind, formFor(kind, api, { sites, practitioners, services, rooms }, state)]));
+      const activeForm = h("div");
+      function changeForm() {
+        activeForm.replaceChildren(forms.get(choice.value));
+      }
+      choice.addEventListener("change", changeForm);
+      changeForm();
+      const editor = h("section", { className: "card gov-card" }, h("h2", { text: "Registra una regola" }),
+        h("div", { className: "gov-availability-form" }, field("Operazione", choice), activeForm));
+      const info = h("aside", { className: "card gov-card gov-availability-info" },
+        h("h2", { text: "Effetto sulle prenotazioni" }),
+        h("p", { text: "Le modifiche alle disponibilità non annullano automaticamente gli appuntamenti già confermati." }),
+        h("p", { text: "Una chiusura riguarda l’intera sede per la giornata. Un blocco impedisce l’uso della stanza nell’intervallo e viene rifiutato se entra in conflitto con un’occupazione esistente." }));
+      body.replaceChildren(h("div", { className: "gov-availability-form" }, state.receipt, editor), info);
+    } catch (error) {
+      if (!signal?.aborted) body.replaceChildren(serviceError(error, load, {
+        title: "Impossibile caricare i cataloghi", message: "Riprova a caricare le risorse necessarie.",
+      }));
+    }
+  }
+  queueMicrotask(load);
+  return main;
+}

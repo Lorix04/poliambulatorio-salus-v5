@@ -1,0 +1,342 @@
+// F42 — Nurse. Clinical actions use only encounter-scoped, authorized API projections.
+// No client-side activity-completion state is invented: completion refers to the encounter.
+import { icon } from "./icons.mjs";
+import { alertBox, backLink, emptyState, formatDate, h, loadingState, mountDialog, serviceError, setBusy, summaryList, validationSummary } from "./components.mjs";
+import { collectAllPages } from "./pagination-state.mjs";
+
+const root = (extra = "") => h("main", { className: `page-main nurse-main ${extra}`, id: "main-content", tabindex: "-1" });
+const dayKey = (value) => value ? new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value)) : "";
+const dateLabel = (date, options = { day: "2-digit", month: "2-digit", year: "numeric" }) => formatDate(date, options);
+const timeLabel = (date) => dateLabel(date, { hour: "2-digit", minute: "2-digit" });
+const letters = (value = "") => value.split(/\s+/).filter(Boolean).slice(0, 2).map((piece) => piece[0].toUpperCase()).join("");
+const scopeLabel = (scope) => ({ VITAL_SIGNS: "Rilevazione parametri", CLINICAL_RECORD: "Supporto accesso" })[scope] || "Attività assegnata";
+const areaLabel = (encounter) => encounter.location?.name || "Sede non disponibile";
+const ageLabel = (dob) => {
+  if (!dob) return "";
+  const born = new Date(`${String(dob).slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(born.getTime())) return "";
+  const now = new Date();
+  let years = now.getFullYear() - born.getFullYear();
+  if (now.getMonth() < born.getMonth() || (now.getMonth() === born.getMonth() && now.getDate() < born.getDate())) years--;
+  return `${years} anni`;
+};
+const destination = (row) => `/app/nurse/encounters/${row.public_id}`;
+const nursePerson = (row, large = false) => h("div", { className: `nurse-person${large ? " nurse-person--large" : ""}` },
+  h("span", { className: "nurse-avatar", "aria-hidden": "true", text: letters(row.patient.display_name) }),
+  h("div", {}, h("strong", { text: row.patient.display_name }), h("span", { text: `Nato il ${dateLabel(row.patient.date_of_birth)}` })));
+const nurseStatus = (row) => {
+  const status = row.status;
+  const [label, glyph] = status === "COMPLETED" ? ["Completato", "circle-check-big"] : status === "IN_PROGRESS" ? ["In corso", "activity"] : status === "PLANNED" ? ["Da eseguire", "clock"] : ["Non disponibile", "circle"];
+  return h("span", { className: `nurse-status nurse-status--${status.toLowerCase()}` }, icon(glyph), h("span", { text: label }));
+};
+const heading = (title, subtitle) => h("header", { className: "nurse-heading" }, h("h1", { text: title }), h("p", { text: subtitle }));
+const card = (title, className, ...content) => h("section", { className: `nurse-card ${className}` }, h("h2", { text: title }), ...content);
+const notify = (target, message, tone = "info") => { target.querySelector(".nurse-message")?.remove(); const node = h("div", { className: "nurse-message" }, alertBox(message, tone)); target.prepend(node); return node; };
+
+function nurseTable(rows, { actions = true, onOpen = null, completed = false } = {}) {
+  const columns = ["Ora", "Paziente", "Attività", "Area", "Stato", ...(actions ? ["Azione"] : [])];
+  return h("div", { className: "nurse-table-scroll" }, h("table", { className: "nurse-table" },
+    h("thead", {}, h("tr", {}, ...columns.map((name) => h("th", { scope: "col", text: name })))),
+    h("tbody", {}, ...rows.map((row) => h("tr", {},
+      h("td", { dataset: { label: "Ora" } }, h("strong", { text: timeLabel(completed ? (row.completed_at || row.appointment.starts_at) : row.appointment.starts_at) })),
+      h("td", { dataset: { label: "Paziente" } }, nursePerson(row)),
+      h("td", { dataset: { label: "Attività" }, text: scopeLabel(row.task_scope) }),
+      h("td", { dataset: { label: "Area" }, text: areaLabel(row) }),
+      h("td", { dataset: { label: "Stato" } }, nurseStatus(row)),
+      actions ? h("td", { dataset: { label: "Azione" } }, onOpen
+        ? h("button", { type: "button", className: "nurse-button nurse-button--small", text: "Apri attività", onClick: () => onOpen(row) })
+        : h("a", { href: destination(row), "data-route": true, className: "nurse-button nurse-button--small", text: "Apri attività" })) : null)))));
+}
+
+function nextActivity(row, onOpen) {
+  const panel = card("Prossima attività", "nurse-next");
+  if (!row) { panel.append(h("p", { className: "nurse-muted", text: "Nessuna attività da svolgere." })); return panel; }
+  panel.append(nursePerson(row, true),
+    h("div", { className: "nurse-next__details" },
+      h("div", {}, icon("calendar-days"), h("strong", { text: timeLabel(row.appointment.starts_at) })),
+      h("div", {}, icon("file-text"), h("span", { text: scopeLabel(row.task_scope) })),
+      h("div", {}, icon("map-pin"), h("span", { text: areaLabel(row) }))
+    ), h("button", { type: "button", className: "nurse-button nurse-button--block", text: "Apri attività", onClick: () => onOpen(row) }));
+  return panel;
+}
+
+const readonlyNotice = () => h("aside", { className: "nurse-scope-notice" }, icon("info"), h("div", {},
+  h("strong", { text: "Solo le tue attività assegnate" }),
+  h("p", { text: "Qui vedi esclusivamente gli accessi autorizzati per il tuo ruolo. I dati non pertinenti non sono disponibili." })));
+
+// A nurse's clinical work may not be completed simply because a vital observation was saved.
+// This label must not be confused with a separate task-completion endpoint (which doesn't exist).
+function completedExplanation() {
+  return h("p", { className: "nurse-caption", text: "Gli elementi in questa sezione sono accessi clinici completati, non conferme di completamento delle singole attività." });
+}
+
+export function nurseTodayPage({ api, mode = "today" }) {
+  const node = root("nurse-today-page");
+  const body = h("div", { className: "nurse-dashboard-body" }, loadingState("Caricamento attività assegnate…")); node.append(body);
+  const load = async (preferredId = null) => {
+    try {
+      const fetched = await collectAllPages((page, size) => api.listEncounters(page, size));
+      const all = fetched.items.filter((row) => row?.patient?.public_id && row?.appointment?.starts_at && row.status !== "ENTERED_IN_ERROR");
+      const today = dayKey(new Date());
+      const matches = mode === "today" ? all.filter((row) => dayKey(row.appointment.starts_at) === today || (row.status === "COMPLETED" && dayKey(row.completed_at) === today)) : all;
+      const sorted = matches.sort((a, b) => new Date(a.appointment.starts_at) - new Date(b.appointment.starts_at));
+      const pending = sorted.filter((row) => (row.status === "PLANNED" || row.status === "IN_PROGRESS") && (mode !== "today" || dayKey(row.appointment.starts_at) === today));
+      const done = sorted.filter((row) => row.status === "COMPLETED" && (mode !== "today" || dayKey(row.completed_at) === today));
+      const label = mode === "today" ? "Attività di oggi" : mode === "accesses" ? "Accessi assegnati" : "Attività assegnate";
+      const intro = mode === "today" ? dateLabel(new Date(), { dateStyle: "full" }) : mode === "accesses" ? "Accessi clinici autorizzati, anche dei giorni precedenti." : "Attività da svolgere negli accessi autorizzati.";
+      const selection = h("section", { className: "nurse-selection", id: "nurse-activity-detail", "aria-label": "Dettaglio attività selezionata" });
+      let generation = 0;
+      const open = async (row, scroll = true, retainOnError = false) => {
+        const ticket = ++generation;
+        if (!retainOnError) selection.replaceChildren(loadingState("Caricamento attività…"));
+        if (scroll) selection.scrollIntoView({ behavior: "smooth", block: "start" });
+        try {
+          // Always check the encounter again: list rows are never an authorization token.
+          const response = await api.getEncounter(row.public_id);
+          if (ticket !== generation || !selection.isConnected) return;
+          const encounter = response.payload.data;
+          const dossier = await api.getDossier(encounter.patient.public_id);
+          if (ticket !== generation || !selection.isConnected) return;
+          const detail = nurseActivityDetail({ api, encounter, dossier, etag: response.headers?.get("ETag"),
+            onStarted: () => load(row.public_id), onRefresh: () => open(row, false, true), onSaved: () => {} });
+          selection.replaceChildren(detail);
+          if (retainOnError) detail.focus();
+        } catch (error) {
+          if (retainOnError) throw error;
+          if (ticket === generation) selection.replaceChildren(serviceError(error, () => open(row)));
+        }
+      };
+      const worklist = card(mode === "activities" ? "Attività da svolgere" : "Attività da svolgere", "nurse-pending", pending.length ? nurseTable(pending, { onOpen: open }) : emptyState("Nessuna attività da svolgere", "Non risultano attività da svolgere negli accessi assegnati."));
+      const completed = card(mode === "today" ? "Completate oggi" : "Accessi completati", "nurse-completed", done.length ? nurseTable(done, { actions: false, completed: true }) : emptyState("Nessun accesso completato", "Non risultano accessi completati nella selezione."), completedExplanation());
+      const summary = h("div", { className: "nurse-summary-layout" },
+        h("div", { className: "nurse-worklists" }, worklist, mode === "activities" ? null : completed),
+        h("aside", { className: "nurse-sidebar" }, nextActivity(pending[0], open), readonlyNotice()));
+      body.replaceChildren(heading(label, intro), summary, selection);
+      // The first assigned activity is expanded by default, as in the F42 mockup.
+      if (pending.length) open(pending.find((item) => item.public_id === preferredId) || pending[0], false);
+      else selection.replaceChildren(h("div", { className: "nurse-empty-detail", text: "Seleziona un’attività per visualizzare i dati clinici autorizzati." }));
+    } catch (error) { body.replaceChildren(serviceError(error, load)); }
+  };
+  load(); return node;
+}
+
+const normal = (value) => String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+export function mapVitalCodes(codes) {
+  const valid = codes.filter((item) => ["OBSERVATION", "VITAL"].includes(item.category));
+  const by = (loinc, labels) => valid.find((item) => item.code === loinc) || valid.find((item) => labels.some((r) => r.test(normal(item.display))));
+  return {
+    systolic: by("8480-6", [/sistolica/, /systolic/]),
+    diastolic: by("8462-4", [/diastolica/, /diastolic/]),
+    heart: by("8867-4", [/frequenza cardiaca/, /heart rate/, /frequenza del polso/]),
+    saturation: by("59408-5", [/saturazione/, /spo2/, /ossimetr/]),
+    notes: valid.find((item) => /note infermieristiche|nursing note|nota infermieristica/.test(normal(item.display))) || null,
+  };
+}
+
+function vitalInput(label, name, suffix, { max, min = 1, disabled = false } = {}) {
+  return h("label", { className: "nurse-field" }, h("span", { text: label }), h("span", { className: "nurse-input-wrap" },
+    h("input", { id: `nurse-${name}`, name, type: "number", inputmode: "decimal", step: "any", min, max, disabled, placeholder: "—" }),
+    h("span", { className: "nurse-unit", text: suffix })));
+}
+
+function observationReview(encounter, readings, submit, onConfirm) {
+  const title = h("h2", { id: "nurse-review-title", text: "Controlla le rilevazioni" });
+  const dialog = h("dialog", { className: "dialog nurse-review-dialog", "aria-labelledby": title.id },
+    h("div", { className: "dialog__header" }, title),
+    h("div", { className: "dialog__body" },
+      h("div", { className: "nurse-review-patient" },
+        h("strong", { text: encounter.patient.display_name }),
+        h("span", { text: `Nato il ${dateLabel(encounter.patient.date_of_birth)}` })
+      ),
+      summaryList(readings.map(({ label, payload }) => [
+        label, [payload.value_numeric ?? payload.value_text, payload.unit_code].filter(value => value != null).join(" "),
+      ]))
+    ),
+    h("div", { className: "dialog__actions" },
+      h("button", { className: "button button--secondary", type: "button", text: "Torna ai campi",
+        onClick: () => dialog.close() }),
+      h("button", { className: "button", type: "button", text: "Conferma registrazione",
+        onClick: () => { if (dialog.open) dialog.close("record"); } })
+    )
+  );
+  mountDialog(dialog, submit);
+  dialog.addEventListener("close", () => {
+    if (dialog.returnValue === "record" && submit.isConnected && !submit.disabled) onConfirm();
+  }, { once: true });
+  return dialog;
+}
+
+function clinicalObservationEditor(api, encounter, dossier, target, onSaved, onRefresh) {
+  const outer = h("section", { className: "nurse-card nurse-vitals" }, h("h3", { text: "Parametri vitali" }));
+  const catalogMessage = h("p", { className: "nurse-field-note", role: "status", text: "Verifica codici clinici disponibili…" });
+  const systolic = vitalInput("Sistolica", "systolic", "mmHg", { max: 350, disabled: true });
+  const diastolic = vitalInput("Diastolica", "diastolic", "mmHg", { max: 300, disabled: true });
+  const heart = vitalInput("Frequenza cardiaca", "heart", "bpm", { max: 350, disabled: true });
+  const saturation = vitalInput("Saturazione", "saturation", "%", { min: 0, max: 100, disabled: true });
+  const notes = h("textarea", { name: "notes", id: "nurse-notes", rows: "3", maxlength: "4000", placeholder: "Aggiungi una nota sull’attività…", disabled: true });
+  const extraSelect = h("select", { name: "extra_code", id: "nurse-extra-code" }, h("option", { value: "", text: "Seleziona un altro parametro…" }));
+  const extraValue = h("input", { type: "number", inputmode: "decimal", id: "nurse-extra-value", name: "extra_value", step: "any", disabled: true, placeholder: "Valore" });
+  const form = h("form", { className: "nurse-vitals-form", novalidate: true },
+    h("div", { className: "nurse-vitals-fields" },
+      h("fieldset", { className: "nurse-pressure" }, h("legend", { text: "Pressione arteriosa (mmHg)" }), h("div", {}, systolic, h("span", { className: "nurse-pressure-slash", "aria-hidden": "true", text: "/" }), diastolic)),
+      heart, saturation, h("label", { className: "nurse-field nurse-notes" }, h("span", { text: "Note (facoltative)" }), notes)),
+    catalogMessage,
+    h("details", { className: "nurse-more-vitals" }, h("summary", { text: "Altri parametri disponibili" }), h("div", {}, h("label", { className: "nurse-field" }, h("span", { text: "Parametro" }), extraSelect), h("label", { className: "nurse-field" }, h("span", { text: "Valore" }), extraValue), h("label", { className: "nurse-field" }, h("span", { text: "Unità" }), h("input", { id: "nurse-extra-unit", name: "extra_unit", maxlength: "64", placeholder: "Es. kg" })))),
+    h("div", { className: "nurse-vitals-actions" }, h("span", { className: "nurse-last-update", text: dossier.observations?.length ? `Ultimo aggiornamento: ${dateLabel(dossier.observations[0].effective_at, { dateStyle: "short", timeStyle: "short" })}` : "Nessuna rilevazione precedente visibile." }), h("button", { type: "reset", className: "nurse-button nurse-button--outline", text: "Annulla" }), h("button", { className: "nurse-button", type: "submit", text: "Salva rilevazioni" })));
+  outer.append(form);
+  let mapped = null;
+  let codes = [];
+  let ready = false;
+  let uncertain = false;
+  let review;
+  const compact = window.matchMedia("(max-width:47.99rem)");
+  const savedInPartialRequest = new Set();
+  const save = form.querySelector('button[type="submit"]'); save.disabled = true;
+  const feedback = (message, tone) => {
+    const notice = notify(form, message, tone);
+    if (compact.matches) {
+      notice.tabIndex = -1;
+      notice.focus();
+    }
+    return notice;
+  };
+  collectAllPages((page, size) => api.listClinicalCodes(page, size)).then((result) => {
+    if (!outer.isConnected) return;
+    codes = result.items.filter((r) => ["VITAL", "OBSERVATION"].includes(r.category));
+    mapped = mapVitalCodes(codes);
+    for (const name of ["systolic", "diastolic", "heart", "saturation"]) form.elements[name].disabled = !mapped[name];
+    if (mapped.notes) notes.disabled = false;
+    for (const code of codes) extraSelect.append(h("option", { value: code.public_id, text: code.display }));
+    extraSelect.addEventListener("change", () => { extraValue.disabled = !extraSelect.value; if (!extraSelect.value) extraValue.value = ""; });
+    ready = codes.length > 0;
+    save.disabled = !ready;
+    catalogMessage.textContent = !ready ? "Nessun parametro configurato nel catalogo clinico: impossibile registrare." :
+      ["systolic", "diastolic", "heart", "saturation"].some((key) => !mapped[key]) ? "Alcuni parametri non sono configurati: usa ‘Altri parametri disponibili’ per selezionare il codice corretto, senza attribuzioni automatiche." :
+      !mapped.notes ? "Le note sono disattivate: manca un codice per note infermieristiche nel catalogo." : "I valori vengono registrati sul singolo accesso clinico autorizzato.";
+  }).catch(() => { if (outer.isConnected) catalogMessage.textContent = "Catalogo clinico non disponibile. La registrazione è disattivata."; });
+  form.addEventListener("reset", () => savedInPartialRequest.clear());
+  const persist = async (pending) => {
+    setBusy(save, true, "Salvataggio…");
+    let success = 0;
+    try {
+      // One API call per observation. Clear only saved inputs, preventing duplicates after partial failure.
+      for (const item of pending) {
+        await api.createObservation(encounter.public_id, item.payload);
+        item.control.value = "";
+        if (item.key) savedInPartialRequest.add(item.key);
+        success += 1;
+      }
+      savedInPartialRequest.clear();
+      feedback(`${success} rilevazion${success === 1 ? "e salvata" : "i salvate"} correttamente.`, "success");
+      // Keep the success message visible; refresh only on an explicit subsequent navigation.
+      if (typeof onSaved === "function") onSaved({ reload: false });
+    } catch (error) {
+      const rejected = error?.status >= 400 && error.status < 500 && error.status !== 408;
+      if (rejected) {
+        feedback(success ? `${success} rilevazioni già salvate. Il server ha rifiutato il valore successivo. Controlla i campi prima di riprovare.` : "Registrazione rifiutata. Verifica i dati e le autorizzazioni.", "danger");
+      } else {
+        uncertain = true;
+        const confirmed = success === 1 ? "Una rilevazione precedente è stata salvata. "
+          : success > 1 ? `${success} rilevazioni precedenti sono state salvate. ` : "";
+        const warning = notify(form, `${confirmed}Esito non confermato. L’ultima rilevazione inviata potrebbe essere stata salvata. Rileggi le rilevazioni prima di inviare nuovi valori. La rilettura azzera i campi del modulo.`, "danger");
+        const retryNotice = h("div", { role: "status" });
+        const refresh = h("button", { className: "nurse-button nurse-button--outline", type: "button", text: "Rileggi le rilevazioni" });
+        refresh.onclick = async () => {
+          if (refresh.disabled) return;
+          setBusy(refresh, true, "Rilettura…");
+          retryNotice.textContent = "";
+          try { await onRefresh(); }
+          catch { retryNotice.textContent = "Rilettura non riuscita. I campi sono ancora disponibili. Riprova quando la connessione è disponibile."; }
+          finally { setBusy(refresh, false); }
+        };
+        warning.append(refresh, retryNotice);
+        refresh.focus();
+      }
+    } finally {
+      setBusy(save, false);
+      if (uncertain) save.disabled = true;
+    }
+  };
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (uncertain || save.disabled || review?.isConnected) return;
+    form.querySelector(".nurse-message")?.remove();
+    if (!ready || validationSummary(form)) return;
+    const systolicValue = form.elements.systolic.value;
+    const diastolicValue = form.elements.diastolic.value;
+    const canResumePartialPressure = systolicValue && !diastolicValue && savedInPartialRequest.has("diastolic") || diastolicValue && !systolicValue && savedInPartialRequest.has("systolic");
+    if (Boolean(systolicValue) !== Boolean(diastolicValue) && !canResumePartialPressure) { feedback("Per registrare la pressione inserisci entrambi i valori, sistolica e diastolica.", "danger"); return; }
+    if (systolicValue && diastolicValue && Number(systolicValue) <= Number(diastolicValue)) { feedback("Il valore sistolico deve essere maggiore di quello diastolico.", "danger"); return; }
+    const pending = [];
+    for (const [key, label, unit] of [["systolic", "Sistolica", "mmHg"], ["diastolic", "Diastolica", "mmHg"],
+      ["heart", "Frequenza cardiaca", "bpm"], ["saturation", "Saturazione", "%"]]) {
+      const ctrl = form.elements[key]; if (ctrl.disabled || ctrl.value === "") continue;
+      pending.push({ key, label, control: ctrl, payload: { clinical_code_public_id: mapped[key].public_id, value_type: "QUANTITY", value_numeric: Number(ctrl.value), unit_code: unit, status: "FINAL" } });
+    }
+    if (extraSelect.value && extraValue.value !== "") pending.push({ label: extraSelect.selectedOptions[0].textContent, control: extraValue,
+      payload: { clinical_code_public_id: extraSelect.value, value_type: "QUANTITY", value_numeric: Number(extraValue.value), unit_code: form.elements.extra_unit.value || null, status: "FINAL" } });
+    if (!notes.disabled && notes.value.trim()) pending.push({ label: "Note", control: notes,
+      payload: { clinical_code_public_id: mapped.notes.public_id, value_type: "TEXT", value_text: notes.value.trim(), status: "FINAL" } });
+    if (!pending.length) { feedback("Inserisci almeno un parametro o una nota abilitata dal catalogo.", "warning"); return; }
+    if (compact.matches) review = observationReview(encounter, pending, save, () => persist(pending));
+    else persist(pending);
+  });
+  return outer;
+}
+
+export function nurseActivityDetail({ api, encounter, dossier, etag, onSaved, onStarted, onRefresh }) {
+  const section = h("section", { className: "nurse-detail", tabindex: "-1" },
+    h("div", { className: "nurse-detail__top" },
+      h("a", { href: "/app/nurse/today", "data-route": true, className: "nurse-back" }, icon("arrow-left"), h("span", { text: "Torna a oggi" })), nurseStatus(encounter)),
+    h("h2", { text: scopeLabel(encounter.task_scope) }),
+    h("div", { className: "nurse-patient-banner" },
+      nursePerson(encounter, true),
+      h("div", { className: "nurse-patient-banner__visit" }, icon("heart-pulse"), h("div", {}, h("strong", { text: encounter.appointment.service_name }), h("span", { text: `${dateLabel(encounter.appointment.starts_at)} · ${timeLabel(encounter.appointment.starts_at)}` }), h("span", { text: areaLabel(encounter) }))),
+      h("div", { className: "nurse-patient-banner__status" }, nurseStatus(encounter))),
+    h("div", { className: "nurse-detail__content" },
+      h("div", { className: "nurse-clinical-column" }),
+      h("aside", { className: "nurse-instructions" }, icon("file-text"), h("div", {},
+        h("h3", { text: "Indicazioni per l’attività" }),
+        h("ul", {}, ...[
+          "Rilevare soltanto i parametri previsti dall’accesso assegnato.",
+          "Verificare eventuali sintomi riferiti dal paziente.",
+          "Segnalare al medico valori anomali o sintomi urgenti secondo le procedure cliniche."
+        ].map((text) => h("li", { text })))))));
+  const clinical = section.querySelector(".nurse-clinical-column");
+  if (encounter.status === "IN_PROGRESS") {
+    clinical.append(clinicalObservationEditor(api, encounter, dossier, clinical, onSaved, onRefresh));
+  } else if (encounter.status === "PLANNED") {
+    const starter = h("section", { className: "nurse-card" }, h("h3", { text: "Accesso non ancora avviato" }), h("p", { className: "nurse-muted", text: "Avvia l’accesso assegnato prima di registrare i parametri. L’operazione è verificata dal server." }));
+    const action = h("button", { className: "nurse-button", type: "button", text: "Avvia accesso" });
+    action.addEventListener("click", async () => {
+      setBusy(action, true, "Avvio…");
+      try { await api.startEncounter(encounter.public_id, etag); await onStarted?.(); }
+      catch { notify(starter, "Accesso non avviato. Verifica l’autorizzazione, ricarica e riprova.", "danger"); }
+      finally { if (action.isConnected) setBusy(action, false); }
+    });
+    starter.append(action); clinical.append(starter);
+  } else clinical.append(h("section", { className: "nurse-card" }, h("h3", { text: "Accesso concluso" }), h("p", { className: "nurse-muted", text: "La registrazione di nuove rilevazioni non è disponibile su un accesso completato." })));
+  const obs = (dossier.observations || []).filter((row) => row.status !== "ENTERED_IN_ERROR").slice(0, 5);
+  if (obs.length) clinical.append(h("section", { className: "nurse-card nurse-recent" }, h("h3", { text: "Ultime rilevazioni visibili" }), h("ul", {}, ...obs.map((row) => h("li", {}, h("strong", { text: row.display || row.code || "Parametro" }), h("span", { text: `${row.value_numeric ?? row.value_text ?? "—"} ${row.unit_code || ""}` }))))));
+  return section;
+}
+
+export function nurseEncounterPage({ api, id }) {
+  const node = root("nurse-encounter-page");
+  const body = h("div", {}, loadingState("Caricamento attività infermieristica…")); node.append(body);
+  const load = async (retainOnError = false) => {
+    try {
+      const result = await api.getEncounter(id);
+      const encounter = result.payload.data;
+      const dossier = await api.getDossier(encounter.patient.public_id);
+      const detail = nurseActivityDetail({ api, encounter, dossier, etag: result.headers?.get("ETag"),
+        onStarted: load, onRefresh: () => load(true), onSaved: () => {} });
+      body.replaceChildren(detail);
+      if (retainOnError) detail.focus();
+    } catch (error) {
+      if (retainOnError) throw error;
+      body.replaceChildren(serviceError(error, load));
+    }
+  };
+  load(); return node;
+}

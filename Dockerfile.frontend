@@ -1,0 +1,6 @@
+FROM nginxinc/nginx-unprivileged:1.27.3-alpine
+
+COPY --chown=101:101 infrastructure/nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY --chown=101:101 frontend/v2/ /usr/share/nginx/html/
+
+USER 101:101

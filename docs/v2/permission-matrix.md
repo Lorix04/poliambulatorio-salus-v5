@@ -1,0 +1,139 @@
+# Permission matrix e field visibility
+
+**CURRENT POST-RC1 DESIGN CONTRACT:** [ADR-021](adr/ADR-021-single-role-account-contexts.md).
+Active role nei predicate legacy significa il solo ruolo corrente verificato,
+non una scelta utente. Reassignment solo amministrativo entro capability/target
+scope corrente, no self-escalation, revoca tutte Session. La matrice di alto
+livello non concede permission mancanti al runtime: F30 riallinea le superfici
+alla matrice implementata senza nuovi grant clinici. SYSADMIN dedicato conserva
+Identity/security; Staff è RECEPTION/DOCTOR/NURSE/HEALTH_MANAGER/AUDITOR.
+PatientAccountLink separato da Staff, niente auto-link o accesso da scope storico.
+
+## Motore di autorizzazione
+
+Ogni decisione usa congiuntamente:
+
+```text
+authenticated user
++ active role
++ permission esplicito
++ organization/location/resource scope
++ relationship o ownership
++ field visibility policy
+= ALLOW; altrimenti DENY
+```
+
+Il controllo avviene nel backend prima della query o mediante filtro strutturale non aggirabile; la UI usa capability solo per chiarezza. Endpoint non elencati, campi nuovi e relazioni mancanti sono negati per default. Accessi negati a risorse sensibili producono audit minimizzato.
+
+## Matrice Core
+
+Le righe di dominio sono una sintesi high-level storica; non ampliano capability
+o field projection RC1. Per i gap UI prevalgono i predicate runtime inventariati
+nell'[impact plan](ui-redesign-impact-plan.md). Le due righe Identity aggiornate
+qui esplicitano il target F30: Health Manager non acquisisce gestione generale
+di UserRole/sessioni tramite staff.manage. Auditor conserva le capability RC1
+`identity.user.read` e `identity.role.read`, limitate a metadata, target scope e
+field policy; non acquisisce gestione di account, assegnazioni o sessioni.
+Questo non lo rende un account Administration e non introduce nuove pagine o grant.
+SYSADMIN non acquisisce catalog.read/organization.read o accesso clinico per
+alimentare un form: servono opzioni di provisioning minimali autorizzate.
+
+
+Legenda: `O` proprio, `R` Reception scope, `C` CareRelationship/worklist, `M` gestione, `A` audit metadata, `—` deny.
+
+| Capacità | PATIENT | RECEPTION | DOCTOR | NURSE | HEALTH_MANAGER | AUDITOR | SYSADMIN |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| propria sessione/logout, nessun cambio ruolo utente | O | O | O | O | O | O | O |
+| leggere/modificare profilo Patient | O limitato | R demografico | C demografico | C minimo | M metadata | — | — |
+| creare/archiviare Patient | — | R | — | — | — | — | — |
+| invitare portale Patient | — | R | — | — | — | — | — |
+| invitare account staff | — | — | — | — | M staff.manage | — | M identity.user.manage |
+| gestire assegnazione corrente / revocare sessioni | — | — | — | — | — | — | M identity.user_role.manage / identity.session.manage |
+| gestire master StaffMember/Practitioner | — | — | — | — | M | A read | — |
+| gestire sedi/stanze/servizi | — | — | — | — | M | A read | — |
+| gestire disponibilità/block | — | R limitato | O propria se concesso | — | M | A read | — |
+| consultare slot pubblicabili | O | R | O | O worklist | M | — | — |
+| creare Appointment | O proprio | R | — | — | — | — | — |
+| cancel/reschedule Appointment | O con policy | R con reason | — | — | M eccezione | A read | — |
+| check-in/no-show | — | R | C check-in read | C read | — | A read | — |
+| leggere dossier clinico | O proprio | — | C | C assegnato | — | — | — |
+| inserire Observation | — | — | C | C assegnato | — | A metadata | — |
+| gestire Encounter | — | — | C responsabile | C start se assegnato, non complete salvo policy | — | A metadata | — |
+| draft/final/amend Report | — | — | C autore/qualificato | — | — | A metadata | — |
+| leggere Report/documento clinico | O proprio | metadata stato | C | C se necessario al task | metadata | A metadata | — |
+| CareRelationship manuale | — | — | — | — | M con reason | A read | — |
+| audit query/export | — | — | proprio accesso limitato | — | — | A | sicurezza/config, non corpo clinico |
+| notifiche in-app | O | O | O | O | O | O | O |
+
+FASE 2 crea soltanto gli schemi Permission/RolePermission. FASE 3 crea deterministicamente il catalogo Permission e i mapping RolePermission tramite migration/configuration data versionata, senza usare `seed.py`, e ne implementa l'enforcement. Il nome ruolo non viene codificato nei router.
+
+FASE 12 aggiunge il solo codice `audit.read.security` al SysAdmin per un
+catalogo chiuso identity/security; non è equivalente a `audit.read` e non
+concede eventi clinici né export. Auditor conserva `audit.read` e `audit.export`.
+
+La revision FASE 3 `20260830_0003` materializza i codici atomici necessari alla
+matrice Core e mapping versionati. L'evaluator risolve Permission soltanto dalla
+singola assegnazione `Session.active_user_role_id`; le superfici non dichiarate
+restano negate. I codici relativi a risorse future sono reference data e non
+abilitano endpoint o accesso prima della fase proprietaria.
+
+FASE 13 aggiunge tre capability atomiche: `privacy.notice.manage` soltanto a
+Health Manager, `privacy.consent.collect` soltanto a Reception e
+`privacy.read.own` soltanto a Patient. L'ultima deriva il Patient dal binding
+ACTIVE server-side; non accetta un Patient UUID arbitrario. Auditor continua a
+vedere soltanto gli AuditEvent consentiti dalla policy F12 e non ottiene il
+corpo dell'informativa, il dettaglio del consenso o identità aggiuntive tramite
+una capability implicita.
+
+## Field visibility
+
+| Campo/categoria | Patient | Reception | Doctor | Nurse | Health Manager | Auditor | SysAdmin |
+|---|---|---|---|---|---|---|---|
+| Patient identifiers/contact | proprio; alcuni non editabili | read/write necessari | read nello scope C | minimo nello scope C | aggregato/metadata | public ID in audit | public ID tecnico |
+| codice fiscale completo | proprio | necessario | solo se giustificato dal workflow | masked | masked | masked | masked |
+| privacy/consent | proprio storico | raccolta e stato | stato minimo se richiesto | stato minimo | governance | audit metadata | metadata tecnico |
+| appuntamento: orario/servizio/stato | proprio | completo amministrativo | C | worklist | aggregato/completo gestione | metadata | metadata tecnico |
+| motivo libero appuntamento | proprio | amministrativo se necessario | C | worklist minimo | non predefinito | no body | no body |
+| Observation/problem/allergy/medication | proprio secondo release | nessuno | C | C assegnato e task | nessuno | metadata evento | nessuno |
+| Report body/version | proprio final/amended | nessuno | C/author | solo se task esplicito, read | nessuno | nessuno | nessuno |
+| Document content | proprio autorizzato | solo documenti amministrativi | C | task assegnato | nessuno | nessuno | nessuno |
+| storage key/hash interno | nessuno | nessuno | nessuno | nessuno | nessuno | audit metadata controllato | operazioni tecniche senza contenuto |
+| Audit metadata | propri eventi limitati | nessuno | propri eventi limitati | nessuno | eventi governance | completo consentito | eventi sicurezza/config |
+
+Le response model sono specifiche per capability; non si serializza un ORM completo per poi nascondere campi nel browser. Export, ricerca e log rispettano la stessa policy.
+
+## Resource scope e relazioni
+
+- Patient (da FASE 8): esiste un `PatientAccountLink.status == ACTIVE` con `user_id == principal.user_id`; `PENDING` e `REVOKED` non concedono accesso.
+- Reception/Health Manager (da FASE 4): scope organization/location aggiunto al modello di assegnazione appropriato; FASE 2 UserRole è soltanto User↔Role.
+- Doctor: CareRelationship efficace con il Patient e, per write, partecipazione/ownership dell'Encounter.
+- Nurse: assegnazione attiva a Encounter/worklist e campi necessari al task.
+- Auditor/SysAdmin: soltanto superfici esplicite, mai bypass globale.
+
+CareRelationship può concedere capability cliniche soltanto a un Practitioner che opera con active role clinico e permission corrispondente. Reception, Health Manager e SysAdmin non ottengono corpo clinico tramite una CareRelationship, neppure se la creano o amministrano.
+
+## Matrice 403/404
+
+| Condizione | Esito |
+|---|---|
+| Direct-object con public UUID di Patient, Encounter, Report o Document inesistente | `404 RESOURCE_NOT_FOUND` |
+| Stesso direct-object esistente ma non visibile a principal/active role | `404 RESOURCE_NOT_FOUND` masked |
+| Capability nota ma non concessa, senza identificare una risorsa sensibile arbitraria | `403 FORBIDDEN` |
+| Record già legittimamente visibile nel contesto autorizzato, azione vietata | `403 FORBIDDEN` |
+| List/search | soltanto righe visibili; nessun conteggio o marker delle righe escluse |
+
+Questa policy impedisce enumeration. Un Doctor che prova un Patient/Report/Document UUID arbitrario senza relazione riceve 404; un Doctor che vede legittimamente un Report ma non può emendarlo riceve 403. `ACCESS_DENIED` viene auditato in modo minimizzato senza confermare l'esistenza della risorsa.
+
+## Classificazione documenti
+
+`Document.kind` è `CLINICAL` o `ADMINISTRATIVE`; `category` può dettagliare la classe. La sensibilità non è mai dedotta dal filename. Reception accede ai documenti `ADMINISTRATIVE` secondo permission. Per `CLINICAL` riceve soltanto metadata minima quando amministrativamente necessaria e non può leggere/scaricare il body salvo una futura policy clinica esplicita. Doctor e Patient seguono ownership, CareRelationship e field policy cliniche.
+
+## Lifecycle governance FASE 15
+
+Le transizioni riusano esclusivamente capability già congelate:
+`organization.manage` per Organization/Location/Room, `catalog.manage` per
+Specialty/HealthcareService, `staff.manage` per StaffMember/Practitioner e
+`patient.update` per il lifecycle amministrativo Patient e
+`document.lifecycle.manage` (Health Manager) per archive/restore Document. La capability è
+sempre combinata con active role, scope Organization/Location, `If-Match` e
+motivo. Nessuna concede accesso al corpo clinico o hard delete/purge.

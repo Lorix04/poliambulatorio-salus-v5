@@ -1,0 +1,122 @@
+[
+  [
+    "01_Dashboard_A.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1098,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "03_Agenda_Completa.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1186,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "04_Ricerca_Lista_Pazienti.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1062,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "05_Dettaglio_Paziente.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1062,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "06_Nuovo_Paziente.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1179,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "07_Prenotazione_Step_1_2.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1062,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "08_Prenotazione_Disponibilita.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1070,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "09_Dettaglio_Appuntamento.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1071,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "10_Conferma_Prenotazione.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1062,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "10b_Prenotazione_Confermata.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1062,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "11_Notifiche_Completa.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1069,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "12_Checkin_Registrato.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1096,
+      "dpr": 2
+    },
+    []
+  ]
+]

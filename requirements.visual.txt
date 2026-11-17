@@ -1,0 +1,7 @@
+# F46 visual-regression tooling. Kept separate from the application runtime lock.
+# Pin direct and transitive packages so the local/release visual environment is explicit.
+greenlet==3.5.1
+Pillow==12.3.0
+playwright==1.57.0
+pyee==13.0.1
+typing-extensions==4.16.0

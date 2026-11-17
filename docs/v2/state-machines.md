@@ -1,0 +1,121 @@
+# State machines
+
+**CURRENT POST-RC1 IMPLEMENTATION:** [ADR-021](adr/ADR-021-single-role-account-contexts.md), F30.
+
+## Assegnazione operativa — implementata F30
+
+| Transizione | Actor/precondition | Effetto atomico | Accesso |
+|---|---|---|---|
+| provisioning → unica corrente | flow autorizzato, contesto/e-mail unique | UserRole scoped + User/invito/audit | niente Session prima di login |
+| corrente → storica + nuova corrente | amministratore, motivo, target/scope e concurrency | chiusura precedente, nuova riga, revoca tutte Session, audit | nuovo login |
+| account/assignment inutilizzabile | status/Clock/Role | deny e revoca secondo Identity | nessun fallback |
+
+Nessuna transizione utente di scelta/switch o conversione fra contesti. Patient
+redemption con e-mail di QUALSIASI User esistente fallisce senza auto-link.
+Stato User, PatientAccountLink e corrente/validità UserRole distinti; schema F30.
+
+Ogni transizione non elencata è vietata con `INVALID_STATE_TRANSITION`. `Clock`, principal, active role, `If-Match` e policy vengono rivalutati nella transaction.
+
+## User
+
+```mermaid
+stateDiagram-v2
+  [*] --> INVITED: account e invito creati
+  INVITED --> ACTIVE: invito valido + password
+  INVITED --> DISABLED: revoca provisioning
+  ACTIVE --> LOCKED: lock esplicito security/admin
+  LOCKED --> ACTIVE: unlock autorizzato
+  ACTIVE --> SUSPENDED: sospensione amministrativa
+  LOCKED --> SUSPENDED: sospensione amministrativa
+  SUSPENDED --> ACTIVE: riattivazione autorizzata
+  SUSPENDED --> DISABLED: disabilitazione
+  ACTIVE --> DISABLED: disabilitazione
+  LOCKED --> DISABLED: disabilitazione
+  DISABLED --> INVITED: nuovo invito se mai attivato
+  DISABLED --> ACTIVE: riattivazione se hash esistente
+```
+
+| Transizione | Actor | Precondition | Side effect | Audit | Async effect |
+|---|---|---|---|---|---|
+| create→INVITED | bootstrap SysAdmin CLI F2; futuri command admin autorizzati | normalized_email unique; Role eleggibile | UserRole, Invitation | `USER_CREATED`, `INVITATION_CREATED` atomici | IdentityDelivery, non Outbox prodotto |
+| INVITED→ACTIVE | destinatario token | token valido, password policy; hash iniziale NULL | hash Argon2id impostato, token used, credential version; nessuna Session | `INVITATION_USED`, `USER_ACTIVATED` | no Outbox prodotto |
+| ACTIVE→LOCKED | SysAdmin/security flow autorizzato (da F3) | decisione esplicita, non soglia automatica login | revoca sessioni | `USER_LOCKED` | no |
+| LOCKED→ACTIVE | SysAdmin/security flow (da F3) | verifica completata | stato ripristinato; throttle indipendente | `USER_UNLOCKED` | no |
+| ACTIVE/LOCKED→SUSPENDED | SysAdmin | reason amministrativo | revoca sessioni | `USER_SUSPENDED` | no |
+| SUSPENDED→ACTIVE | SysAdmin | reason e ruoli validi | nessun ripristino sessioni | `USER_REENABLED` | no |
+| *→DISABLED | SysAdmin | reason | revoca sessioni/role usability | `USER_DISABLED` | no |
+| DISABLED→INVITED | SysAdmin (da F3) | account mai attivato, hash NULL, reason | nuova Invitation; nessuna Session | `USER_REENABLED`, `INVITATION_CREATED` | IdentityDelivery |
+| DISABLED→ACTIVE | SysAdmin (da F3) | hash non-NULL da precedente activation, reason e ruoli validi | nessun ripristino sessioni | `USER_REENABLED` | no |
+
+## Appointment
+
+```mermaid
+stateDiagram-v2
+  [*] --> BOOKED: booking
+  BOOKED --> CHECKED_IN: check-in
+  BOOKED --> CANCELLED: cancel
+  BOOKED --> NO_SHOW: conferma no-show
+  CHECKED_IN --> FULFILLED: Encounter COMPLETED
+  CHECKED_IN --> CANCELLED: Reception eccezionale
+```
+
+| Transizione | Actor | Precondition | Side effect atomico | Audit | Outbox Core |
+|---|---|---|---|---|---|
+| create `BOOKED` | Patient/Reception | slot rivalidato, qualification, idempotency | occupancy, history, PRE_VISIT | `APPOINTMENT_CREATED` | `APPOINTMENT_BOOKED` |
+| BOOKED→CHECKED_IN | Reception | check-in consentito dalla procedura; no-show/cancel non confermato | Encounter PLANNED, ACTIVE_CARE, history; late derivato se >+10m | `PATIENT_CHECKED_IN` | no |
+| BOOKED→CANCELLED | Patient/Reception | patient ≥24h; Reception reason | occupancy inactive, PRE_VISIT revoked, history | `APPOINTMENT_CANCELLED` | `APPOINTMENT_CANCELLED` |
+| CHECKED_IN→CANCELLED | Reception autorizzata | reason eccezionale; Encounter solo PLANNED | Encounter ENTERED_IN_ERROR, relationship revoked | `APPOINTMENT_CANCELLED` con reason/state | `APPOINTMENT_CANCELLED` |
+| BOOKED→NO_SHOW | Reception | `now >= starts_at+15m`, manual confirm | occupancy inactive, relationship revoked, history | `NO_SHOW_MARKED` | no Core |
+| CHECKED_IN→FULFILLED | sistema dentro complete Encounter | Encounter IN_PROGRESS valido | history, occupancy resta active come uso storico, FOLLOW_UP | evento Appointment derivato dentro `ENCOUNTER_COMPLETED` | no |
+
+Reschedule non è uno stato: solo BOOKED→BOOKED con version++, history before/after, nuova occupancy e AuditEvent/OutboxEvent `APPOINTMENT_RESCHEDULED`. `late` è derivato dal check-in e non persistito come stato.
+
+## Encounter
+
+```mermaid
+stateDiagram-v2
+  [*] --> PLANNED: Appointment CHECKED_IN
+  PLANNED --> IN_PROGRESS: start
+  PLANNED --> ENTERED_IN_ERROR: invalidazione
+  IN_PROGRESS --> COMPLETED: complete
+  IN_PROGRESS --> ENTERED_IN_ERROR: invalidazione motivata
+```
+
+| Transizione | Actor | Precondition | Side effect atomico | Audit | Outbox |
+|---|---|---|---|---|---|
+| create PLANNED | sistema/check-in Reception | Appointment BOOKED | link appointment unique, participant Doctor, ACTIVE_CARE | `ENCOUNTER_CREATED` | no |
+| PLANNED→IN_PROGRESS | Doctor responsabile; Nurse se esplicitamente abilitato | assegnazione, relationship efficace | `started_at`, version++, history | `ENCOUNTER_STARTED` | no |
+| IN_PROGRESS→COMPLETED | Doctor responsabile | dati obbligatori, nessun conflitto version | `completed_at`, Appointment FULFILLED, FOLLOW_UP | `ENCOUNTER_COMPLETED` | no |
+| PLANNED/IN_PROGRESS→ENTERED_IN_ERROR | Doctor responsabile + policy; manager per governance | reason, nessun report FINAL non risolto | relationship revoked, appointment gestito secondo caso | `ENCOUNTER_ENTERED_IN_ERROR` | no |
+
+Il Core crea Encounter esclusivamente da Appointment e `appointment_id` è `NOT NULL UNIQUE`. Una futura estensione walk-in potrà renderlo nullable soltanto tramite migration e contratto futuri espliciti. `COMPLETED` non torna in progress: correzioni sono nuovi record/amendment con provenance.
+
+## Report
+
+```mermaid
+stateDiagram-v2
+  [*] --> DRAFT: create
+  DRAFT --> FINAL: finalize v1
+  FINAL --> AMENDED: finalize nuova versione
+  AMENDED --> AMENDED: finalize ulteriore versione
+  DRAFT --> ENTERED_IN_ERROR: invalidate
+  FINAL --> ENTERED_IN_ERROR: invalidate con reason
+  AMENDED --> ENTERED_IN_ERROR: invalidate con reason
+```
+
+| Transizione | Actor | Precondition | Side effect atomico | Audit | Outbox Core |
+|---|---|---|---|---|---|
+| create DRAFT | Doctor dell'Encounter | Encounter IN_PROGRESS/COMPLETED, relationship | Report + draft version, version=1 | `REPORT_DRAFT_CREATED` | no |
+| DRAFT→FINAL | Doctor autore/qualificato | contenuto valido, If-Match | versione immutable FINAL, `finalized_at` | `REPORT_FINALIZED` | `REPORT_FINALIZED` |
+| FINAL/AMENDED→AMENDED | Doctor autorizzato | reason e base version | nuova ReportVersion, precedente intatta | `REPORT_AMENDED` | `REPORT_AMENDED` |
+| *→ENTERED_IN_ERROR | Doctor + governance policy | reason; non cancellazione fisica | stato aggregate invalidato, versioni e current_version preservati | `REPORT_ENTERED_IN_ERROR` | nessun evento prodotto Core aggiuntivo |
+
+`Report.status` è l'unica fonte dello stato corrente dell'aggregate e `current_version_id` punta alla versione clinicamente corrente quando esiste. La ReportVersion `DRAFT` è modificabile con `If-Match`; `FINAL` è la prima versione finalizzata immutabile; `AMENDED` è ogni nuova versione corretta immutabile che lascia intatte le precedenti. Il passaggio a `ENTERED_IN_ERROR` non crea un falso body o marker version: preserva tutte le versioni e l'ultimo riferimento per storico/audit, ma impedisce di presentarlo al Patient come referto clinicamente valido o corrente. La UI mostra l'invalidazione; l'accesso staff autorizzato allo storico resta auditable.
+
+## Lifecycle ausiliari
+
+Invitation e PasswordResetToken: `ISSUED→USED` oppure `ISSUED→EXPIRED/REVOKED`; nessun riuso. Lookup digest e `SELECT ... FOR UPDATE` precedono la transizione condizionale: due redemption concorrenti hanno un solo vincitore. Un recovery reissue revoca il reset `ISSUED` precedente; il bootstrap reissue revoca l'Invitation live e conserva lo stesso User `INVITED`. Token e audit vengono committati prima della delivery. Activation imposta password e User ACTIVE ma non crea Session; reset incrementa credential version, revoca Session e non crea una nuova Session.
+
+PatientAccountLink (FASE 8, non FASE 2): `PENDING→ACTIVE→REVOKED`. `PENDING` può avere `user_id=NULL` e non concede accesso; l'attivazione collega lo User e consuma l'Invitation nella stessa transaction; `ACTIVE→REVOKED` revoca le sessioni pertinenti e conserva il record storico. `REVOKED` non torna `PENDING`: una nuova attivazione per lo stesso Patient crea un nuovo link `PENDING`, protetto dagli indici unique parziali sui link live/attivi.
+
+Document: `PENDING_UPLOAD→AVAILABLE→QUARANTINED/ARCHIVED`; solo `AVAILABLE` è scaricabile secondo kind/policy. OutboxEvent: `PENDING→PROCESSING→PROCESSED`, con ritorno a PENDING su lease scaduto e `DEAD_LETTER` dopo soglia; la deduplica impedisce notifiche duplicate.

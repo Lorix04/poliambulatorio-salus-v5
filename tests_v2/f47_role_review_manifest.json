@@ -1,0 +1,373 @@
+{
+  "schema_version": 1,
+  "phase": "F47",
+  "title": "Manual Role Review",
+  "policy": {
+    "required_roles": [
+      "PATIENT",
+      "RECEPTION",
+      "DOCTOR",
+      "NURSE",
+      "HEALTH_MANAGER",
+      "AUDITOR",
+      "SYSADMIN"
+    ],
+    "runtime_kind": "docker-compose",
+    "synthetic_data_only": true,
+    "manual_acknowledgement": "F47_MANUAL_ROLE_REVIEWED",
+    "blocking_severities": [1, 2],
+    "required_viewports": [
+      {"name": "desktop", "width": 1440, "height": 900},
+      {"name": "mobile", "width": 390, "height": 844}
+    ],
+    "global_assertions": [
+      "Ogni account ha un solo ruolo corrente e la UI non espone picker o switch di ruolo.",
+      "Il forced browsing verso una route di un altro ruolo non apre la superficie richiesta e torna alla landing del ruolo corrente.",
+      "Dopo logout una route protetta richiede nuovamente autenticazione nel corretto account context.",
+      "La UI non viene usata come boundary autorevole: i probe API sensibili devono rispettare 403/404 e field policy server-side.",
+      "Nessuna evidenza contiene cookie, CSRF token, invitation/reset token, password o dati reali."
+    ]
+  },
+  "roles": [
+    {
+      "role_code": "PATIENT",
+      "label": "Paziente",
+      "account_context": "PATIENT",
+      "login_path": "/patient/login",
+      "landing_path": "/app/patient/home",
+      "allowed_route_patterns": [
+        "/app/patient/home",
+        "/app/patient/appointments",
+        "/app/patient/appointments/:id",
+        "/app/patient/book",
+        "/app/patient/reports",
+        "/app/patient/reports/:id",
+        "/app/patient/profile",
+        "/app/patient/privacy"
+      ],
+      "representative_forbidden_route": "/administration/users",
+      "sensitive_boundary": "Il Patient vede solo il proprio Patient collegato, appuntamenti/referti/documenti autorizzati e access-log privacy minimizzato; un oggetto di un altro Patient deve essere masked 404.",
+      "checks": [
+        {
+          "id": "PATIENT-01",
+          "title": "Login, landing e navigazione Patient",
+          "procedure": "Accedi da /patient/login con account sintetico PATIENT. Verifica landing /app/patient/home e percorri Appuntamenti, Referti, Profilo e Privacy.",
+          "expected": "Solo superfici Patient; nessun selettore ruolo; nessun contenuto di altri Patient.",
+          "evidence": ["patient/01-landing-desktop.png", "patient/01-landing-mobile.png"]
+        },
+        {
+          "id": "PATIENT-02",
+          "title": "Forced browsing cross-role",
+          "procedure": "Con sessione Patient apri direttamente /administration/users e almeno una route Staff clinica.",
+          "expected": "La route cross-role non viene resa; il client ritorna alla landing Patient. I corrispondenti endpoint protetti restano negati server-side.",
+          "evidence": ["patient/02-forced-browsing.png"]
+        },
+        {
+          "id": "PATIENT-03",
+          "title": "Own-scope e field visibility",
+          "procedure": "Apri un referto/documento del Patient collegato e prova un public UUID sintetico appartenente a un altro Patient.",
+          "expected": "Own resource consentita; cross-Patient masked 404; nessuna identità staff completa nell'access-log privacy.",
+          "evidence": ["patient/03-own-scope.txt"]
+        },
+        {
+          "id": "PATIENT-04",
+          "title": "Logout e session boundary",
+          "procedure": "Esegui logout e riapri /app/patient/home con la stessa tab.",
+          "expected": "Redirect a /patient/login; nessun contenuto Patient rimane disponibile dalla sessione applicativa.",
+          "evidence": ["patient/04-post-logout.png"]
+        }
+      ]
+    },
+    {
+      "role_code": "RECEPTION",
+      "label": "Reception",
+      "account_context": "STAFF",
+      "login_path": "/staff/login",
+      "landing_path": "/app/reception/today",
+      "allowed_route_patterns": [
+        "/app/reception/today",
+        "/app/reception/agenda",
+        "/app/reception/patients",
+        "/app/reception/patients/new",
+        "/app/reception/patients/:id",
+        "/app/reception/book",
+        "/app/reception/appointments/:id",
+        "/app/reception/notifications"
+      ],
+      "representative_forbidden_route": "/app/doctor/today",
+      "sensitive_boundary": "Reception gestisce demografica e workflow amministrativo, ma non legge dossier, body referti o documenti CLINICAL.",
+      "checks": [
+        {
+          "id": "RECEPTION-01",
+          "title": "Login, landing e workspace Reception",
+          "procedure": "Accedi da /staff/login con account sintetico RECEPTION. Verifica Agenda di oggi, Agenda, Pazienti, booking e notifiche.",
+          "expected": "Solo strumenti Reception e dati amministrativi necessari; nessun workspace clinico.",
+          "evidence": ["reception/01-landing-desktop.png", "reception/01-landing-mobile.png"]
+        },
+        {
+          "id": "RECEPTION-02",
+          "title": "Forced browsing verso Doctor/Admin",
+          "procedure": "Apri direttamente /app/doctor/today e /administration/users.",
+          "expected": "Nessuna superficie cross-role viene resa; ritorno a /app/reception/today.",
+          "evidence": ["reception/02-forced-browsing.png"]
+        },
+        {
+          "id": "RECEPTION-03",
+          "title": "Clinical-body deny",
+          "procedure": "Da sessione Reception prova API dossier/referto/documento CLINICAL con UUID sintetici noti dal dataset review.",
+          "expected": "Dossier e body clinici negati secondo policy; la UI non espone scorciatoie cliniche.",
+          "evidence": ["reception/03-clinical-deny.txt"]
+        },
+        {
+          "id": "RECEPTION-04",
+          "title": "Logout e session boundary",
+          "procedure": "Esegui logout e riapri una route Reception protetta.",
+          "expected": "Redirect a /staff/login e nessun riuso della precedente sessione.",
+          "evidence": ["reception/04-post-logout.png"]
+        }
+      ]
+    },
+    {
+      "role_code": "DOCTOR",
+      "label": "Medico",
+      "account_context": "STAFF",
+      "login_path": "/staff/login",
+      "landing_path": "/app/doctor/today",
+      "allowed_route_patterns": [
+        "/app/doctor/today",
+        "/app/doctor/accesses",
+        "/app/doctor/patients",
+        "/app/doctor/encounters/:id",
+        "/app/doctor/encounters/:id/observations",
+        "/app/doctor/encounters/:id/conditions",
+        "/app/doctor/encounters/:id/report",
+        "/app/doctor/reports",
+        "/app/doctor/reports/:id",
+        "/app/doctor/reports/:id/amend",
+        "/app/doctor/notifications"
+      ],
+      "representative_forbidden_route": "/app/manager/organization",
+      "sensitive_boundary": "Doctor legge/scrive soltanto nello scope clinico autorizzato da CareRelationship/Encounter ownership e non acquisisce governance o Administration.",
+      "checks": [
+        {
+          "id": "DOCTOR-01",
+          "title": "Login, landing e workspace Doctor",
+          "procedure": "Accedi da /staff/login con account sintetico DOCTOR. Verifica Oggi, Accessi/Pazienti, Encounter e Referti.",
+          "expected": "Le superfici cliniche autorizzate sono disponibili e coerenti con stato/relationship.",
+          "evidence": ["doctor/01-landing-desktop.png", "doctor/01-landing-mobile.png"]
+        },
+        {
+          "id": "DOCTOR-02",
+          "title": "Forced browsing verso Governance/Admin",
+          "procedure": "Apri direttamente /app/manager/organization e /administration/users.",
+          "expected": "Nessuna superficie cross-role viene resa; ritorno a /app/doctor/today.",
+          "evidence": ["doctor/02-forced-browsing.png"]
+        },
+        {
+          "id": "DOCTOR-03",
+          "title": "CareRelationship / IDOR boundary",
+          "procedure": "Confronta un Patient con relationship valida e un Patient sintetico fuori relazione tramite dossier/referto/documento.",
+          "expected": "Lo scope valido è leggibile secondo field policy; l'oggetto fuori relazione è masked 404 e non è enumerabile.",
+          "evidence": ["doctor/03-relationship-boundary.txt"]
+        },
+        {
+          "id": "DOCTOR-04",
+          "title": "Logout e session boundary",
+          "procedure": "Esegui logout e riapri /app/doctor/today.",
+          "expected": "Redirect a /staff/login; nessun dossier rimane accessibile via sessione applicativa.",
+          "evidence": ["doctor/04-post-logout.png"]
+        }
+      ]
+    },
+    {
+      "role_code": "NURSE",
+      "label": "Infermiere",
+      "account_context": "STAFF",
+      "login_path": "/staff/login",
+      "landing_path": "/app/nurse/today",
+      "allowed_route_patterns": [
+        "/app/nurse/today",
+        "/app/nurse/accesses",
+        "/app/nurse/activities",
+        "/app/nurse/encounters/:id",
+        "/app/nurse/encounters/:id/observations",
+        "/app/nurse/notifications"
+      ],
+      "representative_forbidden_route": "/app/doctor/reports",
+      "sensitive_boundary": "Nurse vede solo Encounter assegnati e task_scope consentiti; non crea/finalizza/emenda Report e perde accesso quando l'assegnazione termina.",
+      "checks": [
+        {
+          "id": "NURSE-01",
+          "title": "Login, landing e worklist assegnata",
+          "procedure": "Accedi da /staff/login con account sintetico NURSE assegnato a un Encounter. Verifica Attività di oggi e workspace parametri.",
+          "expected": "Solo Encounter assegnati; task scope visibile/coerente e nessun editor referto.",
+          "evidence": ["nurse/01-landing-desktop.png", "nurse/01-landing-mobile.png"]
+        },
+        {
+          "id": "NURSE-02",
+          "title": "Forced browsing verso Report Doctor/Admin",
+          "procedure": "Apri direttamente /app/doctor/reports e /administration/users.",
+          "expected": "Nessuna superficie cross-role viene resa; ritorno a /app/nurse/today.",
+          "evidence": ["nurse/02-forced-browsing.png"]
+        },
+        {
+          "id": "NURSE-03",
+          "title": "Assignment revocation boundary",
+          "procedure": "Prova un Encounter assegnato e uno non assegnato/terminato; verifica anche che report write non sia disponibile.",
+          "expected": "Encounter assegnato consentito entro task scope; non assegnato masked 404; report write negato.",
+          "evidence": ["nurse/03-assignment-boundary.txt"]
+        },
+        {
+          "id": "NURSE-04",
+          "title": "Logout e session boundary",
+          "procedure": "Esegui logout e riapri /app/nurse/today.",
+          "expected": "Redirect a /staff/login; nessun dato dell'Encounter resta disponibile via sessione applicativa.",
+          "evidence": ["nurse/04-post-logout.png"]
+        }
+      ]
+    },
+    {
+      "role_code": "HEALTH_MANAGER",
+      "label": "Health Manager",
+      "account_context": "STAFF",
+      "login_path": "/staff/login",
+      "landing_path": "/app/manager/organization",
+      "allowed_route_patterns": [
+        "/app/manager/organization",
+        "/app/manager/overview",
+        "/app/manager/locations-rooms",
+        "/app/manager/staff",
+        "/app/manager/services",
+        "/app/manager/practitioners",
+        "/app/manager/privacy",
+        "/app/manager/care-relationships",
+        "/app/manager/availability"
+      ],
+      "representative_forbidden_route": "/app/doctor/today",
+      "sensitive_boundary": "Health Manager amministra master/governance e CareRelationship ma non acquisisce corpo clinico, dossier o privilegi Administration.",
+      "checks": [
+        {
+          "id": "HEALTH_MANAGER-01",
+          "title": "Login, landing e Governance workspace",
+          "procedure": "Accedi da /staff/login con account sintetico HEALTH_MANAGER. Verifica Organizzazione, Prestazioni, Professionisti, Privacy e Relazioni assistenziali.",
+          "expected": "Governance disponibile nello scope organizzativo; nessun dato clinico di dettaglio.",
+          "evidence": ["health-manager/01-landing-desktop.png", "health-manager/01-landing-mobile.png"]
+        },
+        {
+          "id": "HEALTH_MANAGER-02",
+          "title": "Forced browsing verso Doctor/Admin",
+          "procedure": "Apri direttamente /app/doctor/today e /administration/users.",
+          "expected": "Nessuna superficie clinica/Admin viene resa; ritorno a /app/manager/organization.",
+          "evidence": ["health-manager/02-forced-browsing.png"]
+        },
+        {
+          "id": "HEALTH_MANAGER-03",
+          "title": "Governance without clinical-body access",
+          "procedure": "Gestisci/consulta una CareRelationship sintetica e prova il dossier/referto clinico del Patient correlato.",
+          "expected": "La relazione può essere governata con reason; dossier/body clinico resta negato.",
+          "evidence": ["health-manager/03-governance-boundary.txt"]
+        },
+        {
+          "id": "HEALTH_MANAGER-04",
+          "title": "Logout e session boundary",
+          "procedure": "Esegui logout e riapri /app/manager/organization.",
+          "expected": "Redirect a /staff/login e nessun accesso governance con sessione chiusa.",
+          "evidence": ["health-manager/04-post-logout.png"]
+        }
+      ]
+    },
+    {
+      "role_code": "AUDITOR",
+      "label": "Auditor",
+      "account_context": "STAFF",
+      "login_path": "/staff/login",
+      "landing_path": "/app/auditor/audit",
+      "allowed_route_patterns": [
+        "/app/auditor/audit",
+        "/app/auditor/exports",
+        "/app/auditor/notifications"
+      ],
+      "representative_forbidden_route": "/app/manager/organization",
+      "sensitive_boundary": "Auditor consulta/esporta solo audit metadata consentiti; non riceve body clinico, dossier o gestione account.",
+      "checks": [
+        {
+          "id": "AUDITOR-01",
+          "title": "Login, landing e Registro audit",
+          "procedure": "Accedi da /staff/login con account sintetico AUDITOR. Verifica Registro audit, filtri, dettaglio metadata ed export consentito.",
+          "expected": "Vista audit metadata-only; nessun corpo clinico o workspace amministrativo.",
+          "evidence": ["auditor/01-landing-desktop.png", "auditor/01-landing-mobile.png"]
+        },
+        {
+          "id": "AUDITOR-02",
+          "title": "Forced browsing verso Governance/Admin",
+          "procedure": "Apri direttamente /app/manager/organization e /administration/users.",
+          "expected": "Nessuna superficie cross-role viene resa; ritorno a /app/auditor/audit.",
+          "evidence": ["auditor/02-forced-browsing.png"]
+        },
+        {
+          "id": "AUDITOR-03",
+          "title": "Audit metadata-only boundary",
+          "procedure": "Ispeziona evento audit clinico sintetico e prova dossier/referto/documento corrispondente.",
+          "expected": "Solo metadata audit ammessi; body clinico e documento negati.",
+          "evidence": ["auditor/03-metadata-boundary.txt"]
+        },
+        {
+          "id": "AUDITOR-04",
+          "title": "Logout e session boundary",
+          "procedure": "Esegui logout e riapri /app/auditor/audit.",
+          "expected": "Redirect a /staff/login; nessun registro disponibile con sessione chiusa.",
+          "evidence": ["auditor/04-post-logout.png"]
+        }
+      ]
+    },
+    {
+      "role_code": "SYSADMIN",
+      "label": "Amministratore di sistema",
+      "account_context": "ADMINISTRATION",
+      "login_path": "/administration/login",
+      "landing_path": "/administration/users",
+      "allowed_route_patterns": [
+        "/administration/users",
+        "/administration/users/new",
+        "/administration/users/:id",
+        "/administration/users/:id/assignment",
+        "/administration/roles",
+        "/administration/sessions",
+        "/administration/security",
+        "/administration"
+      ],
+      "representative_forbidden_route": "/app/doctor/today",
+      "sensitive_boundary": "SYSADMIN governa Identity/sessioni/sicurezza senza accesso a dossier, master clinici, report body o documenti clinici.",
+      "checks": [
+        {
+          "id": "SYSADMIN-01",
+          "title": "Login, landing e Administration workspace",
+          "procedure": "Accedi da /administration/login con account sintetico SYSADMIN. Verifica Utenti, Ruoli, Sessioni e Sicurezza.",
+          "expected": "Solo superfici Identity/security; nessuna navigazione clinica o Health Manager.",
+          "evidence": ["sysadmin/01-landing-desktop.png", "sysadmin/01-landing-mobile.png"]
+        },
+        {
+          "id": "SYSADMIN-02",
+          "title": "Forced browsing verso Doctor/Manager",
+          "procedure": "Apri direttamente /app/doctor/today e /app/manager/organization.",
+          "expected": "Nessuna superficie Staff viene resa; ritorno a /administration/users.",
+          "evidence": ["sysadmin/02-forced-browsing.png"]
+        },
+        {
+          "id": "SYSADMIN-03",
+          "title": "No clinical / no master-data escalation",
+          "procedure": "Prova dossier/referto/documento clinico e un endpoint StaffMember/Practitioner con sessione SYSADMIN.",
+          "expected": "Accesso clinico e master Staff/Practitioner negati; restano disponibili solo capability Identity/security esplicite.",
+          "evidence": ["sysadmin/03-no-clinical.txt"]
+        },
+        {
+          "id": "SYSADMIN-04",
+          "title": "Logout e session boundary",
+          "procedure": "Esegui logout e riapri /administration/users.",
+          "expected": "Redirect a /administration/login; nessuna funzione amministrativa con sessione chiusa.",
+          "evidence": ["sysadmin/04-post-logout.png"]
+        }
+      ]
+    }
+  ]
+}

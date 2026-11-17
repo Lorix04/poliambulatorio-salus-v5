@@ -1,0 +1,152 @@
+name: salus-v2
+
+x-app-environment: &app-environment
+  APP_ENV: ${SALUS_APP_ENV:-production_like}
+  ORGANIZATION_TIMEZONE: Europe/Rome
+  DOCUMENT_STORAGE_ROOT: /var/lib/salus/documents
+  IDENTITY_DELIVERY_PATH: /var/lib/salus/identity-delivery
+
+x-app-base: &app-base
+  image: salus-v2-app:${SALUS_IMAGE_TAG:-local}
+  build:
+    context: .
+    dockerfile: Dockerfile
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  networks:
+    - backend
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17.11
+    environment:
+      POSTGRES_DB: ${SALUS_DATABASE_NAME:-salus_production_like}
+      POSTGRES_USER: ${SALUS_POSTGRES_USER:-salus_owner}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      SALUS_RUNTIME_USER: ${SALUS_RUNTIME_USER:-salus_app}
+      SALUS_RUNTIME_PASSWORD_FILE: /run/secrets/runtime_password
+    secrets:
+      - postgres_password
+      - runtime_password
+    volumes:
+      - database-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init/01-create-runtime-role.sh:/docker-entrypoint-initdb.d/01-create-runtime-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - backend
+    restart: unless-stopped
+
+  migrate:
+    <<: *app-base
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: ${SALUS_APP_ENV:-production_like}
+      ORGANIZATION_TIMEZONE: Europe/Rome
+      DATABASE_URL_FILE: /run/secrets/migration_database_url
+      SALUS_TEST_DATABASE: ${SALUS_TEST_DATABASE:-}
+    secrets:
+      - migration_database_url
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    <<: *app-base
+    command: ["uvicorn", "app.v2.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-access-log"]
+    environment:
+      <<: *app-environment
+      DATABASE_URL_FILE: /run/secrets/runtime_database_url
+      AUDIT_IP_HMAC_KEY_FILE: /run/secrets/audit_hmac_key
+      AUTH_THROTTLE_HMAC_KEY_FILE: /run/secrets/throttle_hmac_key
+      TRUSTED_ORIGINS: ${SALUS_TRUSTED_ORIGINS:-https://salus.example.invalid}
+      TRUSTED_PROXIES: ${SALUS_TRUSTED_PROXIES:?set SALUS_TRUSTED_PROXIES}
+      SALUS_TEST_DATABASE: ${SALUS_TEST_DATABASE:-}
+    secrets:
+      - runtime_database_url
+      - audit_hmac_key
+      - throttle_hmac_key
+    volumes:
+      - document-data:/var/lib/salus/documents
+      - identity-delivery-data:/var/lib/salus/identity-delivery
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    <<: *app-base
+    command: ["python", "-m", "app.v2.notifications.worker", "--poll-seconds", "2", "--metrics-port", "9100"]
+    environment:
+      APP_ENV: ${SALUS_APP_ENV:-production_like}
+      ORGANIZATION_TIMEZONE: Europe/Rome
+      DATABASE_URL_FILE: /run/secrets/runtime_database_url
+      SALUS_TEST_DATABASE: ${SALUS_TEST_DATABASE:-}
+    secrets:
+      - runtime_database_url
+    expose:
+      - "9100"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    image: salus-v2-frontend:${SALUS_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /var/cache/nginx:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "${SALUS_FRONTEND_PORT:-8080}:8080"
+    networks:
+      - edge
+      - backend
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+secrets:
+  postgres_password:
+    file: ${SALUS_POSTGRES_PASSWORD_FILE:?set SALUS_POSTGRES_PASSWORD_FILE}
+  runtime_password:
+    file: ${SALUS_RUNTIME_PASSWORD_FILE:?set SALUS_RUNTIME_PASSWORD_FILE}
+  migration_database_url:
+    file: ${SALUS_MIGRATION_DATABASE_URL_FILE:?set SALUS_MIGRATION_DATABASE_URL_FILE}
+  runtime_database_url:
+    file: ${SALUS_RUNTIME_DATABASE_URL_FILE:?set SALUS_RUNTIME_DATABASE_URL_FILE}
+  audit_hmac_key:
+    file: ${SALUS_AUDIT_HMAC_KEY_FILE:?set SALUS_AUDIT_HMAC_KEY_FILE}
+  throttle_hmac_key:
+    file: ${SALUS_THROTTLE_HMAC_KEY_FILE:?set SALUS_THROTTLE_HMAC_KEY_FILE}
+
+volumes:
+  database-data:
+  document-data:
+  identity-delivery-data:
+
+networks:
+  edge:
+  backend:
+    internal: true

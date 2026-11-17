@@ -1,0 +1,42 @@
+[
+  [
+    "06_Nuovo_Paziente.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1179,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "09_Dettaglio_Appuntamento.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1071,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "11_Notifiche_Completa.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1069,
+      "dpr": 2
+    },
+    []
+  ],
+  [
+    "12_Checkin_Registrato.png",
+    {
+      "scrollWidth": 1536,
+      "clientWidth": 1536,
+      "scrollHeight": 1096,
+      "dpr": 2
+    },
+    []
+  ]
+]

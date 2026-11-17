@@ -1,0 +1,210 @@
+[
+  {
+    "stem": "01_Dashboard_A",
+    "title": "Dashboard / Agenda di oggi — Variante A",
+    "file": "01_Dashboard_A_HQ.jpg",
+    "mockup": "Dashboard medico Salus: agenda di oggi.png",
+    "before": "01_dashboard.png",
+    "after": "01_Dashboard_A.png",
+    "after_source_size": [
+      3072,
+      2196
+    ],
+    "comparison_size": [
+      6284,
+      1679
+    ]
+  },
+  {
+    "stem": "02_Dashboard_B",
+    "title": "Dashboard / Agenda di oggi — Variante B (reference alternativa)",
+    "file": "02_Dashboard_B_HQ.jpg",
+    "mockup": "Dashboard clinico Salus in italiano.png",
+    "before": "01_dashboard.png",
+    "after": "01_Dashboard_A.png",
+    "after_source_size": [
+      3072,
+      2196
+    ],
+    "comparison_size": [
+      6284,
+      1679
+    ]
+  },
+  {
+    "stem": "03_Agenda_Completa",
+    "title": "Agenda completa",
+    "file": "03_Agenda_Completa_HQ.jpg",
+    "mockup": "Dashboard Agenda Salus in Verde e Teal.png",
+    "before": "03_agenda.png",
+    "after": "03_Agenda_Completa.png",
+    "after_source_size": [
+      3072,
+      2372
+    ],
+    "comparison_size": [
+      6284,
+      1796
+    ]
+  },
+  {
+    "stem": "04_Ricerca_Lista_Pazienti",
+    "title": "Ricerca / Lista pazienti",
+    "file": "04_Ricerca_Lista_Pazienti_HQ.jpg",
+    "mockup": "Gestione Pazienti al Centro Salus.png",
+    "before": "04_patients.png",
+    "after": "04_Ricerca_Lista_Pazienti.png",
+    "after_source_size": [
+      3072,
+      2124
+    ],
+    "comparison_size": [
+      6284,
+      1672
+    ]
+  },
+  {
+    "stem": "05_Dettaglio_Paziente",
+    "title": "Dettaglio paziente",
+    "file": "05_Dettaglio_Paziente_HQ.jpg",
+    "mockup": "Dashboard paziente Salus – Mario Rossi.png",
+    "before": "05_patient_detail.png",
+    "after": "05_Dettaglio_Paziente.png",
+    "after_source_size": [
+      3072,
+      2124
+    ],
+    "comparison_size": [
+      6284,
+      2087
+    ]
+  },
+  {
+    "stem": "06_Nuovo_Paziente",
+    "title": "Nuovo paziente — stato con errore",
+    "file": "06_Nuovo_Paziente_HQ.jpg",
+    "mockup": "Dashboard Salus: Nuovo Paziente.png",
+    "before": "06_patient_new.png",
+    "after": "06_Nuovo_Paziente.png",
+    "after_source_size": [
+      3072,
+      2254
+    ],
+    "comparison_size": [
+      6284,
+      1718
+    ]
+  },
+  {
+    "stem": "07_Prenotazione_Step_1_2",
+    "title": "Prenotazione — Step 1/2",
+    "file": "07_Prenotazione_Step_1_2_HQ.jpg",
+    "mockup": "Nuova Prenotazione Sanitaria in Salus.png",
+    "before": "07_booking_step1.png",
+    "after": "07_Prenotazione_Step_1_2.png",
+    "after_source_size": [
+      3072,
+      2124
+    ],
+    "comparison_size": [
+      6284,
+      1672
+    ]
+  },
+  {
+    "stem": "08_Prenotazione_Disponibilita",
+    "title": "Prenotazione — Disponibilità",
+    "file": "08_Prenotazione_Disponibilita_HQ.jpg",
+    "mockup": "Dashboard Salus per Nuova Prenotazione.png",
+    "before": "08_booking_availability.png",
+    "after": "08_Prenotazione_Disponibilita.png",
+    "after_source_size": [
+      3072,
+      2140
+    ],
+    "comparison_size": [
+      6284,
+      2179
+    ]
+  },
+  {
+    "stem": "09_Dettaglio_Appuntamento",
+    "title": "Dettaglio appuntamento",
+    "file": "09_Dettaglio_Appuntamento_HQ.jpg",
+    "mockup": "Dashboard Salus per Visita Cardiologica.png",
+    "before": "09_appointment.png",
+    "after": "09_Dettaglio_Appuntamento.png",
+    "after_source_size": [
+      3072,
+      2402
+    ],
+    "comparison_size": [
+      6284,
+      1816
+    ]
+  },
+  {
+    "stem": "10_Conferma_Prenotazione",
+    "title": "Conferma prenotazione",
+    "file": "10_Conferma_Prenotazione_HQ.jpg",
+    "mockup": "Conferma prenotazione Centro Salus.png",
+    "before": "10_booking_review.png",
+    "after": "10_Conferma_Prenotazione.png",
+    "after_source_size": [
+      3072,
+      2124
+    ],
+    "comparison_size": [
+      6284,
+      1672
+    ]
+  },
+  {
+    "stem": "10b_Prenotazione_Confermata",
+    "title": "Prenotazione confermata — stato successivo",
+    "file": "10b_Prenotazione_Confermata_HQ.jpg",
+    "mockup": "Conferma prenotazione Centro Salus.png",
+    "before": "10b_booking_success.png",
+    "after": "10b_Prenotazione_Confermata.png",
+    "after_source_size": [
+      3072,
+      2124
+    ],
+    "comparison_size": [
+      6284,
+      1672
+    ]
+  },
+  {
+    "stem": "11_Notifiche_Completa",
+    "title": "Notifiche",
+    "file": "11_Notifiche_Completa_HQ.jpg",
+    "mockup": "Centro Notifiche Salus tra Verde e Teal.png",
+    "before": "11_notifications.png",
+    "after": "11_Notifiche_Completa.png",
+    "after_source_size": [
+      3072,
+      2464
+    ],
+    "comparison_size": [
+      6284,
+      1858
+    ]
+  },
+  {
+    "stem": "12_Checkin_Registrato",
+    "title": "Check-in registrato",
+    "file": "12_Checkin_Registrato_HQ.jpg",
+    "mockup": "Dettaglio Visita Cardiologica Salus.png",
+    "before": "12_checkin_registered.png",
+    "after": "12_Checkin_Registrato.png",
+    "after_source_size": [
+      3072,
+      2292
+    ],
+    "comparison_size": [
+      6284,
+      1868
+    ]
+  }
+]

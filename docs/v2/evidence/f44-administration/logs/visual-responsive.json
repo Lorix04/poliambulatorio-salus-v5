@@ -1,0 +1,104 @@
+[
+  {
+    "page": "users",
+    "viewport": "1487x1058",
+    "scrollWidth": 1487,
+    "clientWidth": 1487
+  },
+  {
+    "page": "users",
+    "viewport": "320x844",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "users",
+    "viewport": "360x844",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "users",
+    "viewport": "390x844",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "users",
+    "viewport": "412x844",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "detail",
+    "viewport": "1487x1058",
+    "scrollWidth": 1487,
+    "clientWidth": 1487
+  },
+  {
+    "page": "detail",
+    "viewport": "320x844",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "detail",
+    "viewport": "360x844",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "detail",
+    "viewport": "390x844",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "detail",
+    "viewport": "412x844",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "new",
+    "viewport": "1487x1058",
+    "scrollWidth": 1487,
+    "clientWidth": 1487
+  },
+  {
+    "page": "new",
+    "viewport": "320x844",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "new",
+    "viewport": "360x844",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "new",
+    "viewport": "390x844",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "noHorizontalOverflow": true
+  },
+  {
+    "page": "new",
+    "viewport": "412x844",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "noHorizontalOverflow": true
+  }
+]

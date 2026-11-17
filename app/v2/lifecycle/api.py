@@ -1,0 +1,95 @@
+"""Explicit governance endpoints for Core archive/inactivation controls."""
+
+from __future__ import annotations
+
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session as DbSession
+
+from app.v2.authorization.service import Principal
+from app.v2.identity.api import _db, authenticated_mutation
+from app.v2.identity.service import AuthenticatedSession
+from app.v2.shared.http import require_if_match, strong_etag
+
+
+router = APIRouter(prefix="/api/v2/admin/lifecycle", tags=["Lifecycle V2"])
+
+
+ResourceType = Literal[
+    "organizations", "locations", "rooms", "specialties", "services",
+    "patients", "staff", "practitioners",
+]
+Action = Literal["activate", "inactivate", "archive", "restore", "mark-deceased"]
+
+
+class LifecycleInput(BaseModel):
+    reason_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z0-9_]+$")
+
+
+def _permission(resource_type: str) -> str:
+    if resource_type in {"organizations", "locations", "rooms"}:
+        return "organization.manage"
+    if resource_type in {"specialties", "services"}:
+        return "catalog.manage"
+    if resource_type in {"staff", "practitioners"}:
+        return "staff.manage"
+    return "patient.update"
+
+
+def _etag_kind(resource_type: str) -> str:
+    return {
+        "organizations": "organization",
+        "locations": "location",
+        "rooms": "room",
+        "specialties": "specialty",
+        "services": "service",
+        "patients": "patient",
+        "staff": "staff",
+        "practitioners": "practitioner",
+    }[resource_type]
+
+
+@router.post("/{resource_type}/{public_id}/{action}")
+def change_lifecycle(
+    resource_type: ResourceType,
+    public_id: UUID,
+    action: Action,
+    payload: LifecycleInput,
+    request: Request,
+    response: Response,
+    db: DbSession = Depends(_db),
+    authenticated: AuthenticatedSession = Depends(authenticated_mutation),
+) -> dict[str, object]:
+    authz = request.app.state.authorization_service
+    principal: Principal = authz.require(
+        db,
+        authenticated,
+        _permission(resource_type),
+        request_id=request.headers.get("X-Request-ID"),
+    )
+    result = request.app.state.lifecycle_service.transition(
+        db,
+        principal,
+        resource_type=resource_type,
+        public_id=public_id,
+        action=action,
+        expected_version=require_if_match(
+            request.headers.get("If-Match"), _etag_kind(resource_type), public_id
+        ),
+        reason_code=payload.reason_code,
+        request_id=request.headers.get("X-Request-ID"),
+    )
+    response.headers["ETag"] = strong_etag(
+        _etag_kind(resource_type), result.public_id, result.version
+    )
+    return {
+        "data": {
+            "resource_type": result.resource_type,
+            "public_id": str(result.public_id),
+            "status": result.status,
+            "version": result.version,
+        }
+    }

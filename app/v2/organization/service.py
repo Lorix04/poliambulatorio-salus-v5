@@ -1,0 +1,629 @@
+"""Transactional application service for Phase 4 master data."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import exists, func, or_, select
+from sqlalchemy.orm import Session as DbSession
+
+from app.v2.authorization.service import Principal
+from app.v2.identity.audit import AuditWriter
+from app.v2.identity.errors import (
+    ForbiddenError,
+    InvalidStateError,
+    PreconditionFailedError,
+    ResourceNotFoundError,
+)
+from app.v2.identity.models import Role, User, UserRole
+from app.v2.organization.models import (
+    ClinicalCode, HealthcareService, Location, Organization, Patient, Practitioner,
+    PractitionerRole, PractitionerService, ProfessionalCredential, Room, Specialty,
+    StaffMember,
+)
+from app.v2.scheduling.locks import SchedulingLockManager
+from app.v2.shared.clock import Clock
+
+
+class OrganizationService:
+    def __init__(
+        self,
+        clock: Clock,
+        audit_writer: AuditWriter,
+        lock_manager: SchedulingLockManager | None = None,
+    ) -> None:
+        self.clock = clock
+        self.audit = audit_writer
+        self.locks = lock_manager or SchedulingLockManager()
+
+    @staticmethod
+    def _scope(principal: Principal, organization_id: int, location_id: int | None = None) -> None:
+        if principal.organization_id != organization_id:
+            raise ForbiddenError()
+        if (
+            principal.location_id is not None
+            and location_id is not None
+            and location_id != principal.location_id
+        ):
+            raise ForbiddenError()
+
+    def _audit(
+        self, db: DbSession, principal: Principal, code: str, target_type: str,
+        public_id: UUID, request_id: str | None,
+    ) -> None:
+        self.audit.append(
+            db, event_code=code, outcome="SUCCESS",
+            actor_user_id=principal.user_id, actor_session_id=principal.session_id,
+            active_role_code=principal.active_role_code, target_type=target_type,
+            target_public_id=public_id, request_id=request_id,
+        )
+
+    @staticmethod
+    def _page(db: DbSession, statement, order_by: tuple, page: int, page_size: int):
+        total = db.scalar(
+            select(func.count()).select_from(statement.order_by(None).subquery())
+        ) or 0
+        rows = db.scalars(
+            statement.order_by(*order_by)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+        return list(rows), total
+
+    def resolve_account_scope(
+        self,
+        db: DbSession,
+        principal: Principal,
+        *,
+        organization_public_id: UUID,
+        location_public_id: UUID | None,
+    ) -> tuple[int, int | None]:
+        with db.begin():
+            organization_query = select(Organization).where(
+                Organization.public_id == organization_public_id,
+                Organization.status == "ACTIVE",
+            )
+            if principal.organization_id is not None:
+                organization_query = organization_query.where(
+                    Organization.id == principal.organization_id
+                )
+            elif not principal.has("identity.user.manage"):
+                raise ForbiddenError()
+            organization = db.scalar(organization_query)
+            if organization is None:
+                raise ResourceNotFoundError()
+            location_id = None
+            if principal.location_id is not None and location_public_id is None:
+                raise ForbiddenError()
+            if location_public_id is not None:
+                location = db.scalar(
+                    select(Location).where(
+                        Location.public_id == location_public_id,
+                        Location.organization_id == organization.id,
+                        Location.status == "ACTIVE",
+                    )
+                )
+                if location is None or (
+                    principal.location_id is not None
+                    and location.id != principal.location_id
+                ):
+                    raise ResourceNotFoundError()
+                location_id = location.id
+        return organization.id, location_id
+
+    @staticmethod
+    def list_organizations(db: DbSession, principal: Principal, page: int, page_size: int):
+        return OrganizationService._page(
+            db,
+            select(Organization).where(Organization.id == principal.organization_id),
+            (Organization.code, Organization.public_id),
+            page,
+            page_size,
+        )
+
+    @staticmethod
+    def list_locations(db: DbSession, principal: Principal, page: int, page_size: int):
+        statement = select(Location).where(
+            Location.organization_id == principal.organization_id,
+            Location.status == "ACTIVE",
+        )
+        if principal.location_id is not None:
+            statement = statement.where(Location.id == principal.location_id)
+        return OrganizationService._page(
+            db, statement, (Location.code, Location.public_id), page, page_size
+        )
+
+    @staticmethod
+    def list_rooms(db: DbSession, principal: Principal, page: int, page_size: int):
+        statement = (
+            select(Room)
+            .join(Location, Location.id == Room.location_id)
+            .where(
+                Location.organization_id == principal.organization_id,
+                Room.status == "ACTIVE",
+            )
+        )
+        if principal.location_id is not None:
+            statement = statement.where(Room.location_id == principal.location_id)
+        return OrganizationService._page(
+            db, statement, (Room.code, Room.public_id), page, page_size
+        )
+
+    @staticmethod
+    def list_specialties(db: DbSession, page: int, page_size: int):
+        return OrganizationService._page(
+            db,
+            select(Specialty).where(Specialty.status == "ACTIVE"),
+            (Specialty.name, Specialty.public_id),
+            page,
+            page_size,
+        )
+
+    @staticmethod
+    def list_clinical_codes(db: DbSession, principal: Principal, page: int, page_size: int):
+        return OrganizationService._page(
+            db,
+            select(ClinicalCode).where(
+                ClinicalCode.status == "ACTIVE",
+                ClinicalCode.organization_id.is_(None)
+                | (ClinicalCode.organization_id == principal.organization_id),
+            ),
+            (ClinicalCode.system, ClinicalCode.code, ClinicalCode.version_label),
+            page,
+            page_size,
+        )
+
+    @staticmethod
+    def list_staff(db: DbSession, principal: Principal, page: int, page_size: int):
+        return OrganizationService._page(
+            db,
+            select(StaffMember).where(
+                StaffMember.organization_id == principal.organization_id,
+                StaffMember.status != "ARCHIVED",
+            ),
+            (StaffMember.last_name, StaffMember.first_name, StaffMember.public_id),
+            page,
+            page_size,
+        )
+
+    @staticmethod
+    def list_services(db: DbSession, principal: Principal, page: int, page_size: int):
+        return OrganizationService._page(
+            db,
+            select(HealthcareService).where(
+                HealthcareService.organization_id == principal.organization_id,
+                HealthcareService.status == "ACTIVE",
+            ),
+            (HealthcareService.code, HealthcareService.public_id),
+            page,
+            page_size,
+        )
+
+    @staticmethod
+    def read_service(
+        db: DbSession, principal: Principal, service_public_id: UUID
+    ) -> HealthcareService:
+        row = db.scalar(
+            select(HealthcareService).where(
+                HealthcareService.public_id == service_public_id,
+                HealthcareService.organization_id == principal.organization_id,
+            )
+        )
+        if row is None:
+            raise ResourceNotFoundError()
+        return row
+
+    def list_practitioners(
+        self,
+        db: DbSession,
+        principal: Principal,
+        *,
+        organization_timezone: str,
+        page: int,
+        page_size: int,
+    ) -> tuple[list[tuple[Practitioner, StaffMember]], int]:
+        now = self.clock.now()
+        today = now.astimezone(ZoneInfo(organization_timezone)).date()
+        credential_exists = exists().where(
+            ProfessionalCredential.practitioner_id == Practitioner.id,
+            ProfessionalCredential.status == "VALID",
+            ProfessionalCredential.verified_at.is_not(None),
+            ProfessionalCredential.valid_from <= today,
+            ProfessionalCredential.valid_until >= today,
+        )
+        service_exists = exists().where(
+            PractitionerService.practitioner_id == Practitioner.id,
+            PractitionerService.status == "ACTIVE",
+            PractitionerService.healthcare_service_id.in_(
+                select(HealthcareService.id).where(
+                    HealthcareService.organization_id == principal.organization_id,
+                    HealthcareService.status == "ACTIVE",
+                )
+            ),
+            PractitionerService.valid_from.is_(None)
+            | (PractitionerService.valid_from <= now),
+            PractitionerService.valid_until.is_(None)
+            | (now < PractitionerService.valid_until),
+        )
+        if principal.location_id is not None:
+            service_exists = service_exists.where(
+                PractitionerService.location_id.is_(None)
+                | (PractitionerService.location_id == principal.location_id)
+            )
+        statement = (
+            select(Practitioner, StaffMember)
+                .join(StaffMember, StaffMember.id == Practitioner.staff_member_id)
+                .where(
+                    StaffMember.organization_id == principal.organization_id,
+                    Practitioner.status == "ACTIVE",
+                    StaffMember.status == "ACTIVE",
+                    credential_exists,
+                    service_exists,
+                )
+        )
+        total = db.scalar(
+            select(func.count()).select_from(statement.order_by(None).subquery())
+        ) or 0
+        rows = db.execute(
+            statement.order_by(
+                StaffMember.last_name, StaffMember.first_name, Practitioner.public_id
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).tuples()
+        return list(rows), total
+
+    @staticmethod
+    def list_patients(
+        db: DbSession,
+        principal: Principal,
+        page: int,
+        page_size: int,
+        query: str | None = None,
+    ):
+        statement = select(Patient).where(
+            Patient.organization_id == principal.organization_id,
+            Patient.status != "ARCHIVED",
+        )
+        if query and (needle := query.strip()):
+            pattern = f"%{needle}%"
+            fiscal = "".join(needle.split()).upper()
+            statement = statement.where(
+                or_(
+                    Patient.first_name.ilike(pattern),
+                    Patient.last_name.ilike(pattern),
+                    Patient.email.ilike(pattern),
+                    Patient.phone.ilike(pattern),
+                    Patient.normalized_fiscal_code.ilike(f"%{fiscal}%"),
+                )
+            )
+        return OrganizationService._page(
+            db,
+            statement,
+            (Patient.last_name, Patient.first_name, Patient.public_id),
+            page,
+            page_size,
+        )
+
+    def read_patient(
+        self,
+        db: DbSession,
+        principal: Principal,
+        *,
+        patient_public_id: UUID,
+        request_id: str | None,
+    ) -> Patient:
+        with db.begin():
+            row = db.scalar(
+                select(Patient).where(
+                    Patient.public_id == patient_public_id,
+                    Patient.organization_id == principal.organization_id,
+                )
+            )
+            if row is None:
+                raise ResourceNotFoundError()
+            self._audit(
+                db,
+                principal,
+                "PATIENT_RECORD_READ",
+                "Patient",
+                row.public_id,
+                request_id,
+            )
+        return row
+
+    def create_organization(self, db: DbSession, principal: Principal, *, code: str, name: str, request_id: str | None) -> Organization:
+        now = self.clock.now()
+        with db.begin():
+            if db.scalar(select(Organization.id).limit(1)) is not None:
+                raise InvalidStateError()
+            if principal.organization_id is not None:
+                raise InvalidStateError()
+            row = Organization(code=code.strip().upper(), name=name.strip(), status="ACTIVE", created_at=now, updated_at=now)
+            db.add(row); db.flush()
+            active_link = db.get(UserRole, principal.active_user_role_id, with_for_update=True)
+            if active_link is None:
+                raise InvalidStateError()
+            active_link.organization_id = row.id
+            self._audit(db, principal, "ORGANIZATION_CREATED", "Organization", row.public_id, request_id)
+        return row
+
+    def create_location(self, db: DbSession, principal: Principal, *, organization_public_id: UUID, code: str, name: str, address: str | None, request_id: str | None) -> Location:
+        now = self.clock.now()
+        with db.begin():
+            organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id, Organization.status == "ACTIVE"))
+            if organization is None: raise ResourceNotFoundError()
+            self._scope(principal, organization.id)
+            row = Location(organization_id=organization.id, code=code.strip().upper(), name=name.strip(), address=address, status="ACTIVE", created_at=now, updated_at=now)
+            db.add(row); db.flush(); self._audit(db, principal, "LOCATION_CREATED", "Location", row.public_id, request_id)
+        return row
+
+    def create_room(self, db: DbSession, principal: Principal, *, location_public_id: UUID, code: str, name: str, room_type: str, capacity: int, request_id: str | None) -> Room:
+        now = self.clock.now()
+        with db.begin():
+            location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.status == "ACTIVE"))
+            if location is None: raise ResourceNotFoundError()
+            self._scope(principal, location.organization_id, location.id)
+            row = Room(location_id=location.id, code=code.strip().upper(), name=name.strip(), room_type=room_type.strip().upper(), capacity=capacity, status="ACTIVE", created_at=now, updated_at=now)
+            db.add(row); db.flush(); self._audit(db, principal, "ROOM_CREATED", "Room", row.public_id, request_id)
+        return row
+
+    def create_specialty(self, db: DbSession, principal: Principal, *, code: str, name: str, description: str | None, request_id: str | None) -> Specialty:
+        now = self.clock.now()
+        with db.begin():
+            row = Specialty(code=code.strip().upper(), normalized_name=name.strip().casefold(), name=name.strip(), description=description, status="ACTIVE", created_at=now, updated_at=now)
+            db.add(row); db.flush(); self._audit(db, principal, "SPECIALTY_CREATED", "Specialty", row.public_id, request_id)
+        return row
+
+    def create_service(self, db: DbSession, principal: Principal, *, organization_public_id: UUID, specialty_public_id: UUID, code: str, name: str, duration_minutes: int, buffer_before_minutes: int, buffer_after_minutes: int, required_room_type: str | None, price_amount: Decimal | None, request_id: str | None) -> HealthcareService:
+        now = self.clock.now()
+        with db.begin():
+            organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id, Organization.status == "ACTIVE"))
+            specialty = db.scalar(select(Specialty).where(Specialty.public_id == specialty_public_id, Specialty.status == "ACTIVE"))
+            if organization is None or specialty is None: raise ResourceNotFoundError()
+            self._scope(principal, organization.id)
+            row = HealthcareService(
+                organization_id=organization.id, specialty_id=specialty.id,
+                code=code.strip().upper(), name=name.strip(), duration_minutes=duration_minutes,
+                buffer_before_minutes=buffer_before_minutes, buffer_after_minutes=buffer_after_minutes,
+                required_room_type=required_room_type.strip().upper() if required_room_type else None,
+                price_amount=price_amount, price_currency="EUR", status="DRAFT",
+                created_at=now, updated_at=now,
+            )
+            db.add(row); db.flush(); self._audit(db, principal, "HEALTHCARE_SERVICE_CREATED", "HealthcareService", row.public_id, request_id)
+        return row
+
+    def create_patient(self, db: DbSession, principal: Principal, *, organization_public_id: UUID | None, first_name: str, last_name: str, date_of_birth: date, fiscal_code: str | None, email: str | None, phone: str | None, address: str | None, request_id: str | None) -> Patient:
+        now = self.clock.now()
+        with db.begin():
+            if principal.organization_id is None:
+                raise ForbiddenError()
+            organization = db.get(Organization, principal.organization_id)
+            if organization_public_id is not None and (
+                organization is None or organization.public_id != organization_public_id
+            ):
+                raise ForbiddenError()
+            if organization is None or organization.status != "ACTIVE": raise ResourceNotFoundError()
+            self._scope(principal, organization.id)
+            row = Patient(
+                organization_id=organization.id,
+                normalized_fiscal_code="".join(fiscal_code.split()).upper() if fiscal_code else None,
+                first_name=first_name.strip(), last_name=last_name.strip(), date_of_birth=date_of_birth,
+                email=email, phone=phone, address=address, status="ACTIVE", created_at=now, updated_at=now,
+            )
+            db.add(row); db.flush(); self._audit(db, principal, "PATIENT_CREATED", "Patient", row.public_id, request_id)
+        return row
+
+    def update_patient(
+        self,
+        db: DbSession,
+        principal: Principal,
+        *,
+        patient_public_id: UUID,
+        email: str | None,
+        phone: str | None,
+        address: str | None,
+        expected_version: int,
+        request_id: str | None,
+    ) -> Patient:
+        now = self.clock.now()
+        with db.begin():
+            row = db.scalar(
+                select(Patient)
+                .where(
+                    Patient.public_id == patient_public_id,
+                    Patient.organization_id == principal.organization_id,
+                )
+                .with_for_update()
+            )
+            if row is None:
+                raise ResourceNotFoundError()
+            if row.version != expected_version:
+                raise PreconditionFailedError()
+            if row.status != "ACTIVE":
+                raise InvalidStateError()
+            row.email = email
+            row.phone = phone
+            row.address = address
+            row.version += 1
+            row.updated_at = now
+            self._audit(db, principal, "PATIENT_UPDATED", "Patient", row.public_id, request_id)
+        return row
+
+    def create_staff(self, db: DbSession, principal: Principal, *, organization_public_id: UUID, user_public_id: UUID | None, role_code: str | None, employee_code: str, first_name: str, last_name: str, email: str, location_public_id: UUID | None, request_id: str | None) -> StaffMember:
+        now = self.clock.now()
+        allowed_staff_roles = {"RECEPTION", "DOCTOR", "NURSE", "HEALTH_MANAGER", "AUDITOR"}
+        if role_code is not None and role_code not in allowed_staff_roles:
+            raise InvalidStateError()
+        if (user_public_id is None) != (role_code is None):
+            raise InvalidStateError()
+        with db.begin():
+            organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id, Organization.status == "ACTIVE"))
+            if organization is None: raise ResourceNotFoundError()
+            self._scope(principal, organization.id)
+            location = None
+            if location_public_id:
+                location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == organization.id, Location.status == "ACTIVE"))
+                if location is None: raise ResourceNotFoundError()
+            if principal.location_id is not None and (
+                location is None or location.id != principal.location_id
+            ):
+                raise ForbiddenError()
+            user = db.scalar(select(User).where(User.public_id == user_public_id).with_for_update()) if user_public_id else None
+            if user_public_id and user is None: raise ResourceNotFoundError()
+            row = StaffMember(
+                organization_id=organization.id, user_id=user.id if user else None,
+                employee_code=employee_code.strip().upper(), first_name=first_name.strip(),
+                last_name=last_name.strip(), email=email.strip(), status="ACTIVE",
+                created_at=now, updated_at=now,
+            )
+            db.add(row)
+            if user and role_code:
+                role = db.scalar(select(Role).where(Role.code == role_code, Role.active.is_(True)))
+                if role is None: raise ResourceNotFoundError()
+                link = db.scalar(select(UserRole).where(UserRole.user_id == user.id, UserRole.is_current.is_(True)).with_for_update())
+                if (link is None or not link.active or link.role_id != role.id
+                    or link.organization_id != organization.id
+                    or link.location_id != (location.id if location else None)
+                    or (link.valid_from is not None and link.valid_from > now)
+                    or (link.valid_until is not None and link.valid_until <= now)):
+                    raise InvalidStateError()
+            db.flush(); self._audit(db, principal, "STAFF_MEMBER_CREATED", "StaffMember", row.public_id, request_id)
+        return row
+
+    def create_practitioner(self, db: DbSession, principal: Principal, *, staff_public_id: UUID, registration_scheme: str, registration_number: str, request_id: str | None) -> Practitioner:
+        now = self.clock.now()
+        with db.begin():
+            staff = db.scalar(select(StaffMember).where(StaffMember.public_id == staff_public_id, StaffMember.status == "ACTIVE"))
+            if staff is None: raise ResourceNotFoundError()
+            self._scope(principal, staff.organization_id)
+            row = Practitioner(staff_member_id=staff.id, registration_scheme=registration_scheme.strip().upper(), registration_number=registration_number.strip(), status="ACTIVE", created_at=now, updated_at=now)
+            db.add(row); db.flush(); self._audit(db, principal, "PRACTITIONER_CREATED", "Practitioner", row.public_id, request_id)
+        return row
+
+    def create_practitioner_role(
+        self, db: DbSession, principal: Principal, *, practitioner_public_id: UUID,
+        code: str, specialty_public_id: UUID | None, location_public_id: UUID | None,
+        valid_from: datetime | None, valid_until: datetime | None,
+        request_id: str | None,
+    ) -> PractitionerRole:
+        if valid_from and valid_until and valid_from >= valid_until:
+            raise InvalidStateError()
+        now = self.clock.now()
+        with db.begin():
+            result = db.execute(
+                select(Practitioner, StaffMember)
+                .join(StaffMember, StaffMember.id == Practitioner.staff_member_id)
+                .where(Practitioner.public_id == practitioner_public_id)
+            ).one_or_none()
+            if result is None:
+                raise ResourceNotFoundError()
+            practitioner, staff = result
+            self._scope(principal, staff.organization_id)
+            self.locks.acquire(db, {("practitioner", practitioner.id, "global")})
+            specialty = db.scalar(select(Specialty).where(Specialty.public_id == specialty_public_id)) if specialty_public_id else None
+            if specialty_public_id and specialty is None:
+                raise ResourceNotFoundError()
+            location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == staff.organization_id)) if location_public_id else None
+            if location_public_id and location is None:
+                raise ResourceNotFoundError()
+            self._scope(principal, staff.organization_id, location.id if location else None)
+            row = PractitionerRole(
+                practitioner_id=practitioner.id, code=code.strip().upper(),
+                specialty_id=specialty.id if specialty else None,
+                location_id=location.id if location else None,
+                valid_from=valid_from, valid_until=valid_until, status="ACTIVE",
+                created_at=now, updated_at=now,
+            )
+            db.add(row); db.flush()
+            self._audit(db, principal, "PRACTITIONER_ROLE_CREATED", "PractitionerRole", row.public_id, request_id)
+        return row
+
+    def create_credential(self, db: DbSession, principal: Principal, *, practitioner_public_id: UUID, issuer: str, credential_number: str, valid_from: date, valid_until: date, verified: bool, request_id: str | None) -> ProfessionalCredential:
+        if valid_from >= valid_until: raise InvalidStateError()
+        now = self.clock.now()
+        with db.begin():
+            practitioner, staff = db.execute(select(Practitioner, StaffMember).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(Practitioner.public_id == practitioner_public_id)).one_or_none() or (None, None)
+            if practitioner is None: raise ResourceNotFoundError()
+            self._scope(principal, staff.organization_id)
+            self.locks.acquire(db, {("practitioner", practitioner.id, "global")})
+            row = ProfessionalCredential(practitioner_id=practitioner.id, issuer=issuer.strip(), credential_number=credential_number.strip(), valid_from=valid_from, valid_until=valid_until, verified_at=now if verified else None, status="VALID" if verified else "PENDING", created_at=now, updated_at=now)
+            db.add(row); db.flush(); self._audit(db, principal, "PROFESSIONAL_CREDENTIAL_CREATED", "ProfessionalCredential", row.public_id, request_id)
+        return row
+
+    def create_practitioner_service(self, db: DbSession, principal: Principal, *, practitioner_public_id: UUID, service_public_id: UUID, location_public_id: UUID | None, valid_from: datetime | None, valid_until: datetime | None, request_id: str | None) -> PractitionerService:
+        if valid_from and valid_until and valid_from >= valid_until: raise InvalidStateError()
+        now = self.clock.now()
+        with db.begin():
+            practitioner, staff = db.execute(select(Practitioner, StaffMember).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(Practitioner.public_id == practitioner_public_id)).one_or_none() or (None, None)
+            service = db.scalar(select(HealthcareService).where(HealthcareService.public_id == service_public_id))
+            if practitioner is None or service is None: raise ResourceNotFoundError()
+            self._scope(principal, staff.organization_id)
+            if service.organization_id != staff.organization_id: raise ForbiddenError()
+            location = None
+            if location_public_id:
+                location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == staff.organization_id))
+                if location is None: raise ResourceNotFoundError()
+            self.locks.acquire(
+                db,
+                {
+                    ("practitioner", practitioner.id, "global"),
+                    ("service", service.id, "global"),
+                },
+            )
+            row = PractitionerService(practitioner_id=practitioner.id, healthcare_service_id=service.id, location_id=location.id if location else None, valid_from=valid_from, valid_until=valid_until, status="ACTIVE", created_at=now, updated_at=now)
+            db.add(row); db.flush(); self._audit(db, principal, "PRACTITIONER_SERVICE_CREATED", "PractitionerService", row.public_id, request_id)
+        return row
+
+    def change_service_status(
+        self, db: DbSession, principal: Principal, *, service_public_id: UUID,
+        status: str, expected_version: int, request_id: str | None,
+    ) -> HealthcareService:
+        transitions = {
+            "DRAFT": {"ACTIVE", "ARCHIVED"},
+            "ACTIVE": {"INACTIVE", "ARCHIVED"},
+            "INACTIVE": {"ACTIVE", "ARCHIVED"},
+        }
+        with db.begin():
+            row = db.scalar(select(HealthcareService).where(HealthcareService.public_id == service_public_id).with_for_update())
+            if row is None:
+                raise ResourceNotFoundError()
+            self._scope(principal, row.organization_id)
+            if row.version != expected_version:
+                raise PreconditionFailedError()
+            self.locks.acquire(db, {("service", row.id, "global")})
+            if status not in transitions.get(row.status, set()):
+                raise InvalidStateError()
+            row.status = status
+            row.version += 1
+            row.updated_at = self.clock.now()
+            self._audit(db, principal, "HEALTHCARE_SERVICE_UPDATED", "HealthcareService", row.public_id, request_id)
+        return row
+
+    def create_clinical_code(
+        self, db: DbSession, principal: Principal, *, organization_public_id: UUID | None,
+        category: str, system: str, code: str, version_label: str, display: str,
+        request_id: str | None,
+    ) -> ClinicalCode:
+        now = self.clock.now()
+        with db.begin():
+            organization_id = None
+            if organization_public_id is not None:
+                organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id))
+                if organization is None:
+                    raise ResourceNotFoundError()
+                self._scope(principal, organization.id)
+                organization_id = organization.id
+            elif principal.organization_id is None:
+                raise ForbiddenError()
+            row = ClinicalCode(
+                organization_id=organization_id, category=category.strip().upper(),
+                system=system.strip(), code=code.strip(), version_label=version_label.strip(),
+                display=display.strip(), status="ACTIVE", created_at=now, updated_at=now,
+            )
+            db.add(row); db.flush()
+            self._audit(db, principal, "CLINICAL_CODE_CREATED", "ClinicalCode", row.public_id, request_id)
+        return row

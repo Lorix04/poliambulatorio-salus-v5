@@ -1,0 +1,66 @@
+# Error catalog V2
+
+Delta V5 / ADR-036: `CARE_LOCATION_REQUIRED` (HTTP 422) richiede una sede
+autorizzata esplicita quando nessuna sede è risolvibile dal contesto corrente.
+Non viene creato un grant globale implicito.
+
+`ROLE_SELECTION_REQUIRED` è un codice **HISTORICAL RC1**, rimosso dal runtime e
+dalla snapshot OpenAPI corrente in F30. Le evidenze RC1 restano recuperabili dal tag.
+Collisione Patient redemption con qualsiasi User: errore di dominio non enumerativo,
+nessun riuso/link/conversione; usa il medesimo `400 INVALID_OR_EXPIRED_TOKEN`
+delle altre redemption non utilizzabili, senza rivelare la collisione.
+
+## Envelope
+
+```json
+{
+  "code": "SLOT_ALREADY_BOOKED",
+  "message": "Lo slot non è più disponibile.",
+  "details": {
+    "retryable": true
+  }
+}
+```
+
+`message` è sicuro e localizzabile; `details` contiene solo dati strutturati ammessi per quel code. Stack, SQL, path storage, token, e-mail di altri utenti e corpo clinico sono vietati. Validation details usano nomi campo API e reason code, non valori sensibili.
+
+## Catalogo Core
+
+| Code | HTTP | Quando | Details consentiti / retry |
+|---|---:|---|---|
+| `UNAUTHENTICATED` | 401 | credenziali login non valide/non eleggibili o Session assente/invalida | body generico; non distingue unknown/wrong/LOCKED/SUSPENDED/DISABLED |
+| `INVALID_CSRF` | 403 | token CSRF assente/non valido | nessun dettaglio; non retry automatico |
+| `INVALID_ORIGIN` | 403 | Origin/Referer/Fetch Metadata non ammesso o assente quando richiesto | nessun origin atteso nel body |
+| `FORBIDDEN` | 403 | capability nota negata o azione vietata su record già visibile | `required_capability` solo se non rivela risorsa |
+| `RESOURCE_NOT_FOUND` | 404 | direct-object Patient/Encounter/Report/Document assente o invisibile | `resource_type`; non distinguere denied |
+| `VALIDATION_ERROR` | 422 | input semanticamente/formalmente invalido | `fields[] {name, reason}` |
+| `INVALID_STATE_TRANSITION` | 409 | transizione fuori FSM | `resource_state`, `requested_action` se visibili |
+| `SLOT_ALREADY_BOOKED` | 409 | exclusion/rivalidazione fallita | `retryable:true`, search link opzionale |
+| `IDEMPOTENCY_CONFLICT` | 409 | stessa key, fingerprint diverso | nessun hash/payload |
+| `IDEMPOTENCY_REQUEST_IN_PROGRESS` | 409 | stesso command ancora in corso | `retry_after_seconds`; header Retry-After |
+| `CONCURRENT_MODIFICATION` | 409 | ETag/version non corrente | `current_version` solo se leggibile; refetch |
+| `PRECONDITION_FAILED` | 412 | `If-Match` malformed, stale o riferito ad altra risorsa | nessun tag corrente; refetch autorizzato |
+| `PRECONDITION_REQUIRED` | 428 | mutation versionata senza `If-Match` | nessun dettaglio |
+| `REPORT_ALREADY_FINAL` | 409 | update in-place di final/amended | `report_state`; usare amendment |
+| `RESOURCE_ARCHIVED` | 409 | azione su entità archiviata | `resource_type`; nessun restore implicito |
+| `RESOURCE_CONFLICT` | 409 | vincolo unique/FK/check confligge con dati correnti | nessun nome constraint o dato esistente |
+| `SESSION_EXPIRED` | 401 | idle o absolute expiry raggiunta | nessun dettaglio temporale sensibile |
+| `SESSION_REVOKED` | 401 | Session revocata o token ruotato | risposta generica di nuova autenticazione |
+| `INVALID_OR_EXPIRED_TOKEN` | 400 | invito/reset invalido/usato/scaduto | nessuna distinzione |
+| `INVALID_REQUEST_ID` | 400 | correlation ID non conforme all'allowlist ASCII/limite 128 | nessun echo del valore rifiutato |
+| `METHOD_NOT_ALLOWED` | 405 | verbo HTTP non previsto dalla route | nessun dettaglio interno |
+| `QUALIFICATION_NOT_VALID` | 409 | practitioner/service/credential non valida | public service/practitioner solo a staff autorizzato |
+| `BOOKING_WINDOW_CLOSED` | 409 | cancel/reschedule patient <24h | `cutoff_at` aware |
+| `DOCUMENT_NOT_AVAILABLE` | 409 | `PENDING_UPLOAD`/`QUARANTINED`/`ARCHIVED` | stato solo se autorizzato |
+| `PAYLOAD_TOO_LARGE` | 413 | upload >10MiB | `max_bytes` |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | MIME/estensione/content non ammessi | `allowed_types` |
+| `RATE_LIMITED` | 429 | soglia sicurezza | `retry_after_seconds`, Retry-After |
+| `NOT_READY` | 503 | una capability installata richiesta dalla readiness non è disponibile | soli booleani `configuration`, `postgresql`, `alembic`; nessuna eccezione/DSN |
+| `DEPENDENCY_UNAVAILABLE` | 503 | DB/storage/worker essential unavailable | `retryable`, request ID; niente endpoint interno |
+| `INTERNAL_ERROR` | 500 | errore non classificato | solo request ID |
+
+## Mapping e consistenza
+
+Constraint name PostgreSQL, eccezioni dominio e policy denial sono mappati centralmente. Il router non costruisce errori ad hoc. Errori FastAPI/Pydantic sono convertiti in `VALIDATION_ERROR`. Una risposta 5xx produce logging strutturato redatto e correlation ID; l'utente non vede eccezioni.
+
+OpenAPI contiene enum code per endpoint e contract test impedisce il ritorno del formato V1 `{"detail": ...}` sotto `/api/v2`.

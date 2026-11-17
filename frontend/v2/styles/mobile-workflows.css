@@ -1,0 +1,841 @@
+/* Compact workflows use the same sections and actions as the desktop app. */
+.patient-service-more,
+.patient-booking-query,
+.patient-booking-advanced > summary,
+.doctor-assignment-jump {
+  display: none;
+}
+
+@media (max-width: 47.99rem) {
+  html:has(.patient-book-page) {
+    scroll-padding-block-end: calc(9rem + env(safe-area-inset-bottom));
+  }
+
+  .patient-book-page {
+    --booking-nav-clearance: calc(4.85rem + env(safe-area-inset-bottom));
+  }
+
+  .patient-booking-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .patient-book-page .page-header {
+    width: 100%;
+    margin: 0;
+  }
+
+  .patient-book-page .page-header h1 {
+    margin: 0;
+    font-size: 1.55rem;
+    line-height: 1.2;
+  }
+
+  .patient-book-page .page-header p,
+  .patient-booking-form > h2,
+  .patient-booking-location-field > small {
+    display: none;
+  }
+
+  .patient-book-page .patient-booking-steps {
+    width: 100%;
+    max-width: none;
+    gap: var(--space-1);
+    margin: 0;
+  }
+
+  .patient-book-page .patient-booking-steps li {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: .25rem .2rem;
+    border-bottom: 2px solid var(--salus-border);
+    font-size: .72rem;
+  }
+
+  .patient-book-page .patient-booking-steps li[aria-current],
+  .patient-book-page .patient-booking-steps li.is-complete {
+    border-color: var(--salus-primary);
+    color: var(--salus-primary-strong);
+  }
+
+  .patient-book-page .patient-booking-steps li::before,
+  .patient-book-page .patient-booking-steps li::after {
+    content: none;
+  }
+
+  .patient-book-page .patient-booking-steps li > span {
+    width: 1.35rem;
+    height: 1.35rem;
+    flex: none;
+    font-size: .69rem;
+  }
+
+  .patient-booking-layout {
+    display: contents;
+  }
+
+  .patient-booking-form {
+    gap: var(--space-2);
+    padding: .85rem;
+    box-shadow: none;
+  }
+
+  .patient-service-label.sr-only {
+    clip: auto !important;
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    white-space: normal !important;
+  }
+
+  .patient-book-page .patient-service-search__input,
+  .patient-book-page input[type="date"],
+  .patient-book-page select {
+    min-height: var(--control-height);
+    font-size: 1rem;
+  }
+
+  .patient-book-page .patient-service-search__clear {
+    width: var(--control-height);
+    height: var(--control-height);
+  }
+
+  .patient-book-page .patient-service-search {
+    gap: var(--space-2);
+    padding-inline: .75rem .3rem;
+  }
+
+  .patient-book-page .patient-service-choices {
+    max-block-size: min(14rem, 42dvh);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .patient-book-page .patient-service-choices--preview {
+    max-block-size: none;
+  }
+
+  .patient-service-choices--preview [data-preview="false"] {
+    display: none;
+  }
+
+  .patient-book-page .patient-service-choice {
+    min-height: var(--control-height);
+    gap: .55rem;
+    padding: .55rem .7rem;
+  }
+
+  .patient-book-page .patient-service-more {
+    display: flex;
+    justify-content: flex-start;
+    border: 0;
+    padding-inline: .35rem;
+    min-height: var(--control-height);
+    text-align: start;
+  }
+
+  .patient-book-page .patient-booking-advanced {
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    clip: auto !important;
+    white-space: normal !important;
+  }
+
+  .patient-book-page .patient-booking-advanced > summary {
+    display: list-item;
+    padding: .65rem .25rem;
+    min-height: var(--control-height);
+    color: var(--salus-primary-strong);
+    cursor: pointer;
+  }
+
+  .patient-book-page .patient-booking-form__actions,
+  .patient-book-page .patient-confirmation-card__actions {
+    position: sticky;
+    bottom: var(--booking-nav-clearance);
+    z-index: 2;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2);
+    margin: 0 -.85rem -.4rem;
+    padding: .55rem .85rem;
+    border-top: 1px solid var(--salus-border);
+    background: var(--salus-surface);
+  }
+
+  .patient-book-page .patient-booking-form__actions .button,
+  .patient-book-page .patient-confirmation-card__actions .button {
+    width: 100%;
+    min-height: var(--control-height);
+    padding-inline: .65rem;
+    justify-content: center;
+  }
+
+  .patient-book-page .patient-booking-help {
+    order: 2;
+    padding: .55rem .85rem;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .patient-book-page .patient-booking-help .patient-section-title,
+  .patient-book-page .patient-booking-guide,
+  .patient-book-page .patient-booking-help__contact p {
+    display: none;
+  }
+
+  .patient-book-page .patient-booking-help__contact {
+    align-items: baseline;
+    border-top: 0;
+    padding: 0;
+  }
+
+  .patient-book-page .patient-booking-help__contact a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+  }
+
+  .patient-book-page[data-booking-step="2"] .patient-booking-form {
+    display: none;
+  }
+
+  .patient-book-page .patient-booking-results {
+    margin: 0;
+  }
+
+  .patient-book-page .patient-booking-results:empty {
+    display: none;
+  }
+
+  .patient-book-page .patient-slot-card {
+    padding: .85rem;
+    gap: var(--space-3);
+    box-shadow: none;
+  }
+
+  .patient-book-page .patient-slot-card__header p,
+  .patient-book-page .patient-slot-card__header > .patient-inline-link {
+    display: none;
+  }
+
+  .patient-booking-query {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: .6rem;
+    border-radius: var(--radius-sm);
+    background: var(--salus-light);
+    overflow-wrap: anywhere;
+  }
+
+  .patient-booking-query > div {
+    flex: 1 1 8rem;
+  }
+
+  .patient-booking-query p {
+    margin: 0;
+    color: var(--salus-secondary);
+  }
+
+  .patient-book-page .patient-slot-date-tab {
+    min-height: var(--control-height);
+    min-width: 0;
+  }
+
+  .patient-book-page .patient-slot-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(5rem, .7fr) !important;
+    gap: .4rem .65rem;
+    padding: .7rem;
+    overflow-wrap: anywhere;
+  }
+
+  .patient-book-page .patient-slot-row__time,
+  .patient-book-page .patient-slot-row__detail {
+    grid-column: 1 !important;
+  }
+
+  .patient-book-page .patient-slot-row__time {
+    grid-row: 1;
+    font-size: 1.05rem;
+  }
+
+  .patient-book-page .patient-slot-row__price {
+    grid-column: 2 !important;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .patient-book-page .patient-slot-row > .button {
+    grid-column: 2 !important;
+    grid-row: 2 / span 2;
+    width: auto;
+    min-height: var(--control-height);
+    align-self: center;
+    padding-inline: .55rem;
+    justify-content: center;
+  }
+
+  .patient-book-page .patient-confirmation-card {
+    padding: .85rem;
+    gap: var(--space-2);
+    box-shadow: none;
+  }
+
+  .patient-book-page .patient-confirmation-card__heading > p {
+    display: none;
+  }
+
+  .patient-book-page .patient-confirmation-row {
+    display: grid;
+    grid-template-columns: 1.6rem minmax(4.5rem, .8fr) minmax(0, 1.2fr);
+    align-items: start;
+    gap: .45rem;
+    padding-block: .5rem;
+    overflow-wrap: anywhere;
+  }
+
+  .patient-book-page .patient-confirmation-row__value,
+  .patient-book-page .patient-confirmation-row__label {
+    grid-column: auto;
+  }
+
+  .patient-book-page .patient-confirmation-row__icon {
+    width: 1.6rem;
+    height: 1.6rem;
+  }
+
+  .patient-book-page .patient-booking-review.is-complete .patient-confirmation-card {
+    display: none;
+  }
+
+  .patient-book-page.is-editing-with-keyboard [data-mobile-actions] {
+    position: static;
+  }
+
+  .patient-shell:has(.patient-book-page.is-editing-with-keyboard) .patient-nav {
+    visibility: hidden;
+  }
+
+  .doctor-encounter-page .doctor-safety {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-bottom: var(--space-2);
+  }
+
+  .doctor-encounter-page .doctor-safety > div {
+    padding: .55rem .7rem;
+    overflow-wrap: anywhere;
+  }
+
+  .doctor-encounter-page .doctor-safety__patient {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .doctor-encounter-page .doctor-safety__patient .doctor-avatar {
+    width: 2rem;
+    height: 2rem;
+    flex: none;
+    font-size: .82rem;
+  }
+
+  .doctor-encounter-page .doctor-safety__patient strong {
+    font-size: 1rem;
+    line-height: 1.25;
+  }
+
+  .doctor-encounter-page .doctor-safety__visit {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    border-top: 1px solid var(--salus-border);
+  }
+
+  .doctor-encounter-page .doctor-safety__visit > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .18rem .65rem;
+  }
+
+  .doctor-encounter-page .doctor-safety__state {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    margin: .25rem .55rem .25rem 0;
+    font-size: .68rem;
+  }
+
+  .doctor-encounter-page .doctor-encounter-toolbar > .button {
+    width: fit-content;
+    min-height: var(--control-height);
+    justify-self: start;
+  }
+
+  .doctor-encounter-page .doctor-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+    padding: 0;
+    overflow: visible;
+    border: 0;
+  }
+
+  .doctor-encounter-page .doctor-tab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--control-height);
+    min-width: 0;
+    padding: .5rem .45rem;
+    border: 1px solid var(--salus-control-border);
+    border-radius: var(--radius-sm);
+    background: var(--salus-surface);
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
+
+  .doctor-encounter-page .doctor-tab[aria-current="page"] {
+    border-color: var(--salus-primary);
+    background: var(--salus-light);
+    color: var(--salus-primary-strong);
+    box-shadow: inset 0 -3px 0 var(--salus-primary);
+  }
+
+  .doctor-encounter-page .doctor-tabs-hint {
+    display: none;
+  }
+
+  .doctor-encounter-page .doctor-mobile-allergy {
+    grid-template-columns: auto minmax(0, 1fr);
+    margin-block: var(--space-2);
+    overflow-wrap: anywhere;
+  }
+
+  .doctor-encounter-page .doctor-mobile-allergy > .icon {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  .doctor-encounter-page .doctor-mobile-allergy p {
+    display: block;
+    grid-column: 2;
+    margin: 0;
+  }
+
+  .doctor-encounter-page .doctor-assignment-jump {
+    display: flex;
+    min-height: var(--control-height);
+    justify-content: flex-start;
+    width: 100%;
+    margin-bottom: var(--space-3);
+    text-align: start;
+  }
+
+  .doctor-encounter-page .doctor-assignment-jump .icon:last-child {
+    margin-inline-start: auto;
+  }
+
+  .doctor-encounter-page [aria-labelledby="nurse-assignments-title"] {
+    scroll-margin-block-start: var(--space-3);
+  }
+
+  .doctor-encounter-page .doctor-card__header > h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .reception-agenda-page > .page-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+  }
+
+  .reception-agenda-page > .page-header > div {
+    min-width: 0;
+  }
+
+  .reception-agenda-page .page-header h1 {
+    font-size: 1.5rem;
+    margin: 0;
+  }
+
+  .reception-agenda-page .page-header a[href="/app/reception/book"] {
+    display: inline-flex;
+    min-height: var(--control-height);
+    width: auto;
+    padding: .55rem .65rem;
+    font-size: .85rem;
+  }
+
+  .reception-agenda-page .reception-booking-label--mobile {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+  }
+
+  .reception-booking-label--mobile .icon {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+  }
+
+  .reception-agenda-page .reception-agenda-toolbar {
+    grid-template-columns: var(--control-height) minmax(0, 1fr) var(--control-height);
+    gap: var(--space-2);
+    margin: 0 0 var(--space-3);
+  }
+
+  .reception-agenda-page .reception-date-control,
+  .reception-agenda-page .reception-day-button,
+  .reception-agenda-page .reception-today-button,
+  .reception-agenda-page .reception-mobile-filter-toggle {
+    min-height: var(--control-height);
+  }
+
+  .reception-agenda-page .reception-day-button {
+    min-width: var(--control-height);
+  }
+
+  .reception-agenda-page .reception-today-button {
+    grid-column: 1;
+    justify-self: stretch;
+    min-width: var(--control-height);
+    padding-inline: .15rem;
+  }
+
+  .reception-agenda-page .reception-mobile-filter-toggle {
+    grid-column: 2 / -1;
+    margin: 0;
+  }
+
+  .reception-filter-count {
+    display: inline-grid;
+    min-width: 1.35rem;
+    min-height: 1.35rem;
+    place-items: center;
+    padding-inline: .25rem;
+    border-radius: var(--radius-pill);
+    background: var(--salus-light);
+    color: var(--salus-primary-strong);
+    font-size: .78rem;
+  }
+
+  .reception-filter-sheet {
+    width: min(100%, 30rem);
+    max-width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top));
+    margin: auto auto 0;
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .reception-filter-sheet[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+  }
+
+  .reception-filter-sheet .dialog__header,
+  .nurse-review-dialog .dialog__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: .75rem 1rem;
+    border-bottom: 1px solid var(--salus-border);
+  }
+
+  .reception-filter-sheet .dialog__header h2,
+  .nurse-review-dialog .dialog__header h2 {
+    margin: 0;
+  }
+
+  .reception-filter-sheet .dialog__body {
+    overflow-y: auto;
+    padding: .85rem 1rem;
+  }
+
+  .reception-filter-sheet .reception-filter-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .reception-filter-sheet select {
+    min-height: var(--control-height);
+    font-size: 1rem;
+  }
+
+  .reception-filter-sheet .icon-button {
+    width: var(--control-height);
+    height: var(--control-height);
+  }
+
+  .reception-filter-sheet .dialog__actions .button {
+    width: 100%;
+    min-height: var(--control-height);
+    justify-content: center;
+  }
+
+  .reception-agenda-page .reception-agenda-table-card {
+    padding: 0;
+  }
+
+  .reception-agenda-page .reception-section-title {
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .reception-agenda-page .reception-table--agenda tbody tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: .35rem .6rem;
+    overflow-wrap: anywhere;
+  }
+
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(2) {
+    border-bottom: 0;
+    padding: 0;
+  }
+
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(2) small {
+    display: inline;
+  }
+
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(3) {
+    display: block;
+    padding-block-end: var(--space-2);
+    border-bottom: 1px solid var(--salus-border);
+  }
+
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(4),
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(5) {
+    display: flex;
+    grid-row: 4;
+  }
+
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(4) {
+    grid-column: 1;
+  }
+
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(5) {
+    grid-column: 2;
+  }
+
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(7) {
+    grid-row: 5;
+  }
+
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(2)::before,
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(3)::before,
+  .reception-agenda-page .reception-table--agenda tbody td:nth-child(7)::before,
+  .reception-agenda-page .reception-agenda-rail[data-has-notices="false"],
+  .reception-agenda-page .reception-guidance-card {
+    display: none;
+  }
+
+  .reception-agenda-page .reception-row-actions > .button {
+    min-height: var(--control-height);
+  }
+
+  .nurse-main .nurse-detail {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .nurse-main .nurse-detail__top {
+    min-height: var(--control-height);
+    align-items: center;
+  }
+
+  .nurse-main .nurse-detail__top > .nurse-status {
+    display: none;
+  }
+
+  .nurse-main .nurse-detail__top .nurse-back {
+    display: inline-flex;
+    min-height: var(--control-height);
+    align-items: center;
+  }
+
+  .nurse-main .nurse-patient-banner {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: .65rem .75rem;
+    gap: .45rem .65rem;
+    overflow-wrap: anywhere;
+  }
+
+  .nurse-main .nurse-patient-banner .nurse-person {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .nurse-main .nurse-patient-banner .nurse-avatar {
+    width: 2rem;
+    height: 2rem;
+    flex: none;
+  }
+
+  .nurse-main .nurse-patient-banner__visit {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding: .35rem 0 0;
+    border-block-start: 1px solid var(--salus-border);
+  }
+
+  .nurse-main .nurse-patient-banner__visit .icon {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-basis: 1.25rem;
+  }
+
+  .nurse-main .nurse-patient-banner__visit > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .15rem .5rem;
+  }
+
+  .nurse-main .nurse-patient-banner__status {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .nurse-main .nurse-vitals-form {
+    gap: var(--space-2);
+  }
+
+  .nurse-main .nurse-vitals-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .nurse-main .nurse-vitals-fields:not(:has(input:enabled, textarea:enabled)),
+  .nurse-main .nurse-vitals-fields .nurse-field:has(:is(input, textarea):disabled),
+  .nurse-main .nurse-pressure:has(input:disabled) .nurse-pressure-slash,
+  .nurse-main .nurse-pressure:not(:has(input:enabled)) {
+    display: none;
+  }
+
+  .nurse-main .nurse-pressure,
+  .nurse-main .nurse-notes {
+    grid-column: 1 / -1;
+  }
+
+  .nurse-main .nurse-field-note {
+    font-size: .85rem;
+    line-height: 1.4;
+  }
+
+  .nurse-main .nurse-vitals-form :is(input, select, textarea) {
+    min-height: var(--control-height);
+    font-size: 1rem;
+  }
+
+  .nurse-main .nurse-vitals-form :is(label, legend) {
+    font-size: .87rem;
+  }
+
+  .nurse-main .nurse-more-vitals {
+    border: 0;
+    padding: 0;
+  }
+
+  .nurse-main .nurse-more-vitals > summary {
+    min-height: var(--control-height);
+    padding: .6rem .55rem;
+    border: 1px solid var(--salus-control-border);
+    border-radius: var(--radius-sm);
+    background: var(--salus-light);
+    color: var(--salus-primary-strong);
+    font-size: .9rem;
+    line-height: 1.35;
+  }
+
+  .nurse-main .nurse-more-vitals > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .nurse-main .nurse-more-vitals > div > label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .nurse-main .nurse-vitals-actions {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2);
+    border-top: 1px solid var(--salus-border);
+    padding-top: var(--space-2);
+  }
+
+  .nurse-main .nurse-last-update {
+    grid-column: 1 / -1;
+  }
+
+  .nurse-main .nurse-vitals-actions .nurse-button {
+    min-height: var(--control-height);
+    font-size: .86rem;
+  }
+
+  .nurse-review-dialog {
+    width: min(calc(100% - 1.5rem), 28rem);
+    max-height: calc(100dvh - 2rem);
+    overflow-wrap: anywhere;
+  }
+
+  .nurse-review-dialog .nurse-review-patient {
+    display: grid;
+    gap: .25rem;
+    margin-block-end: var(--space-3);
+  }
+
+  .nurse-review-dialog .dialog__actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .nurse-review-dialog .dialog__actions .button {
+    min-height: var(--control-height);
+  }
+}
+
+@media (max-width: 22rem) {
+  .patient-book-page .patient-booking-steps li > span {
+    display: none;
+  }
+
+  .doctor-encounter-page .doctor-safety__patient .doctor-avatar {
+    display: none;
+  }
+}
+
+@media (max-width: 47.99rem) and (max-height: 32rem) {
+  .patient-book-page [data-mobile-actions] {
+    position: static;
+  }
+}

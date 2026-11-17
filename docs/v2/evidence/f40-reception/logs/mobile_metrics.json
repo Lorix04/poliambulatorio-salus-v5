@@ -1,0 +1,266 @@
+[
+  {
+    "width": 320,
+    "screen": "today",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "agenda",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "patients",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "patient-detail",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "patient-new",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "book",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "appointment",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "appointment-checked",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "notifications",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "book-availability",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 320,
+    "screen": "book-review",
+    "sw": 320,
+    "cw": 320
+  },
+  {
+    "width": 360,
+    "screen": "today",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "agenda",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "patients",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "patient-detail",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "patient-new",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "book",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "appointment",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "appointment-checked",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "notifications",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "book-availability",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 360,
+    "screen": "book-review",
+    "sw": 360,
+    "cw": 360
+  },
+  {
+    "width": 390,
+    "screen": "today",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "agenda",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "patients",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "patient-detail",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "patient-new",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "book",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "appointment",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "appointment-checked",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "notifications",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "book-availability",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 390,
+    "screen": "book-review",
+    "sw": 390,
+    "cw": 390
+  },
+  {
+    "width": 412,
+    "screen": "today",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "agenda",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "patients",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "patient-detail",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "patient-new",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "book",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "appointment",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "appointment-checked",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "notifications",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "book-availability",
+    "sw": 412,
+    "cw": 412
+  },
+  {
+    "width": 412,
+    "screen": "book-review",
+    "sw": 412,
+    "cw": 412
+  }
+]

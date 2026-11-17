@@ -1,0 +1,47 @@
+name: salus-v2-platform
+
+services:
+  postgres-dev:
+    image: postgres:17.11
+    environment:
+      POSTGRES_DB: salus_dev
+      POSTGRES_USER: ${SALUS_DEV_POSTGRES_USER:?set SALUS_DEV_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${SALUS_DEV_POSTGRES_PASSWORD:?set SALUS_DEV_POSTGRES_PASSWORD}
+      SALUS_RUNTIME_USER: ${SALUS_DEV_RUNTIME_USER:?set SALUS_DEV_RUNTIME_USER}
+      SALUS_RUNTIME_PASSWORD: ${SALUS_DEV_RUNTIME_PASSWORD:?set SALUS_DEV_RUNTIME_PASSWORD}
+    ports:
+      - "${SALUS_DEV_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - salus-dev-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init/01-create-runtime-role.sh:/docker-entrypoint-initdb.d/01-create-runtime-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  postgres-test:
+    image: postgres:17.11
+    profiles: ["test"]
+    environment:
+      POSTGRES_DB: salus_test
+      POSTGRES_USER: ${SALUS_TEST_POSTGRES_USER:?set SALUS_TEST_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${SALUS_TEST_POSTGRES_PASSWORD:?set SALUS_TEST_POSTGRES_PASSWORD}
+      SALUS_RUNTIME_USER: ${SALUS_TEST_RUNTIME_USER:?set SALUS_TEST_RUNTIME_USER}
+      SALUS_RUNTIME_PASSWORD: ${SALUS_TEST_RUNTIME_PASSWORD:?set SALUS_TEST_RUNTIME_PASSWORD}
+    ports:
+      - "${SALUS_TEST_POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - salus-test-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init/01-create-runtime-role.sh:/docker-entrypoint-initdb.d/01-create-runtime-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  salus-dev-data:
+  salus-test-data:

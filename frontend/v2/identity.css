@@ -1,0 +1,12 @@
+@import url("/styles/tokens.css");
+@import url("/styles/base.css");
+@import url("/styles/components.css");
+@import url("/styles/shells.css");
+@import url("/styles/pages.css");
+@import url("/styles/nurse.css");
+@import url("/styles/governance.css");
+@import url("/styles/authentication.css");
+@import url("/styles/administration.css");
+
+@import url("/styles/tailwind.generated.css");
+@import url("/styles/mobile-workflows.css");

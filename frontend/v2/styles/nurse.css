@@ -1,0 +1,160 @@
+/* F42 Nurse dashboard and authorized observation workspace. All values follow F35 tokens. */
+.staff-shell--nurse .app-footer{display:none}
+.staff-shell--nurse .app-content-column{min-height:calc(100dvh - var(--header-height))}
+.nurse-main{max-width:none;width:100%;min-width:0;padding:1.35rem 1.4rem 2rem;background:linear-gradient(145deg,#f6fafa 0%,#f9fcfc 54%,#f3f8f9 100%);color:var(--salus-heading);font-size:.91rem;line-height:1.42}
+.nurse-main *{min-width:0;box-sizing:border-box}
+.nurse-main h1,.nurse-main h2,.nurse-main h3{margin:0;color:#0c2354;line-height:1.22;letter-spacing:-.035em}
+.nurse-main h1{font-size:clamp(1.8rem,2.3vw,2.4rem);font-weight:800}
+.nurse-main h2{font-size:1.25rem;font-weight:750}
+.nurse-main h3{font-size:1rem;font-weight:750}
+.nurse-dashboard-body{display:grid;gap:.95rem}
+.nurse-heading{display:grid;gap:.14rem;margin:.18rem 0 0}
+.nurse-heading p{margin:0;color:#536d9a;font-size:1.05rem}
+.nurse-summary-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(17.8rem,26%);align-items:start;gap:1.15rem}
+.nurse-worklists,.nurse-sidebar{display:grid;align-content:start;gap:.85rem;min-width:0}
+.nurse-card,.nurse-detail{min-width:0;border:1px solid #dce7ed;border-radius:.48rem;background:#fff;box-shadow:0 1px 2px rgb(16 45 63 / 2%)}
+.nurse-card{padding:.95rem 1rem}
+.nurse-card>h2{margin:0 0 .7rem}
+.nurse-muted{color:#5b7291}
+.nurse-caption{margin:.6rem 0 0;color:#5f7390;font-size:.74rem;line-height:1.45}
+.nurse-table-scroll{width:100%;max-width:100%;overflow-x:auto;border:1px solid #e4ebf0;border-radius:.46rem}
+.nurse-table{width:100%;min-width:40rem;border-collapse:collapse;color:#0c2354;font-size:.85rem}
+.nurse-table th{text-align:left;background:#edf4f5;color:#0c2354;font-weight:600;padding:.65rem .7rem;white-space:nowrap}
+.nurse-table td{padding:.7rem .7rem;border-top:1px solid #e5ecf2;vertical-align:middle}
+.nurse-table td+td,.nurse-table th+th{border-left:1px solid #e9eff1}
+.nurse-table td:nth-child(1){white-space:nowrap}
+.nurse-person{display:flex;align-items:center;gap:.7rem}
+.nurse-avatar{display:grid;flex:0 0 auto;place-items:center;width:2.55rem;height:2.55rem;border-radius:50%;background:#ddf2ec;color:#007763;font-size:.97rem;font-weight:650}
+.nurse-person>div{display:grid;gap:.08rem}
+.nurse-person strong{color:#0b2558;line-height:1.3;font-weight:720;overflow-wrap:anywhere}
+.nurse-person>div>span{color:#526e99;font-size:.81rem}
+.nurse-person--large .nurse-avatar{width:3.55rem;height:3.55rem;font-size:1.2rem}
+.nurse-person--large strong{font-size:1.07rem}
+.nurse-status{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;max-width:100%;min-height:1.95rem;white-space:nowrap;border-radius:999px;padding:.18rem .72rem;background:#dbe9f8;color:#1b538b;font-weight:650;font-size:.81rem}
+.nurse-status .icon{width:1rem;height:1rem;flex:0 0 1rem}
+.nurse-status--in_progress{background:#ddefec;color:#026b55}
+.nurse-status--completed{background:#dcf5e7;color:#00764c}
+.nurse-status--planned{background:#e4edf9;color:#174d8b}
+.nurse-button{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;min-height:2.65rem;max-width:100%;border:1px solid #007d6e;border-radius:.3rem;background:#007a69;padding:.48rem 1rem;color:#fff;text-decoration:none;text-align:center;font-weight:650;font-size:.84rem;cursor:pointer;transition:background .12s ease}
+.nurse-button:hover:not(:disabled){background:#005e55;color:#fff}
+.nurse-button:disabled{opacity:.55;cursor:not-allowed}
+.nurse-button--small{min-height:2.45rem;padding-inline:.85rem;white-space:nowrap}
+.nurse-button--block{display:flex;width:100%;margin-top:.85rem}
+.nurse-button--outline{border-color:#00836f;background:#fff;color:#007362}
+.nurse-button--outline:hover:not(:disabled){background:#e6f4ef;color:#006552}
+.nurse-next{padding:1rem}
+.nurse-next>h2{margin-bottom:1rem}
+.nurse-next__details{display:grid;gap:.58rem;margin:.9rem 0 .5rem}
+.nurse-next__details>div{display:flex;align-items:center;gap:.85rem;color:#0b2558}
+.nurse-next__details .icon{height:1.35rem;width:1.35rem;flex:0 0 1.35rem}
+.nurse-scope-notice{display:grid;grid-template-columns:2.25rem minmax(0,1fr);gap:.65rem;border:1px solid #b7d8fa;border-radius:.45rem;background:#f1f8ff;padding:1rem;color:#1665b5}
+.nurse-scope-notice>.icon{height:2rem;width:2rem;fill:#1470ca;stroke:#fff}
+.nurse-scope-notice strong{font-weight:650;color:#1366b7}
+.nurse-scope-notice p{font-size:.8rem;line-height:1.48;margin:.4rem 0 0;color:#4b6593}
+.nurse-selection{min-width:0;scroll-margin-top:6rem}
+.nurse-empty-detail{border:1px dashed #e3ebec;padding:1rem;color:#556f8d}
+.nurse-detail{padding:1rem;display:grid;gap:.65rem;scroll-margin-top:5.5rem}
+.nurse-detail__top{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+.nurse-back{display:inline-flex;align-items:center;gap:.5rem;color:#007668;text-decoration:underline;text-underline-offset:.16rem;font-size:.85rem}
+.nurse-back .icon{height:1rem;width:1rem}
+.nurse-detail>h2{font-size:1.23rem}
+.nurse-patient-banner{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1.1fr) minmax(8rem,.58fr);align-items:center;gap:.85rem;border:1px solid #d5ede8;border-radius:.45rem;background:linear-gradient(90deg,#eaf8f5,#f1faf8);padding:.75rem 1rem}
+.nurse-patient-banner__visit{display:flex;align-items:center;gap:.85rem;border-inline-start:1px solid #c8dddf;padding-left:1.7rem}
+.nurse-patient-banner__visit>.icon{width:2rem;height:2rem;flex:0 0 2rem;color:#007a6c}
+.nurse-patient-banner__visit>div{display:grid;gap:.05rem}
+.nurse-patient-banner__visit span{color:#536f97;font-size:.85rem}
+.nurse-patient-banner__status{display:flex;justify-content:center;align-items:center;border-inline-start:1px solid #c8dddf;min-height:2.7rem}
+.nurse-detail__content{display:grid;grid-template-columns:minmax(0,3fr) minmax(15rem,1.12fr);gap:.7rem;align-items:stretch}
+.nurse-clinical-column{display:grid;align-content:start;gap:.75rem}
+.nurse-detail__content .nurse-card{padding:.8rem .95rem}
+.nurse-vitals h3{margin-bottom:.68rem}
+.nurse-vitals-form{display:grid;gap:.7rem}
+.nurse-vitals-fields{display:grid;grid-template-columns:minmax(12.8rem,1.15fr) minmax(7rem,.72fr) minmax(7rem,.7fr) minmax(11rem,1.2fr);gap:.85rem;align-items:start}
+.nurse-field{display:grid;align-content:start;gap:.3rem;font-size:.78rem;color:#102b57}
+.nurse-field>span:first-child{font-weight:600;line-height:1.3}
+.nurse-input-wrap{display:flex;align-items:center;gap:.3rem;min-width:0}
+.nurse-field input,.nurse-field textarea,.nurse-field select,.nurse-more-vitals input,.nurse-more-vitals select{display:block;min-width:0;width:100%;border:1px solid #c9d9e6;border-radius:.3rem;background:white;padding:.44rem .65rem;color:#0d2751;min-height:2.25rem;font:inherit;font-size:.84rem}
+.nurse-field input:disabled,.nurse-field textarea:disabled,.nurse-field select:disabled{background:#f1f5f7;color:#6e8396}
+.nurse-field input:focus,.nurse-field textarea:focus,.nurse-field select:focus{outline:2px solid #008978;outline-offset:1px}
+.nurse-field textarea{min-height:4.1rem;resize:vertical}
+.nurse-unit{color:#567499;white-space:nowrap;font-size:.7rem}
+.nurse-pressure{border:0;padding:0;margin:0}
+.nurse-pressure legend{margin-bottom:.35rem;color:#0c2354;font-size:.78rem;font-weight:600}
+.nurse-pressure>div{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:.32rem;align-items:center}
+.nurse-pressure .nurse-field>span:first-child{font-size:.71rem;color:#607b9a}
+.nurse-pressure-slash{font-weight:750;align-self:end;padding-bottom:.48rem}
+.nurse-vitals-actions{display:flex;gap:.6rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:.1rem}
+.nurse-last-update{margin-right:auto;color:#5b759b;font-size:.72rem}
+.nurse-field-note{color:#59718c;font-size:.73rem;margin:0}
+.nurse-more-vitals{border-top:1px solid #ebf0f3;padding:.45rem 0 0}
+.nurse-more-vitals summary{cursor:pointer;color:#00786b;font-size:.8rem;font-weight:650}
+.nurse-more-vitals>div{display:grid;grid-template-columns:1.2fr .65fr .5fr;align-items:end;gap:.7rem;padding-top:.5rem}
+.nurse-message .alert{padding:.65rem .8rem}
+.nurse-instructions{display:grid;grid-template-columns:1.3rem minmax(0,1fr);gap:.6rem;border:1px solid #e0e9ef;border-radius:.45rem;padding:.9rem .85rem;background:white}
+.nurse-instructions>.icon{width:1.4rem;height:1.4rem;color:#102956}
+.nurse-instructions ul{padding-left:1.15rem;margin:.5rem 0 0;color:#526e96;line-height:1.38;font-size:.82rem}
+.nurse-instructions li+li{margin-top:.25rem}
+.nurse-recent ul{padding:0;margin:.6rem 0 0;list-style:none}
+.nurse-recent li{display:flex;justify-content:space-between;gap:1rem;padding:.4rem 0;border-top:1px solid #edf2f5}
+.nurse-recent li span{color:#546e91}
+.nurse-main .empty-state{min-height:8rem;padding:1.2rem .5rem}
+@media(min-width:64rem){
+ .staff-shell--nurse .app-header{height:4.35rem;padding-inline:2.55rem}
+ .staff-shell--nurse .app-header>.brand{font-size:2.05rem}
+ .staff-shell--nurse .app-header>.brand .brand__mark{width:2.75rem;height:2.75rem}
+ .staff-shell--nurse .app-header__context{gap:.65rem;padding-left:1.35rem}
+ .staff-shell--nurse .app-header__context strong{font-size:.97rem;color:#0c2354}
+ .staff-shell--nurse .staff-layout{min-height:calc(100dvh - 4.35rem)}
+ .staff-shell--nurse .sidebar{top:4.35rem;height:calc(100dvh - 4.35rem);background:#fbfdfd;padding:.95rem .55rem}
+ .staff-shell--nurse .nav-link{min-height:3.25rem;padding:.7rem .85rem;color:#09285b;font-size:.93rem}
+ .staff-shell--nurse .nav-link[aria-current=page]{background:#e3f4f0;color:#00776c}
+ .staff-shell--nurse .sidebar__help{border-top:1px solid #d9e5eb;margin-top:auto}
+}
+@media(max-width:82rem){
+ .nurse-summary-layout{grid-template-columns:minmax(0,1fr) minmax(16rem,27%)}
+ .nurse-detail__content{grid-template-columns:minmax(0,1fr) minmax(14rem,.48fr)}
+ .nurse-vitals-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:75rem){
+ .nurse-summary-layout{grid-template-columns:minmax(0,1fr)}
+ .nurse-sidebar{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .nurse-detail__content{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:63.99rem){
+ .nurse-main{padding:1.15rem 1rem 2rem}
+ .nurse-patient-banner{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .nurse-patient-banner__status{grid-column:1/-1;border-left:0;border-top:1px solid #c8dddf;padding-top:.55rem}
+}
+@media(max-width:47.99rem){
+ .nurse-main{padding:1rem .75rem 2rem}
+ .nurse-heading p{font-size:.93rem}
+ .nurse-sidebar{grid-template-columns:minmax(0,1fr)}
+ .nurse-table-scroll{border:0;overflow:visible}
+ .nurse-table,.nurse-table tbody,.nurse-table tr,.nurse-table td{display:block;min-width:0;width:100%}
+ .nurse-table thead{display:none}
+ .nurse-table tr{display:grid;gap:.15rem;border:1px solid #dfeaf1;border-radius:.45rem;margin-bottom:.6rem;padding:.65rem .75rem;background:#fff}
+ .nurse-table td{display:grid;grid-template-columns:minmax(5.8rem,.4fr) minmax(0,1fr);gap:.3rem;align-items:start;padding:.23rem 0;border:0!important;overflow-wrap:anywhere}
+ .nurse-table td::before{content:attr(data-label);color:#6480a3;font-size:.77rem;font-weight:600}
+ .nurse-table td:nth-child(2){display:block}
+ .nurse-table td:nth-child(2)::before{display:block;margin-bottom:.25rem}
+ .nurse-table td:last-child:has(.nurse-button){display:block}
+ .nurse-table td:last-child:has(.nurse-button)::before{display:none}
+ .nurse-table td .nurse-button{width:100%}
+ .nurse-detail{padding:.7rem}
+ .nurse-patient-banner{grid-template-columns:1fr;padding:.8rem}
+ .nurse-patient-banner__visit{border-left:0;border-top:1px solid #c8dddf;padding:.75rem 0 0}
+ .nurse-patient-banner__status{grid-column:auto;justify-content:flex-start}
+ .nurse-vitals-fields{grid-template-columns:minmax(0,1fr)}
+ .nurse-more-vitals>div{grid-template-columns:1fr}
+ .nurse-vitals-actions{display:grid;grid-template-columns:1fr 1fr}
+ .nurse-last-update{grid-column:1/-1}
+ .nurse-vitals-actions .nurse-button{width:100%;padding-inline:.4rem}
+ .nurse-detail__top{align-items:start}
+}
+@media(max-width:22rem){
+ .nurse-main{padding-inline:.45rem}
+ .nurse-card{padding:.75rem .6rem}
+ .nurse-detail__top{flex-wrap:wrap}
+ .nurse-vitals-actions{grid-template-columns:1fr}
+ .nurse-last-update{grid-column:1}
+}

@@ -1,0 +1,77 @@
+# Ambiente virtuale
+.venv/
+.venv-v2/
+venv/
+env/
+
+# Configurazione locale (versionare soltanto il template senza segreti)
+.env
+.env.*
+!.env.example
+.salus-identity-delivery/
+
+# Cache Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Database SQLite locale
+*.db
+*.sqlite3
+poliambulatorio.db.backup-*
+
+# File di configurazione IDE / editor
+.claude/
+.idea/
+.vscode/
+*.swp
+
+# File di sistema
+.DS_Store
+Thumbs.db
+
+# Frontend build tooling
+node_modules/
+
+# Work test local runtime (generated on Windows only)
+.env.work.local
+.salustest/
+/artifacts/
+/.agents/skills/
+/.salus-backups/
+
+# Publication boundary
+*.sqlite
+*.dump
+*.sql
+*.backup
+*.bak
+*.pfx
+*.p12
+*.key
+*.pem
+*.log
+*.trace
+*.zip
+*.tar
+*.tar.gz
+*.exe
+*.dll
+.venv*/
+.coverage*
+htmlcov/
+test-results/
+playwright-report/
+coverage/
+/files/
+/secrets/
+/backups/
+/runtime/
+/publication-evidence/
+/docs/screenshots/
+
+# Disposable CSS build probes
+/publication-evidence-build-*/
+*.css.tmp-*

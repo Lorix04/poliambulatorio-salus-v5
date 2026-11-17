@@ -1,0 +1,696 @@
+[
+  {
+    "width": 320,
+    "screen": "01_Dashboard.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 4380,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "03_Agenda.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 5446,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "04_Pazienti.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 2886,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "05_Dettaglio_Paziente.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 2596,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "06_Nuovo_Paziente.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 1972,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "07_Prenotazione.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 2009,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "09_Dettaglio_Appuntamento.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 2262,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "11_Notifiche.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 2981,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "12_Checkin.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 2064,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "08_Disponibilita.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 2093,
+    "offenders": [
+      {
+        "tag": "BUTTON",
+        "cls": "reception-date-tab",
+        "left": 246.578125,
+        "right": 347.375
+      },
+      {
+        "tag": "STRONG",
+        "cls": "",
+        "left": 272.578125,
+        "right": 321.375
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "reception-date-tab",
+        "left": 355.375,
+        "right": 456.171875
+      },
+      {
+        "tag": "STRONG",
+        "cls": "",
+        "left": 381.6875,
+        "right": 429.859375
+      },
+      {
+        "tag": "SMALL",
+        "cls": "",
+        "left": 394.328125,
+        "right": 417.21875
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "10_Conferma.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 1387,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 320,
+    "screen": "10b_Confermata.png",
+    "scrollWidth": 320,
+    "clientWidth": 320,
+    "height": 1265,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "01_Dashboard.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 4356,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "03_Agenda.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 5425,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "04_Pazienti.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 2843,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "05_Dettaglio_Paziente.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 2548,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "06_Nuovo_Paziente.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 1876,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "07_Prenotazione.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 1945,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "09_Dettaglio_Appuntamento.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 2222,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "11_Notifiche.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 2801,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "12_Checkin.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 1975,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "08_Disponibilita.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 2069,
+    "offenders": [
+      {
+        "tag": "BUTTON",
+        "cls": "reception-date-tab",
+        "left": 355.375,
+        "right": 456.171875
+      },
+      {
+        "tag": "STRONG",
+        "cls": "",
+        "left": 381.6875,
+        "right": 429.859375
+      },
+      {
+        "tag": "SMALL",
+        "cls": "",
+        "left": 394.328125,
+        "right": 417.21875
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "10_Conferma.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 1328,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 360,
+    "screen": "10b_Confermata.png",
+    "scrollWidth": 360,
+    "clientWidth": 360,
+    "height": 1229,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "01_Dashboard.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 3605,
+    "offenders": [
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 372.515625,
+        "right": 428.59375
+      },
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 428.59375,
+        "right": 490.828125
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "03_Agenda.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 4287,
+    "offenders": [
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 366.921875,
+        "right": 432.53125
+      },
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 432.53125,
+        "right": 488.609375
+      },
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 488.609375,
+        "right": 550.84375
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "04_Pazienti.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 2321,
+    "offenders": [
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 383.75,
+        "right": 445.984375
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "05_Dettaglio_Paziente.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 2425,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "06_Nuovo_Paziente.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 1876,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "07_Prenotazione.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 1914,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "09_Dettaglio_Appuntamento.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 2069,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "11_Notifiche.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 2726,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "12_Checkin.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 1822,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "08_Disponibilita.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 2074,
+    "offenders": [
+      {
+        "tag": "BUTTON",
+        "cls": "reception-date-tab",
+        "left": 358.578125,
+        "right": 459.375
+      },
+      {
+        "tag": "STRONG",
+        "cls": "",
+        "left": 384.890625,
+        "right": 433.0625
+      },
+      {
+        "tag": "SMALL",
+        "cls": "",
+        "left": 397.53125,
+        "right": 420.421875
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "10_Conferma.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 1265,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 390,
+    "screen": "10b_Confermata.png",
+    "scrollWidth": 390,
+    "clientWidth": 390,
+    "height": 1186,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "01_Dashboard.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 3585,
+    "offenders": [
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 372.515625,
+        "right": 428.59375
+      },
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 428.59375,
+        "right": 490.828125
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "03_Agenda.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 4267,
+    "offenders": [
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 366.921875,
+        "right": 432.53125
+      },
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 432.53125,
+        "right": 488.609375
+      },
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 488.609375,
+        "right": 550.84375
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "04_Pazienti.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 2297,
+    "offenders": [
+      {
+        "tag": "TH",
+        "cls": "",
+        "left": 383.75,
+        "right": 445.984375
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "05_Dettaglio_Paziente.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 2402,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "06_Nuovo_Paziente.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 1876,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "07_Prenotazione.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 1890,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "09_Dettaglio_Appuntamento.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 2045,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "11_Notifiche.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 2678,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "12_Checkin.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 1822,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "08_Disponibilita.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 2050,
+    "offenders": [
+      {
+        "tag": "BUTTON",
+        "cls": "reception-date-tab",
+        "left": 358.578125,
+        "right": 459.375
+      },
+      {
+        "tag": "STRONG",
+        "cls": "",
+        "left": 384.890625,
+        "right": 433.0625
+      },
+      {
+        "tag": "SMALL",
+        "cls": "",
+        "left": 397.53125,
+        "right": 420.421875
+      }
+    ],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "10_Conferma.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 1241,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  },
+  {
+    "width": 412,
+    "screen": "10b_Confermata.png",
+    "scrollWidth": 412,
+    "clientWidth": 412,
+    "height": 1138,
+    "offenders": [],
+    "errors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ]
+  }
+]

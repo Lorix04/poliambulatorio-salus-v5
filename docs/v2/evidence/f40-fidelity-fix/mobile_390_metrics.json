@@ -1,0 +1,74 @@
+[
+  {
+    "file": "01_Dashboard.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 3605
+  },
+  {
+    "file": "03_Agenda.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 4287
+  },
+  {
+    "file": "04_Pazienti.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 2321
+  },
+  {
+    "file": "05_Dettaglio_Paziente.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 2425
+  },
+  {
+    "file": "06_Nuovo_Paziente.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 1876
+  },
+  {
+    "file": "07_Prenotazione.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 1914
+  },
+  {
+    "file": "08_Disponibilita.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 2041
+  },
+  {
+    "file": "09_Dettaglio_Appuntamento.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 2069
+  },
+  {
+    "file": "10_Conferma.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 1265
+  },
+  {
+    "file": "10b_Confermata.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 1186
+  },
+  {
+    "file": "11_Notifiche.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 2726
+  },
+  {
+    "file": "12_Checkin.png",
+    "sw": 390,
+    "cw": 390,
+    "sh": 1822
+  }
+]

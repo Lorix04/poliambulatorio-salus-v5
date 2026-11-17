@@ -1,0 +1,65 @@
+{
+  "home": {
+    "clientWidth": 412,
+    "scrollWidth": 412,
+    "bodyScrollWidth": 412,
+    "scrollHeight": 1839,
+    "dpr": 2.625
+  },
+  "appointments": {
+    "clientWidth": 412,
+    "scrollWidth": 412,
+    "bodyScrollWidth": 412,
+    "scrollHeight": 2027,
+    "dpr": 2.625
+  },
+  "book": {
+    "clientWidth": 412,
+    "scrollWidth": 412,
+    "bodyScrollWidth": 412,
+    "scrollHeight": 1997,
+    "dpr": 2.625
+  },
+  "reports": {
+    "clientWidth": 412,
+    "scrollWidth": 412,
+    "bodyScrollWidth": 412,
+    "scrollHeight": 1709,
+    "dpr": 2.625
+  },
+  "report": {
+    "clientWidth": 412,
+    "scrollWidth": 412,
+    "bodyScrollWidth": 412,
+    "scrollHeight": 1784,
+    "dpr": 2.625
+  },
+  "profile": {
+    "clientWidth": 412,
+    "scrollWidth": 412,
+    "bodyScrollWidth": 412,
+    "scrollHeight": 1849,
+    "dpr": 2.625
+  },
+  "privacy": {
+    "clientWidth": 412,
+    "scrollWidth": 412,
+    "bodyScrollWidth": 412,
+    "scrollHeight": 1766,
+    "dpr": 2.625
+  },
+  "appointment": {
+    "clientWidth": 412,
+    "scrollWidth": 412,
+    "bodyScrollWidth": 412,
+    "scrollHeight": 1727,
+    "dpr": 2.625
+  },
+  "booking-confirmation": {
+    "clientWidth": 412,
+    "scrollWidth": 466,
+    "bodyScrollWidth": 466,
+    "scrollHeight": 1679,
+    "dpr": 2.625
+  }
+}

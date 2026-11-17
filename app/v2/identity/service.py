@@ -1,0 +1,924 @@
+"""Transactional Identity application service for Phase 2."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy import delete, event, select, text, update
+from sqlalchemy.orm import Session as DbSession
+
+from app.v2.identity.audit import AuditWriter
+from app.v2.identity.delivery import IdentityDelivery
+from app.v2.identity.errors import (
+    InvalidStateError,
+    InvalidTokenError,
+    RateLimitedError,
+    SessionExpiredError,
+    SessionRevokedError,
+    UnauthenticatedError,
+)
+from app.v2.identity.models import (
+    AuthThrottle,
+    Invitation,
+    PasswordResetToken,
+    Role,
+    Session,
+    User,
+    UserRole,
+)
+from app.v2.identity.security import (
+    EmailPolicyError,
+    PasswordService,
+    digest_secret,
+    hash_auth_throttle,
+    issue_secret,
+    normalize_email,
+    validate_password,
+)
+from app.v2.shared.clock import Clock
+
+
+ROLE_CODES = (
+    "PATIENT",
+    "RECEPTION",
+    "DOCTOR",
+    "NURSE",
+    "HEALTH_MANAGER",
+    "AUDITOR",
+    "SYSADMIN",
+)
+STAFF_ROLE_CODES = frozenset(set(ROLE_CODES) - {"PATIENT", "SYSADMIN"})
+
+
+def account_context(role_code: str) -> str:
+    if role_code == "PATIENT":
+        return "PATIENT"
+    if role_code == "SYSADMIN":
+        return "ADMINISTRATION"
+    if role_code in STAFF_ROLE_CODES:
+        return "STAFF"
+    raise UnauthenticatedError()
+
+
+@event.listens_for(DbSession, "after_begin")
+def _guard_authenticated_transaction(db, transaction, connection) -> None:
+    """Lock and revalidate the Session assignment for every protected transaction."""
+    binding = db.info.get("salus_authenticated_binding")
+    if binding is None or transaction.nested:
+        return
+    required_permissions = db.info.get("salus_required_permissions")
+    if not required_permissions:
+        return
+    user_id, session_id, assignment_id, role_id, organization_id, location_id, clock = binding
+    status = connection.execute(
+        text("SELECT status FROM users WHERE id=:user_id FOR SHARE"),
+        {"user_id": user_id},
+    ).scalar_one_or_none()
+    valid = connection.execute(
+        text(
+            "SELECT s.idle_expires_at, s.absolute_expires_at, ur.valid_from, ur.valid_until "
+            "FROM sessions s "
+            "JOIN user_roles ur ON ur.id=s.active_user_role_id AND ur.user_id=s.user_id "
+            "JOIN roles r ON r.id=ur.role_id "
+            "JOIN role_permissions rp ON rp.role_id=r.id "
+            "JOIN permissions p ON p.id=rp.permission_id "
+            "WHERE s.id=:session_id AND s.user_id=:user_id "
+            "AND s.active_user_role_id=:assignment_id AND s.revoked_at IS NULL "
+            "AND ur.is_current AND ur.active AND r.active "
+            "AND ur.role_id=:role_id "
+            "AND ur.organization_id IS NOT DISTINCT FROM :organization_id "
+            "AND ur.location_id IS NOT DISTINCT FROM :location_id "
+            "AND p.active AND p.code=ANY(CAST(:permission_codes AS varchar[])) "
+            "FOR SHARE OF s, ur, r, rp, p"
+        ),
+        {
+            "session_id": session_id,
+            "user_id": user_id,
+            "assignment_id": assignment_id,
+            "role_id": role_id,
+            "organization_id": organization_id,
+            "location_id": location_id,
+            "permission_codes": sorted(required_permissions),
+        },
+    ).first()
+    # Session/assignment/catalog locks may wait too. Validate time only after
+    # all authorization rows are locked, and retain those locks until commit.
+    now = clock.now()
+    if (
+        status != "ACTIVE"
+        or valid is None
+        or now >= valid.idle_expires_at
+        or now >= valid.absolute_expires_at
+        or (valid.valid_from is not None and now < valid.valid_from)
+        or (valid.valid_until is not None and now >= valid.valid_until)
+    ):
+        raise SessionRevokedError()
+
+
+@dataclass(frozen=True, slots=True)
+class RoleView:
+    user_role_public_id: UUID
+    role_code: str
+    role_display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class SessionContext:
+    user_public_id: UUID
+    email: str
+    active_role: RoleView
+    account_context: str
+    idle_expires_at: datetime
+    absolute_expires_at: datetime
+    csrf_token: str
+
+
+@dataclass(frozen=True, slots=True)
+class LoginResult:
+    context: SessionContext
+    raw_session_token: str
+
+
+@dataclass(frozen=True, slots=True)
+class AuthenticatedSession:
+    session: Session
+    user: User
+    role: Role
+    context: SessionContext
+    organization_id: int | None
+    location_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class BootstrapResult:
+    raw_token: str | None
+    delivered: bool
+    reissued: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ProvisionedUserResult:
+    user: User
+    delivered: bool
+    reissued: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingDelivery:
+    kind: str
+    recipient: str
+    token: str
+    expires_at: datetime
+
+
+def _current_role_statement(user_id: int, now: datetime):
+    return (
+        select(UserRole, Role)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(
+            UserRole.user_id == user_id,
+            UserRole.is_current.is_(True),
+            UserRole.active.is_(True),
+            Role.active.is_(True),
+            (UserRole.valid_from.is_(None) | (UserRole.valid_from <= now)),
+            (UserRole.valid_until.is_(None) | (UserRole.valid_until > now)),
+        )
+        .order_by(Role.code, UserRole.public_id)
+    )
+
+
+class IdentityService:
+    def __init__(
+        self,
+        *,
+        clock: Clock,
+        delivery: IdentityDelivery,
+        auth_throttle_hmac_key: bytes,
+        password_service: PasswordService | None = None,
+        audit_writer: AuditWriter | None = None,
+        audit_ip_hmac_key: bytes | None = None,
+    ) -> None:
+        self.clock = clock
+        self.delivery = delivery
+        self.auth_throttle_hmac_key = auth_throttle_hmac_key
+        self.passwords = password_service or PasswordService()
+        if audit_writer is None:
+            if audit_ip_hmac_key is None:
+                raise ValueError("audit_ip_hmac_key is required")
+            audit_writer = AuditWriter(clock, audit_ip_hmac_key=audit_ip_hmac_key)
+        self.audit = audit_writer
+
+    def _roles(self, db: DbSession, user_id: int, now: datetime) -> list[tuple[UserRole, Role]]:
+        return list(db.execute(_current_role_statement(user_id, now)).tuples())
+
+    def _session_context(
+        self,
+        session: Session,
+        user: User,
+        active_link: UserRole,
+        role: Role,
+        rows: list[tuple[UserRole, Role]],
+    ) -> SessionContext:
+        return SessionContext(
+            user_public_id=user.public_id,
+            email=user.email,
+            active_role=RoleView(
+                active_link.public_id,
+                role.code,
+                role.display_name,
+            ),
+            account_context=account_context(role.code),
+            idle_expires_at=session.idle_expires_at,
+            absolute_expires_at=session.absolute_expires_at,
+            csrf_token=session.csrf_token,
+        )
+
+    @staticmethod
+    def lock_email(db: DbSession, normalized_email: str) -> None:
+        # Serialize absent-row creation across Patient redemption and provisioning.
+        from hashlib import sha256
+        key = int.from_bytes(
+            sha256(("salus-email:" + normalized_email).encode()).digest()[:8],
+            "big",
+            signed=True,
+        )
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+
+    def _throttle_key(self, identifier: str, client_host: str | None) -> bytes:
+        return hash_auth_throttle(
+            identifier,
+            client_host,
+            key=self.auth_throttle_hmac_key,
+        )
+
+    def _deliver_after_commit(self, pending: _PendingDelivery) -> bool:
+        try:
+            self.delivery.deliver(
+                kind=pending.kind,
+                recipient=pending.recipient,
+                token=pending.token,
+                expires_at=pending.expires_at,
+            )
+        except Exception:
+            return False
+        return True
+
+    def _record_failure(
+        self,
+        db: DbSession,
+        *,
+        identifier: str,
+        client_host: str | None,
+        actor_user: User | None,
+        request_id: str | None,
+        reason: str,
+    ) -> bool:
+        now = self.clock.now()
+        db.execute(
+            delete(AuthThrottle).where(
+                AuthThrottle.window_end < now - timedelta(days=1)
+            )
+        )
+        bucket_hash = self._throttle_key(identifier, client_host)
+        lock_key = int.from_bytes(bucket_hash[:8], "big", signed=True)
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+        throttle = db.scalar(
+            select(AuthThrottle)
+            .where(AuthThrottle.bucket_hash == bucket_hash)
+            .with_for_update()
+        )
+        if throttle is None:
+            throttle = AuthThrottle(
+                bucket_hash=bucket_hash,
+                attempt_count=1,
+                window_started_at=now,
+                window_end=now + timedelta(minutes=15),
+            )
+            db.add(throttle)
+        elif throttle.window_end <= now:
+            throttle.attempt_count = 1
+            throttle.window_started_at = now
+            throttle.window_end = now + timedelta(minutes=15)
+        else:
+            throttle.attempt_count += 1
+        self.audit.append(
+            db,
+            event_code="LOGIN_FAILED",
+            outcome="FAILURE",
+            actor_user_id=actor_user.id if actor_user else None,
+            target_type="User" if actor_user else None,
+            target_public_id=actor_user.public_id if actor_user else None,
+            request_id=request_id,
+            source_ip=client_host,
+            metadata={"failure_category": reason},
+        )
+        db.flush()
+        return throttle.attempt_count >= 5
+
+    def login(
+        self,
+        db: DbSession,
+        *,
+        email: str,
+        password: str,
+        requested_context: str,
+        client_host: str | None,
+        request_id: str | None,
+    ) -> LoginResult:
+        try:
+            normalized = normalize_email(email)
+            lookup = normalized.lookup_key
+        except EmailPolicyError:
+            lookup = email.strip().casefold()
+        failure: Exception | None = None
+        result: LoginResult | None = None
+        with db.begin():
+            user = db.scalar(select(User).where(User.normalized_email == lookup).with_for_update())
+            verified = False
+            replacement_hash: str | None = None
+            if user is not None and user.password_hash:
+                verified, replacement_hash = self.passwords.verify_and_update(
+                    password, user.password_hash
+                )
+            if user is None or not user.password_hash:
+                self.passwords.dummy_verify(password)
+            if not verified or user is None or user.status != "ACTIVE":
+                limited = self._record_failure(
+                    db,
+                    identifier=lookup,
+                    client_host=client_host,
+                    actor_user=user,
+                    request_id=request_id,
+                    reason="INVALID_CREDENTIALS",
+                )
+                failure = RateLimitedError() if limited else UnauthenticatedError()
+            else:
+                now = self.clock.now()
+                if replacement_hash is not None:
+                    user.password_hash = replacement_hash
+                    user.version += 1
+                    user.updated_at = now
+                rows = self._roles(db, user.id, now)
+                if len(rows) != 1 or account_context(rows[0][1].code) != requested_context:
+                    limited = self._record_failure(
+                        db, identifier=lookup, client_host=client_host,
+                        actor_user=user, request_id=request_id,
+                        reason="INVALID_CREDENTIALS",
+                    )
+                    failure = RateLimitedError() if limited else UnauthenticatedError()
+                else:
+                    selected_link, selected_role = rows[0]
+
+                if failure is None:
+                    db.execute(
+                        delete(AuthThrottle).where(
+                            AuthThrottle.bucket_hash
+                            == self._throttle_key(lookup, client_host)
+                        )
+                    )
+                    raw_token, token_hash = issue_secret()
+                    csrf_token, _csrf_hash = issue_secret()
+                    staff_capable = selected_role.code != "PATIENT"
+                    idle_delta = timedelta(minutes=30 if staff_capable else 60)
+                    absolute_delta = timedelta(hours=8 if staff_capable else 24)
+                    identity_session = Session(
+                        user_id=user.id,
+                        active_user_role_id=selected_link.id,
+                        token_hash=token_hash,
+                        csrf_token=csrf_token,
+                        created_at=now,
+                        last_seen_at=now,
+                        idle_expires_at=now + idle_delta,
+                        absolute_expires_at=now + absolute_delta,
+                    )
+                    db.add(identity_session)
+                    db.flush()
+                    self.audit.append(
+                        db,
+                        event_code="LOGIN_SUCCESS",
+                        outcome="SUCCESS",
+                        actor_user_id=user.id,
+                        actor_session_id=identity_session.id,
+                        active_role_code=selected_role.code,
+                        target_type="User",
+                        target_public_id=user.public_id,
+                        request_id=request_id,
+                        source_ip=client_host,
+                    )
+                    context = self._session_context(
+                        identity_session,
+                        user,
+                        selected_link,
+                        selected_role,
+                        rows,
+                    )
+                    result = LoginResult(context=context, raw_session_token=raw_token)
+        if failure is not None:
+            raise failure
+        assert result is not None
+        return result
+
+    def authenticate(
+        self, db: DbSession, *, raw_token: str | None, touch: bool
+    ) -> AuthenticatedSession:
+        if not raw_token:
+            raise UnauthenticatedError()
+        failure: Exception | None = None
+        authenticated: AuthenticatedSession | None = None
+        with db.begin():
+            candidate = db.scalar(
+                select(Session)
+                .where(Session.token_hash == digest_secret(raw_token))
+            )
+            if candidate is None:
+                raise UnauthenticatedError()
+            user = db.get(User, candidate.user_id, with_for_update={"read": True})
+            identity_session = db.scalar(
+                select(Session)
+                .where(
+                    Session.id == candidate.id,
+                    Session.token_hash == digest_secret(raw_token),
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if identity_session is None:
+                raise UnauthenticatedError()
+            if identity_session.revoked_at is not None:
+                raise SessionRevokedError()
+            now = self.clock.now()
+            if now >= identity_session.absolute_expires_at or now >= identity_session.idle_expires_at:
+                identity_session.revoked_at = now
+                failure = SessionExpiredError()
+            else:
+                rows = self._roles(db, user.id, now) if user is not None else []
+                active = next(
+                    (
+                        (link, role)
+                        for link, role in rows
+                        if link.id == identity_session.active_user_role_id
+                    ),
+                    None,
+                )
+                if user is None or user.status != "ACTIVE" or len(rows) != 1 or active is None:
+                    identity_session.revoked_at = now
+                    self.audit.append(
+                        db,
+                        event_code="SESSION_REVOKED",
+                        outcome="SUCCESS",
+                        actor_user_id=user.id if user is not None else None,
+                        actor_session_id=identity_session.id,
+                        target_type="Session",
+                        target_public_id=identity_session.public_id,
+                        metadata={
+                            "reason_code": "ACTIVE_ROLE_NO_LONGER_ELIGIBLE"
+                        },
+                    )
+                    failure = SessionRevokedError()
+                else:
+                    link, role = active
+                    if touch:
+                        staff_capable = role.code != "PATIENT"
+                        idle_delta = timedelta(minutes=30 if staff_capable else 60)
+                        identity_session.last_seen_at = now
+                        identity_session.idle_expires_at = min(
+                            now + idle_delta, identity_session.absolute_expires_at
+                        )
+                    context = self._session_context(
+                        identity_session,
+                        user,
+                        link,
+                        role,
+                        rows,
+                    )
+                    authenticated = AuthenticatedSession(
+                        identity_session, user, role, context,
+                        link.organization_id, link.location_id,
+                    )
+        if failure is not None:
+            raise failure
+        assert authenticated is not None
+        return authenticated
+
+    def logout(
+        self,
+        db: DbSession,
+        *,
+        authenticated: AuthenticatedSession,
+        request_id: str | None,
+        client_host: str | None,
+    ) -> None:
+        with db.begin():
+            identity_session = db.get(Session, authenticated.session.id, with_for_update=True)
+            identity_session.revoked_at = self.clock.now()
+            self.audit.append(
+                db,
+                event_code="LOGOUT",
+                outcome="SUCCESS",
+                actor_user_id=authenticated.user.id,
+                actor_session_id=identity_session.id,
+                active_role_code=authenticated.role.code,
+                target_type="Session",
+                target_public_id=identity_session.public_id,
+                request_id=request_id,
+                source_ip=client_host,
+            )
+
+    def activate_invitation(
+        self, db: DbSession, *, raw_token: str, new_password: str, request_id: str | None
+    ) -> None:
+        validate_password(new_password)
+        with db.begin():
+            invitation = db.scalar(
+                select(Invitation)
+                .where(Invitation.token_hash == digest_secret(raw_token))
+                .with_for_update()
+            )
+            now = self.clock.now()
+            if invitation is None or invitation.status != "ISSUED" or invitation.expires_at <= now:
+                raise InvalidTokenError()
+            user = db.get(User, invitation.user_id, with_for_update=True)
+            if user is None or user.status != "INVITED" or user.password_hash is not None:
+                raise InvalidStateError()
+            if len(self._roles(db, user.id, now)) != 1:
+                raise InvalidStateError()
+            user.password_hash = self.passwords.hash(new_password)
+            user.status = "ACTIVE"
+            user.credential_version += 1
+            user.version += 1
+            user.updated_at = now
+            invitation.status = "USED"
+            invitation.used_at = now
+            self.audit.append(
+                db,
+                event_code="INVITATION_USED",
+                outcome="SUCCESS",
+                actor_user_id=user.id,
+                target_type="User",
+                target_public_id=user.public_id,
+                request_id=request_id,
+            )
+            self.audit.append(
+                db,
+                event_code="USER_ACTIVATED",
+                outcome="SUCCESS",
+                actor_user_id=user.id,
+                target_type="User",
+                target_public_id=user.public_id,
+                request_id=request_id,
+            )
+
+    def request_password_reset(
+        self, db: DbSession, *, email: str, request_id: str | None
+    ) -> bool:
+        # Production-like deployments without an approved delivery adapter fail
+        # closed before account lookup while preserving the public 202 contract.
+        if not getattr(self.delivery, "available", True):
+            return False
+        try:
+            normalized = normalize_email(email)
+        except EmailPolicyError:
+            return False
+        pending: _PendingDelivery | None = None
+        with db.begin():
+            user = db.scalar(
+                select(User).where(User.normalized_email == normalized.lookup_key)
+            )
+            if user is not None and user.status in {"ACTIVE", "LOCKED", "SUSPENDED"}:
+                now = self.clock.now()
+                db.execute(
+                    update(PasswordResetToken)
+                    .where(
+                        PasswordResetToken.user_id == user.id,
+                        PasswordResetToken.status == "ISSUED",
+                    )
+                    .values(status="REVOKED", revoked_at=now)
+                )
+                raw_token, token_hash = issue_secret()
+                reset = PasswordResetToken(
+                    user_id=user.id,
+                    token_hash=token_hash,
+                    status="ISSUED",
+                    created_at=now,
+                    expires_at=now + timedelta(minutes=30),
+                )
+                db.add(reset)
+                self.audit.append(
+                    db,
+                    event_code="PASSWORD_RESET_REQUESTED",
+                    outcome="SUCCESS",
+                    actor_user_id=user.id,
+                    target_type="User",
+                    target_public_id=user.public_id,
+                    request_id=request_id,
+                    metadata={"delivery_channel_kind": "IDENTITY_DELIVERY"},
+                )
+                pending = _PendingDelivery(
+                    kind="password-reset",
+                    recipient=user.email,
+                    token=raw_token,
+                    expires_at=reset.expires_at,
+                )
+        return pending is not None and self._deliver_after_commit(pending)
+
+    def reset_password(
+        self, db: DbSession, *, raw_token: str, new_password: str, request_id: str | None
+    ) -> None:
+        validate_password(new_password)
+        with db.begin():
+            reset = db.scalar(
+                select(PasswordResetToken)
+                .where(PasswordResetToken.token_hash == digest_secret(raw_token))
+                .with_for_update()
+            )
+            now = self.clock.now()
+            if reset is None or reset.status != "ISSUED" or reset.expires_at <= now:
+                raise InvalidTokenError()
+            user = db.get(User, reset.user_id, with_for_update=True)
+            if user is None or user.password_hash is None:
+                raise InvalidStateError()
+            if self.passwords.verify(new_password, user.password_hash):
+                raise InvalidStateError()
+            user.password_hash = self.passwords.hash(new_password)
+            user.credential_version += 1
+            user.version += 1
+            user.updated_at = now
+            reset.status = "USED"
+            reset.used_at = now
+            revoked = db.execute(
+                update(Session)
+                .where(Session.user_id == user.id, Session.revoked_at.is_(None))
+                .values(revoked_at=now)
+            ).rowcount
+            self.audit.append(
+                db,
+                event_code="PASSWORD_RESET_COMPLETED",
+                outcome="SUCCESS",
+                actor_user_id=user.id,
+                target_type="User",
+                target_public_id=user.public_id,
+                request_id=request_id,
+            )
+            if revoked:
+                self.audit.append(
+                    db,
+                    event_code="SESSION_REVOKED",
+                    outcome="SUCCESS",
+                    actor_user_id=user.id,
+                    target_type="User",
+                    target_public_id=user.public_id,
+                    request_id=request_id,
+                    metadata={"reason_code": "PASSWORD_RESET", "session_count": revoked},
+                )
+
+    def bootstrap_sysadmin(self, db: DbSession, *, email: str) -> BootstrapResult:
+        normalized = normalize_email(email)
+        reissued = False
+        with db.begin():
+            db.execute(text("SELECT pg_advisory_xact_lock(79112002)"))
+            role = db.scalar(select(Role).where(Role.code == "SYSADMIN", Role.active.is_(True)))
+            if role is None:
+                raise InvalidStateError("SYSADMIN role reference data is missing")
+            assignments = list(
+                db.execute(
+                    select(UserRole, User)
+                .join(User, User.id == UserRole.user_id)
+                    .where(
+                        UserRole.role_id == role.id,
+                        UserRole.is_current.is_(True),
+                    )
+                    .with_for_update()
+                ).tuples()
+            )
+            now = self.clock.now()
+            if any(user.status != "INVITED" for _link, user in assignments):
+                raise InvalidStateError("An activated SYSADMIN account already exists")
+            if assignments:
+                if len(assignments) != 1:
+                    raise InvalidStateError("Bootstrap SYSADMIN state is ambiguous")
+                link, user = assignments[0]
+                if not link.active or user.normalized_email != normalized.lookup_key:
+                    raise InvalidStateError("Bootstrap SYSADMIN cannot be safely reissued")
+                db.execute(
+                    update(Invitation)
+                    .where(
+                        Invitation.user_id == user.id,
+                        Invitation.purpose == "SYSADMIN_BOOTSTRAP",
+                        Invitation.status == "ISSUED",
+                    )
+                    .values(status="REVOKED", revoked_at=now)
+                )
+                reissued = True
+            else:
+                if db.scalar(
+                    select(User).where(User.normalized_email == normalized.lookup_key)
+                ):
+                    raise InvalidStateError("User already exists")
+                user = User(
+                    email=normalized.email,
+                    normalized_email=normalized.lookup_key,
+                    password_hash=None,
+                    status="INVITED",
+                    created_at=now,
+                    updated_at=now,
+                )
+                db.add(user)
+                db.flush()
+                db.add(UserRole(user_id=user.id, role_id=role.id, active=True))
+            raw_token, token_hash = issue_secret()
+            invitation = Invitation(
+                user_id=user.id,
+                issuer_user_id=None,
+                token_hash=token_hash,
+                status="ISSUED",
+                purpose="SYSADMIN_BOOTSTRAP",
+                source="OPERATOR_CLI",
+                reason=("SYSADMIN_REISSUE" if reissued else "FIRST_SYSADMIN"),
+                created_at=now,
+                expires_at=now + timedelta(hours=24),
+            )
+            db.add(invitation)
+            if not reissued:
+                self.audit.append(
+                    db,
+                    event_code="USER_CREATED",
+                    outcome="SUCCESS",
+                    actor_user_id=None,
+                    target_type="User",
+                    target_public_id=user.public_id,
+                    metadata={"reason_code": "FIRST_SYSADMIN"},
+                )
+            self.audit.append(
+                db,
+                event_code="INVITATION_CREATED",
+                outcome="SUCCESS",
+                actor_user_id=None,
+                target_type="User",
+                target_public_id=user.public_id,
+                metadata={
+                    "delivery_channel_kind": "OPERATOR_CLI",
+                    "reason_code": (
+                        "SYSADMIN_REISSUE" if reissued else "FIRST_SYSADMIN"
+                    ),
+                },
+            )
+            pending = _PendingDelivery(
+                kind="sysadmin-invitation",
+                recipient=user.email,
+                token=raw_token,
+                expires_at=invitation.expires_at,
+            )
+        delivered = self._deliver_after_commit(pending)
+        return BootstrapResult(
+            raw_token=raw_token if delivered else None,
+            delivered=delivered,
+            reissued=reissued,
+        )
+
+    def provision_staff_user(
+        self,
+        db: DbSession,
+        *,
+        email: str,
+        role_code: str,
+        organization_id: int,
+        location_id: int | None,
+        employee_code: str | None = None,
+        first_name: str | None = None,
+        last_name: str | None = None,
+        actor: AuthenticatedSession,
+        request_id: str | None,
+    ) -> ProvisionedUserResult:
+        """Create an invited staff account and deliver its secret post-commit."""
+        if role_code not in STAFF_ROLE_CODES or role_code == "SYSADMIN":
+            raise InvalidStateError()
+        normalized = normalize_email(email)
+        reissued = False
+        with db.begin():
+            self.lock_email(db, normalized.lookup_key)
+            role = db.scalar(
+                select(Role).where(Role.code == role_code, Role.active.is_(True))
+            )
+            if role is None:
+                raise InvalidStateError()
+            now = self.clock.now()
+            user = db.scalar(
+                select(User)
+                .where(User.normalized_email == normalized.lookup_key)
+                .with_for_update()
+            )
+            if user is None:
+                user = User(
+                    email=normalized.email,
+                    normalized_email=normalized.lookup_key,
+                    password_hash=None,
+                    status="INVITED",
+                    created_at=now,
+                    updated_at=now,
+                )
+                db.add(user)
+                db.flush()
+                db.add(
+                    UserRole(
+                        user_id=user.id,
+                        role_id=role.id,
+                        active=True,
+                        organization_id=organization_id,
+                        location_id=location_id,
+                    )
+                )
+                supplied_profile = (employee_code, first_name, last_name)
+                if any(supplied_profile) and not all(supplied_profile):
+                    raise InvalidStateError()
+                if all(supplied_profile):
+                    from app.v2.organization.models import StaffMember
+
+                    db.add(
+                        StaffMember(
+                            organization_id=organization_id,
+                            user_id=user.id,
+                            employee_code=employee_code.strip(),
+                            first_name=first_name.strip(),
+                            last_name=last_name.strip(),
+                            email=normalized.email,
+                            status="ACTIVE",
+                            created_at=now,
+                            updated_at=now,
+                        )
+                    )
+            else:
+                link = db.scalar(
+                    select(UserRole)
+                    .where(UserRole.user_id == user.id, UserRole.role_id == role.id, UserRole.is_current.is_(True))
+                    .with_for_update()
+                )
+                if (
+                    user.status != "INVITED"
+                    or user.password_hash is not None
+                    or link is None
+                    or not link.active
+                    or link.organization_id != organization_id
+                    or link.location_id != location_id
+                ):
+                    raise InvalidStateError()
+                db.execute(
+                    update(Invitation)
+                    .where(
+                        Invitation.user_id == user.id,
+                        Invitation.purpose == "STAFF_ACCOUNT",
+                        Invitation.status == "ISSUED",
+                    )
+                    .values(status="REVOKED", revoked_at=now)
+                )
+                reissued = True
+            raw_token, token_hash = issue_secret()
+            invitation = Invitation(
+                user_id=user.id,
+                issuer_user_id=actor.user.id,
+                token_hash=token_hash,
+                status="ISSUED",
+                purpose="STAFF_ACCOUNT",
+                source="ADMIN_API",
+                reason="STAFF_PROVISIONING",
+                created_at=now,
+                expires_at=now + timedelta(hours=24),
+            )
+            db.add(invitation)
+            if not reissued:
+                self.audit.append(
+                    db,
+                    event_code="USER_CREATED",
+                    outcome="SUCCESS",
+                    actor_user_id=actor.user.id,
+                    actor_session_id=actor.session.id,
+                    active_role_code=actor.role.code,
+                    target_type="User",
+                    target_public_id=user.public_id,
+                    request_id=request_id,
+                    metadata={"reason_code": "STAFF_PROVISIONING"},
+                )
+            self.audit.append(
+                db,
+                event_code="INVITATION_CREATED",
+                outcome="SUCCESS",
+                actor_user_id=actor.user.id,
+                actor_session_id=actor.session.id,
+                active_role_code=actor.role.code,
+                target_type="User",
+                target_public_id=user.public_id,
+                request_id=request_id,
+                metadata={"delivery_channel_kind": "IDENTITY_DELIVERY"},
+            )
+            pending = _PendingDelivery(
+                kind="staff-invitation",
+                recipient=user.email,
+                token=raw_token,
+                expires_at=invitation.expires_at,
+            )
+        return ProvisionedUserResult(
+            user=user,
+            delivered=self._deliver_after_commit(pending),
+            reissued=reissued,
+        )

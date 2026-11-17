@@ -1,0 +1,222 @@
+# Contratti API V2
+
+## Convenzioni comuni
+
+Base path `/api/v2`. JSON UTF-8, nomi `snake_case`, istanti RFC 3339 aware, ID esterni UUID. Success detail restituisce `data`; list restituisce `items`, `page`, `page_size`, `total`, `links`, con chiavi `previous`/`next` valorizzate o `null`. Default page 25, massimo 100, ordine stabile con public ID tie-break. Response mutabili includono `version` e un ETag forte opaco legato a tipo, public UUID e versione; `PATCH` e action concorrenti richiedono esattamente quell'`If-Match`. Tag assente produce 428, tag malformed, stale o appartenente a un'altra risorsa produce 412, senza mutation, in coerenza con RFC 9110.
+
+Ogni response HTTP restituisce `X-Request-ID`. Un valore client è accettato solo
+se ASCII allowlisted (`A-Z`, `a-z`, cifre, `.`, `_`, `:`, `-`), lungo 1–128 e
+senza whitespace/control character; altrimenti la richiesta termina con
+`400 INVALID_REQUEST_ID`. Se assente il server genera un UUID. Il valore
+normalizzato alimenta AuditEvent e Outbox delle operation che li producono.
+
+Errori usano esclusivamente `{ "code": "...", "message": "...", "details": {} }`. Le mutazioni autenticate richiedono cookie Session, exact Origin policy e `X-CSRF-Token`; quelle anonime Identity sono JSON-only e applicano Origin/Referer/Fetch Metadata fail-closed. `X-Request-ID` viene accettato/creato e restituito, senza valore sensibile. Da FASE 3 i permessi sono combinati con active role, scope, relationship e field visibility.
+
+## Platform FASE 1
+
+| Method/path | Auth | Output | Semantica | Status/errori |
+|---|---|---|---|---|
+| `GET /health` | pubblico | `status=ALIVE` | sola process liveness, nessuna dipendenza | 200 |
+| `GET /ready` | pubblico minimale | stato e tre booleani non sensibili | config valida, PostgreSQL raggiungibile, Alembic current=head | 200 `READY`; 503 `NOT_READY` |
+| `GET /api/v2` | pubblico | nome tecnico e versione namespace | prova esclusivamente la foundation versionata | 200 |
+
+`/ready` non espone DSN, eccezioni o versioni. Document storage e worker/outbox
+entrano nel probe soltanto nelle fasi 11 e 12.
+
+## Lifecycle governance (FASE 15)
+
+`POST /api/v2/admin/lifecycle/{resource_type}/{public_id}/{action}` richiede
+sessione, CSRF, capability di gestione esistente e `If-Match`. I resource type
+Core sono `organizations`, `locations`, `rooms`, `specialties`, `services`,
+`patients`, `staff`, `practitioners`; le action sono `activate`, `inactivate`, `archive`,
+`restore` e, soltanto per Patient, `mark-deceased`. L'input contiene il solo
+`reason_code` amministrativo. Successo `200` con public ID, stato e versione;
+`428/412` per precondition mancante/stale, `409 INVALID_STATE_TRANSITION` per
+transizione non ammessa e masked `404` per risorsa fuori scope. Non esiste una
+route delete/purge Core.
+
+`POST /api/v2/admin/documents/{public_id}/archive|restore` richiede
+`document.lifecycle.manage`, scope Organization, motivo e `If-Match`. Archive
+preserva i bytes e revoca il download ordinario; restore torna `AVAILABLE`
+soltanto dopo verifica size/SHA-256 dei bytes. Un Document in legal hold può
+essere archiviato ma non cancellato; il Core non espone cancellazione.
+
+## Auth e contesto — CURRENT POST-RC1 DESIGN CONTRACT
+
+[ADR-021](adr/ADR-021-single-role-account-contexts.md) prevale sul contratto Identity
+RC1. F30 implementa il contratto single-role e la snapshot OpenAPI versionata lo
+rappresenta. Il contratto RC1 resta recuperabile dal tag `v2.0.0-rc1`.
+
+| Path esistente (prefisso /api/v2) | Contratto implementato F30 |
+|---|---|
+| POST /auth/login | Credenziali e contesto di ingresso validato server-side; un solo ruolo corrente utilizzabile; nessuna scelta ruolo. Cookie solo dopo verifica di stato, ruolo e compatibilità del contesto. |
+| GET /auth/session | Principal minimo, contesto, ruolo passivo, capability del solo ruolo corrente, expiry e CSRF. Nessun elenco di ruoli alternativi. |
+| POST /auth/logout | Revoca current Session e audit nella stessa transazione; clear cookie. |
+| POST /auth/password-recovery | Risposta generica, rate limit, token/delivery sicuri invariati. |
+| POST /auth/password-reset | Consume single-use, aggiornamento credenziale, revoca sessioni e audit; nessun login automatico. |
+| POST /auth/invitations/activate | Attivazione atomica e single-use, nessun login automatico; Patient redemption non riusa alcun User preesistente. |
+
+`POST /auth/login` accetta esattamente `email`, `password` e `account_context`,
+dove il contesto è `PATIENT`, `STAFF` o `ADMINISTRATION`; campi extra sono
+rifiutati. Le route UI sono `/patient/login`, `/staff/login` e
+`/administration/login` e usano lo stesso endpoint Identity.
+Il backend determina workspace e capability dall'assegnazione corrente verificata,
+mai dal path o da un ruolo inviato dal browser. Contesto incompatibile: deny-by-default,
+nessuna sessione per il workspace richiesto e nessuna conversione o escalation.
+
+**HISTORICAL RC1, rimosso dal runtime F30:** `POST /auth/context`,
+`user_role_public_id` come selettore di login, `eligible_roles`,
+`ROLE_SELECTION_REQUIRED`, ruolo scelto dall'utente e rotazione per switch.
+La revoca di tutte le sessioni per reassignment amministrativo sostituisce quel
+flusso; nessuna sessione passa alla nuova assegnazione. Lo storico resta leggibile.
+
+Patient invitation redemption: collisione e-mail con QUALSIASI User, incluso
+PATIENT, produce `400 INVALID_OR_EXPIRED_TOKEN`, indistinguibile da token non
+utilizzabile; niente auto-link,
+riuso, conversione o secondo ruolo. Occorre un indirizzo distinto.
+`PatientAccountLink` resta un contratto separato. Recovery/reset non sono strumenti
+per aggirare la collisione.
+
+Le altre sezioni mantengono i contratti di dominio; le descrizioni high-level non
+garantiscono campi o accessi assenti nel runtime. [Catalogo visuale](ui-mockup-catalog.md)
+e [gap verificati](ui-redesign-impact-plan.md) indicano le proiezioni ancora necessarie.
+
+## Patient e organizzazione
+
+La superficie FASE 4 usa i path completi `/api/v2/...`; le mutation admin
+richiedono rispettivamente `organization.manage`, `catalog.manage` o
+`staff.manage`. Le list response seguono il wrapper comune
+`items/page/page_size/total/links`. Lo scope deriva soltanto dal UserRole attivo.
+
+| Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit | Status/errori |
+|---|---|---|---|---|
+| `GET /api/v2/patients` | Reception `patient.read.demographics` in F4 | page → demographic summaries | Organization-scoped query | 200; 403 |
+| `POST /api/v2/patients` | Reception `patient.create` | demographics → Patient | unique identity + audit same tx; ConsentRecord resta F8 | 201; 409,422 |
+| `GET /api/v2/patients/{id}` | Reception scope in F4 | — → demographic DTO | Organization predicate; sensitive read audit | 200; 404 masked |
+| `PATCH /api/v2/patients/{id}` | Reception `patient.update` | contact fields + `If-Match` → Patient | optimistic version + audit; ETag response | 200; 412 PRECONDITION_FAILED; 428 PRECONDITION_REQUIRED |
+| `POST /api/v2/patients/{id}/portal-invitations` (FASE 8) | Reception `patient.portal.invite` | channel, reason → invite summary | primo invito crea link PENDING; re-invito riusa lo stesso PENDING; dopo REVOKED crea un nuovo link storico; IdentityDelivery/audit | 202; 409 |
+| `GET /api/v2/services` | `catalog.read` | page → active service catalog | Organization-scoped; stable order | 200 |
+| `GET /api/v2/locations` | `catalog.read` | page → active locations | Organization/Location-scoped; stable order | 200 |
+| `GET /api/v2/practitioners` | `catalog.read` | page → publishable practitioners | active Staff/Practitioner + current assignment + verified current credential | 200 |
+| `POST /api/v2/admin/staff-accounts` | `staff.manage` oppure `identity.user.manage` | role/scope/email → invited User | User+UserRole+Invitation atomic; IdentityDelivery post-commit | 201; 403,404,409 |
+| `POST /api/v2/admin/users/{id}/roles` | `identity.user_role.manage` | staff role, organization/location, reason, `If-Match` → nuova assignment | chiude current, crea UserRole, incrementa User version, revoca tutte Session e audita nella stessa transazione | 201; 403,404,409,412,428 |
+| `POST /api/v2/admin/staff` | Health Manager `staff.manage` | master/link fields → StaffMember | scoped link + audit | 201; 403,404,409 |
+| `POST /api/v2/admin/{organizations,locations,rooms}` | Health Manager `organization.manage` | master fields → row | single Organization bootstrap; scope + audit | 201; 403,404,409 |
+| `POST /api/v2/admin/{specialties,services,clinical-codes}` | Health Manager `catalog.manage` | catalog fields → row | scope, constraints + audit | 201; 403,404,409,422 |
+| `POST /api/v2/admin/{practitioners,practitioner-roles,credentials,practitioner-services}` | Health Manager `staff.manage` | qualification fields → row | scope/range + audit | 201; 403,404,409,422 |
+
+## Availability e appointment
+
+| Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit/idempotency | Status/errori |
+|---|---|---|---|---|
+| `GET /availability` | Patient/Reception `appointment.search` | service, location, range, practitioner? → computed slots | max horizon, current snapshot; no mutation | 200; 422 |
+| `GET /availability/first` | idem | criteria → slot/null | algoritmo deterministico definito | 200 |
+| `GET /governance/availability-rules` | Health Manager `organization.manage` | kind, sede, risorsa e intervallo civile opzionali, paginazione → regole persistite | Organizzazione e sede dalla sessione. Template, eccezioni, chiusure di sola sede e blocchi di sola stanza. Proiezione senza motivo libero. Ordinamento per creazione e chiave univoca. | 200 anche per filtri senza riscontro nel perimetro; 401,403,422 |
+| `POST /appointments` | Patient own/Reception `appointment.create` | patient if Reception, slot instant/token, service/practitioner pref. → Appointment | dopo lock: authorization, horizon, service/assignment/credential, availability/exception/closure/block, room compatibility e overlap integralmente rivalidati; appointment/history/occupancy/audit/outbox; **Idempotency-Key required** | 201 replay 201; 403 FORBIDDEN; 409 SLOT_ALREADY_BOOKED/IDEMPOTENCY_CONFLICT/IDEMPOTENCY_REQUEST_IN_PROGRESS/QUALIFICATION_NOT_VALID/RESOURCE_ARCHIVED; 422 VALIDATION_ERROR |
+| `GET /appointments` | Patient own/Reception; permission appointment.create o appointment.manage | filters/page → summaries | scoped, stable sorting | 200 |
+| `GET /appointments/{id}` | Patient own/Reception; permission appointment.create o appointment.manage | — → role DTO + ETag | field policy | 200; 404 |
+| `POST /appointments/{id}/reschedule` | Patient own ≥24h/Reception | new slot, reason if staff + If-Match → Appointment | BOOKED; atomic occupancy/history/relationship/audit/outbox | 200; 409/422 |
+| `POST /appointments/{id}/cancel` | Patient own ≥24h/Reception | reason + If-Match → Appointment | allowed state; release occupancy/relation; audit/outbox | 200; 409 INVALID_STATE_TRANSITION |
+| `POST /appointments/{id}/check-in` | Reception | If-Match → Appointment+Encounter summary | BOOKED; create Encounter/ACTIVE_CARE/history/audit | 200; 409 |
+| `POST /appointments/{id}/no-show` | Reception | reason + If-Match → Appointment | BOOKED and now≥start+15m; audit | 200; 409 |
+
+Delivery note F5/F6: gli endpoint availability, create/list/detail,
+reschedule/cancel/no-show sono implementati. L'accesso Patient-own resta
+fail-closed fino al binding F8; check-in resta F9 perché crea Encounter e
+ACTIVE_CARE. Le colonne/event intent Outbox indicati dal contratto sono
+realizzati in F12; fino ad allora F6 committa sincronicamente soltanto
+AppointmentHistory, ResourceOccupancy e AuditEvent e non dichiara consegna
+asincrona.
+
+## Encounter e dossier
+
+| Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit | Status/errori |
+|---|---|---|---|---|
+| `POST /appointments/{id}/check-in` | Reception `appointment.check_in` | If-Match → Appointment+Encounter, con `late` derivato dalla history (`checked_in_at > starts_at + 10m`) | BOOKED; PLANNED Encounter, ACTIVE_CARE, history and audit in one transaction | 200; 404,409,412,428 |
+| `GET /encounters` | Doctor relationship/Nurse participant | page → assigned Encounter summaries | active role + permission + resource scope | 200; 403 |
+| `GET /encounters/{id}` | Doctor relationship/Nurse participant | — → field-specific Encounter | relationship + field policy; sensitive read audit | 200; masked 404 |
+| `GET /encounters/{id}/participant-options` | Responsible Doctor with `encounter.manage` | page → `staff_public_id`, `display_name` | visible PLANNED/IN_PROGRESS Encounter, active Nurse assignment to the encounter site or organization, already assigned staff excluded | 200; 403/404 |
+| `GET /encounters/{id}/participants` | Responsible Doctor with `encounter.manage` | page → active Nurse `public_id`, `display_name`, `task_scope`, `version` | same encounter guard as options; use version for the existing participant `If-Match` | 200; 403/404 |
+| `POST /encounters/{id}/start` | responsible Doctor; authorized participant | If-Match → Encounter | PLANNED; started/history/audit | 200; 409 |
+| `POST /encounters/{id}/complete` | responsible Doctor | completion fields + If-Match → Encounter+Appointment | IN_PROGRESS; fulfill appointment, FOLLOW_UP, audit same tx | 200; 409/422 |
+| `POST /encounters/{id}/entered-in-error` | qualified Doctor/governance | reason + If-Match → Encounter | state/report preconditions; audit | 200; 409 |
+| `POST /care-relationships/longitudinal` | Health Manager `care_relationship.manage` | Patient, Practitioner, bounded interval, reason → CareRelationship + ETag | manual LONGITUDINAL only; no clinical access for actor | 201; 403,404,422 |
+| `POST /care-relationships/{id}/revoke` | Health Manager `care_relationship.manage` | reason + If-Match → CareRelationship + ETag | active manual LONGITUDINAL only; revoke/audit atomically | 200; 404,409,412,428 |
+| `GET /patients/{id}/dossier` | Doctor relationship/Nurse active task | field-specific dossier | no relationship/assignment means masked 404; sensitive audit. Patient Portal read remains out of F10. | 200; 403/404 |
+| `POST /encounters/{id}/observations` | Doctor/Nurse participant `observation.create` | code,value,effective_at → Observation | active encounter, allowed type; audit | 201; 403,409,422 |
+| `PATCH /observations/{id}` | author/qualified Doctor | correction + If-Match → Observation | no overwrite final: corrected provenance | 200; 409 |
+| `POST /observations/{id}/entered-in-error` | author/qualified Doctor | reason + If-Match → Observation | preserve typed value/provenance; audit | 200; 404,409,412 |
+| `POST /encounters/{id}/allergies` | responsible Doctor/Nurse `CLINICAL_RECORD` task | structured allergy assertion → Allergy | IN_PROGRESS; tri-state/code constraints; audit without body | 201; 403,404,409,422 |
+| `POST /encounters/{id}/medications` | responsible Doctor/Nurse `CLINICAL_RECORD` task | structured medication assertion → MedicationStatement | IN_PROGRESS; code/value constraints; audit without body | 201; 403,404,409,422 |
+| `POST /encounters/{id}/problems` | responsible Doctor/Nurse `CLINICAL_RECORD` task | structured problem assertion → Problem | IN_PROGRESS; code/value constraints; audit without body | 201; 403,404,409,422 |
+
+## Report e documenti
+
+| Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit | Status/errori |
+|---|---|---|---|---|
+| `GET /reports` | Patient own released/Doctor relationship | page, page_size, optional encounter_public_id → metadata page | encounter filter is applied to the already authorized query; no body | 200; 403 |
+| `POST /encounters/{id}/reports` | Doctor relationship `report.manage` | type,body → DRAFT | active/completed encounter; audit | 201; 409 |
+| `PATCH /reports/{id}/draft` | author/qualified Doctor | body + If-Match → DRAFT | current DRAFT only; version++/audit | 200; 409 REPORT_ALREADY_FINAL |
+| `POST /reports/{id}/finalize` | author/qualified Doctor | If-Match → FINAL version | validation; immutable version/audit/outbox | 200; 409/422 |
+| `POST /reports/{id}/amendments` | qualified Doctor | reason,body,base_version → AMENDED | base final; new version, audit/outbox | 201; 409 |
+| `GET /reports/{id}` | Patient own released/Doctor relationship | version? → authorized body/metadata | sensitive read audit; ENTERED_IN_ERROR non è presentato al Patient come corrente né scaricabile come referto valido; staff historical access separato/auditato | 200; 404 |
+| `POST /reports/{id}/entered-in-error` | qualified Doctor/governance | reason + If-Match → invalidation summary | preserve versions/current_version for history; no synthetic body; audit | 200; 403,404 masked,409 |
+| `POST /documents` | authorized uploader | multipart + target public ID + kind/category → Document | stato iniziale `PENDING_UPLOAD`, poi `AVAILABLE` solo dopo store/hash/finalizzazione metadata; kind CLINICAL/ADMINISTRATIVE validato; max10MiB/type/content/hash | 201; 413,415,422 |
+| `GET /documents/{id}/content` | own/relationship/task | — → authenticated stream | current authorization, AVAILABLE, audit before stream | 200; 404,409 |
+
+## Proiezioni UI F32
+
+| Method/path | Auth/role/permission | Output minimizzato | Confine |
+|---|---|---|---|
+| `GET /api/v2/governance/organization`, `/locations`, `/rooms`, `/services` | Health Manager, permission specifica | master data scoped e paginati | nessun dato clinico |
+| `GET /api/v2/governance/practitioners` | Health Manager `staff.read` | staff, credenziali, ruoli e servizi | organization scoped |
+| `GET /api/v2/governance/privacy-notices` | Health Manager `privacy.notice.manage` | storico versioni e stato | body della sola informativa |
+| `GET /api/v2/governance/care-relationships` | Health Manager `care_relationship.manage` | metadati di relazione | nessun dossier/referto/osservazione |
+| `GET /api/v2/admin/provisioning-options` | identity manager | organizzazioni/sedi consentite e ruoli staff | esclude PATIENT e SYSADMIN; nessun grant implicito |
+| `GET /api/v2/admin/users/{id}/sessions` | SYSADMIN `identity.session.manage` | pagina di session metadata minimizzati | target scope; nessun token/hash/CSRF/IP |
+
+Le proiezioni sono read-only e non sostituiscono i command lifecycle canonici.
+Il loro scopo è evitare join browser tra risorse sensibili e impedire che le UI
+F32 ricostruiscano scope o patient context da identificativi indipendenti.
+
+## Privacy Core
+
+| Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit | Status/errori |
+|---|---|---|---|---|
+| `POST /api/v2/privacy/notices` | Health Manager `privacy.notice.manage` | version code, title, body → DRAFT notice + ETag | organization ACTIVE; `PRIVACY_NOTICE_CREATED` | 201; 403,404,409,422 |
+| `POST /api/v2/privacy/notices/{id}/publish` | Health Manager `privacy.notice.manage` | If-Match → PUBLISHED notice + ETag | retires the prior published version in the same transaction; published content remains immutable; `PRIVACY_NOTICE_PUBLISHED` | 200; 404,409,412,428 |
+| `GET /api/v2/privacy/notices/current` | authenticated, organization scoped | — → current published notice or null | deterministic newest publication; no secret/clinical data | 200; 403 |
+| `POST /api/v2/patients/{id}/consents` | Reception `privacy.consent.collect` | notice, purpose, decision, channel, correction reference/reason → consent event | active Patient in organization and published notice; append-only; `CONSENT_RECORDED` | 201; masked 404,409,422 |
+| `GET /api/v2/patients/me/consents` | Patient `privacy.read.own` | page → own consent history | Patient derived server-side from ACTIVE account link; `CONSENT_HISTORY_READ` | 200; 404,422 |
+| `GET /api/v2/patients/me/access-log` | Patient `privacy.read.own` | page → occurred_at, event_code, actor_role only | own Patient/Encounter/Report/Document access events; no actor identity, request ID, IP hash or metadata; `PRIVACY_ACCESS_LOG_READ` | 200; 404,422 |
+
+Consent correction creates a new `CORRECTED` event with `supersedes_id`; grant and
+withdrawal are independent evidence events. There is no universal mutable consent
+flag and no clinical export in Core.
+
+## Audit e notification
+
+| Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit | Status/errori |
+|---|---|---|---|---|
+| `GET /api/v2/audit-events` | Auditor `audit.read` / SysAdmin `audit.read.security` | actor/event/resource/time/outcome/request/page → metadata | no clinical body; exactly one `AUDIT_QUERY` | 200; 403,422 |
+| `POST /api/v2/audit-exports` | Auditor `audit.export` | bounded filters, reason → JSON result/manifest | max 1000; one `AUDIT_EXPORT_CREATED`; no Outbox/Document | 200; 403,422 |
+| `GET /api/v2/notifications` | own session + `notification.read` | state/page → own inbox | recipient scope, max page 100 | 200; 403,422 |
+| `POST /api/v2/notifications/{id}/read` | own session + `notification.read` | If-Match → Notification | own-only unread/read optimistic transition | 200; 404,412,428 |
+
+## Contract testing
+
+OpenAPI è generato e versionato come artifact CI. Test verificano schema request/response/error, security requirements, public ID, pagination/ordering, ETag, status code e assenza di campi vietati per ruolo. Cambi incompatibili richiedono nuovo version path o piano di compatibilità; aggiungere un campo sensibile non è considerato backward-compatible senza policy review.
+
+L'artifact canonico è `docs/v2/openapi-v2.json`; si rigenera con
+`.venv-v2\Scripts\python.exe scripts\export_v2_openapi.py` dopo aver fornito una
+configurazione V2 valida. Il test contract confronta semanticamente lo schema
+generato con l'artifact e fallisce sul drift.
+
+Per direct-object sensibili (`Patient`, `Encounter`, `Report`, `Document`), assenza e invisibilità producono entrambe `404 RESOURCE_NOT_FOUND`. `403 FORBIDDEN` è riservato a capability nota negata o azione vietata su una risorsa già legittimamente visibile. I contract test verificano la matrice di [permission-matrix.md](permission-matrix.md), inclusi tempi/body indistinguibili nei limiti misurabili.
+
+## SALUS-V5 — Candidate change in isolated QA ZIP (not deployed)
+
+- `GET /api/v2/appointments/agenda?local_date=YYYY-MM-DD&page=1&page_size=100`: read-only Reception-only projection; requires authenticated `appointment.manage` and active role `RECEPTION`. Paged stable appointment order. Organization and assigned location are enforced by the established `AppointmentService.list` scope before additional joins. The response uses canonical `items`, `total`, `page`, `page_size`, `links` and returns appointment summary fields plus `service_public_id`, `practitioner_public_id`, `location_public_id`, `room_name`, `late` and `patient` limited to `first_name`, `last_name`, `date_of_birth`. No email, telephone, address, fiscal code, or clinical record. Return errors through the V2 envelope. Empty page returns `items: []`. Includes cancelled appointments as the existing list does; role scope governs visibility.
+- `GET /api/v2/governance/services`: adds optional `q` (case-insensitive service name substring), `specialty` (exact displayed specialty name) and `status` (`ACTIVE` or `INACTIVE`). Filters run before pagination/count and retain the `catalog.manage` permission + organization constraint.
+
+**Release gate:** The static OpenAPI snapshot is updated for review; it must be regenerated and compared with the actual FastAPI OpenAPI document in a configured environment before release. The isolated tests use fake SQL sessions and do not confirm live DB migrations, security headers, timing or transport.

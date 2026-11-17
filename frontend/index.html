@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Poliambulatorio</title>
+
+    <!-- Bootstrap 5 (CDN) -->
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+    />
+    <!-- Bootstrap Icons (CDN) -->
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+      rel="stylesheet"
+    />
+    <!-- Tipografia: Inter (Google Fonts) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <!--
+      Stili e script locali sono versionati con ?v=N: il server di sviluppo
+      (python -m http.server) non invia Cache-Control, quindi il browser
+      riuserebbe le sottorisorse dalla cache anche dopo una modifica.
+      Incrementare N dopo ogni modifica a css/ o js/.
+    -->
+    <link href="css/style.css?v=22" rel="stylesheet" />
+  </head>
+  <body>
+    <!-- Intestazione -->
+    <header class="app-navbar sticky-top">
+      <span class="brand" aria-label="Poliambulatorio">
+        <span class="brand-logo"><i class="bi bi-heart-pulse-fill"></i></span>
+        <span class="brand-nome">Poliambulatorio</span>
+      </span>
+
+      <!--
+        Selettori di ruolo e di soggetto impersonato.
+        SIMULAZIONE LATO CLIENT del controllo accessi: non è autenticazione
+        reale (vedi il commento esteso in js/app.js).
+      -->
+      <span id="segnapostoControlliDesktop" hidden></span>
+      <div class="navbar-controlli" id="controlliContesto">
+        <div class="navbar-filtro">
+          <label for="selettoreRuolo">Ruolo:</label>
+          <select id="selettoreRuolo" class="form-select form-select-sm" style="width: auto">
+            <option value="paziente">Paziente</option>
+            <option value="medico">Medico</option>
+          </select>
+        </div>
+        <div class="navbar-filtro">
+          <label for="selettoreSoggetto" id="etichettaSoggetto">Paziente:</label>
+          <select id="selettoreSoggetto" class="form-select form-select-sm" style="width: auto">
+          </select>
+        </div>
+      </div>
+
+      <!-- Scheda informativa del soggetto selezionato (non interattiva). -->
+      <span id="segnapostoIdentitaDesktop" hidden></span>
+      <div class="navbar-utente" id="identitaCompleta" aria-live="polite">
+        <span class="avatar" id="headerAvatar">–</span>
+        <span class="navbar-utente-testo">
+          <span class="navbar-utente-nome" id="headerNome">–</span>
+          <span class="navbar-utente-ruolo" id="headerRuolo">–</span>
+        </span>
+      </div>
+
+      <div class="identita-mobile" id="identitaMobile" aria-live="polite" aria-label="Nessun soggetto">
+        <span class="avatar" id="mobileAvatar">–</span>
+        <span class="identita-mobile-nome" id="mobileNome">–</span>
+      </div>
+
+      <button
+        class="btn menu-mobile-toggle"
+        id="menuMobileToggle"
+        type="button"
+        data-bs-toggle="offcanvas"
+        data-bs-target="#offcanvasContesto"
+        aria-controls="offcanvasContesto"
+        aria-expanded="false"
+        aria-label="Apri menu e contesto"
+      >
+        <i class="bi bi-list" aria-hidden="true"></i>
+      </button>
+    </header>
+
+    <aside
+      class="offcanvas offcanvas-end offcanvas-contesto-mobile"
+      tabindex="-1"
+      id="offcanvasContesto"
+      aria-labelledby="offcanvasContestoTitolo"
+    >
+      <div class="offcanvas-header">
+        <h2 class="offcanvas-title h5" id="offcanvasContestoTitolo">Contesto utente</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Chiudi"></button>
+      </div>
+      <div class="offcanvas-body">
+        <div class="offcanvas-identita" id="destinazioneIdentitaMobile"></div>
+        <div class="offcanvas-sezione">
+          <h3 class="offcanvas-sezione-titolo">Cambia contesto</h3>
+          <div id="destinazioneControlliMobile"></div>
+        </div>
+        <div id="destinazioneContestoMobile"></div>
+      </div>
+    </aside>
+
+    <div class="container-fluid">
+      <div class="row">
+        <!--
+          Barra di navigazione laterale: menu in alto e azione+contesto spinti
+          in basso via flex. I contenuti dinamici sono popolati da
+          aggiornaSidebar() al cambio di ruolo o soggetto.
+        -->
+        <nav class="col-12 col-md-3 col-lg-2 sidebar">
+          <!-- Menu di navigazione -->
+          <div class="nav flex-column nav-pills gap-1 sidebar-menu" id="menu">
+            <button class="nav-link text-start attivo" data-sezione="dashboard">
+              <i class="bi bi-speedometer2 me-2"></i>Dashboard
+            </button>
+            <button class="nav-link text-start" data-sezione="pazienti">
+              <i class="bi bi-people me-2"></i>Pazienti
+            </button>
+            <button class="nav-link text-start" data-sezione="medici">
+              <i class="bi bi-person-badge me-2"></i>Medici
+            </button>
+            <button class="nav-link text-start" data-sezione="visite">
+              <i class="bi bi-calendar-check me-2"></i>Visite
+            </button>
+            <button class="nav-link text-start" data-sezione="referti">
+              <i class="bi bi-file-medical me-2"></i>Referti
+            </button>
+          </div>
+
+          <!-- Azione + contesto (differenziati per ruolo) -->
+          <span id="segnapostoContestoDesktop" hidden></span>
+          <div class="sidebar-contesto" id="contestoSidebar">
+            <button class="btn btn-primary w-100" id="sidebarAzione">
+              <i class="bi bi-calendar-plus me-1"></i><span id="sidebarAzioneTesto">Prenota visita</span>
+            </button>
+            <div class="sidebar-scheda">
+              <div class="sidebar-scheda-titolo" id="sidebarSchedaTitolo">Prossimo appuntamento</div>
+              <div class="sidebar-scheda-corpo" id="sidebarSchedaCorpo">–</div>
+            </div>
+            <p class="sidebar-nota" id="infoRuolo"></p>
+          </div>
+
+        </nav>
+
+        <!-- Contenuto principale -->
+        <main class="col py-4 px-md-4">
+          <!-- Area messaggi (toast/alert) -->
+          <div
+            id="areaMessaggi"
+            class="toast-container position-fixed top-0 end-0 p-3"
+            style="z-index: 1100"
+          ></div>
+
+          <!--
+            SEZIONE: Dashboard.
+            Due varianti alternative, scelte dal ruolo tramite le classi
+            solo-medico / solo-paziente: al paziente le statistiche aggregate
+            dell'intero poliambulatorio non sono pertinenti, quindi vede un
+            riepilogo delle proprie visite e dei propri referti.
+          -->
+          <section id="sezione-dashboard">
+            <h2 class="mb-1">Dashboard</h2>
+            <p class="text-muted small mb-4" id="sottotitoloDashboard"></p>
+
+            <!--
+              Variante MEDICO: indicatori aggregati e grafici.
+              Parte nascosta perché il ruolo iniziale è Paziente: così non
+              lampeggia prima che DOMContentLoaded applichi i permessi.
+            -->
+            <div id="dashboardMedico" class="solo-medico d-none">
+              <div class="row g-3 mb-4">
+                <div class="col-6 col-lg-3">
+                  <div class="card kpi h-100">
+                    <div class="card-body">
+                      <span class="kpi-icona kpi-icona-teal"><i class="bi bi-calendar-check"></i></span>
+                      <p class="kpi-numero" id="contaVisite">–</p>
+                      <p class="kpi-etichetta">Totale visite</p>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-6 col-lg-3">
+                  <div class="card kpi h-100">
+                    <div class="card-body">
+                      <span class="kpi-icona kpi-icona-blu"><i class="bi bi-people"></i></span>
+                      <p class="kpi-numero" id="contaPazienti">–</p>
+                      <p class="kpi-etichetta">Pazienti</p>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-6 col-lg-3">
+                  <div class="card kpi h-100">
+                    <div class="card-body">
+                      <span class="kpi-icona kpi-icona-viola"><i class="bi bi-person-badge"></i></span>
+                      <p class="kpi-numero" id="contaMedici">–</p>
+                      <p class="kpi-etichetta">Medici attivi</p>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-6 col-lg-3">
+                  <div class="card kpi h-100">
+                    <div class="card-body">
+                      <span class="kpi-icona kpi-icona-ambra"><i class="bi bi-file-medical"></i></span>
+                      <p class="kpi-numero" id="contaReferti">–</p>
+                      <p class="kpi-etichetta">Referti</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="row g-4">
+                <div class="col-12 col-lg-6">
+                  <div class="card h-100">
+                    <div class="card-header" id="titoloGraficoSpecialita">Visite per specialità</div>
+                    <div class="card-body">
+                      <div class="contenitore-grafico contenitore-grafico-cartesiano">
+                        <canvas
+                          id="graficoSpecialita"
+                          role="img"
+                          aria-labelledby="titoloGraficoSpecialita"
+                          aria-describedby="riepilogoGraficoSpecialita"
+                        ></canvas>
+                      </div>
+                      <p class="visually-hidden riepilogo-grafico" id="riepilogoGraficoSpecialita">
+                        Dati non disponibili.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-12 col-lg-6">
+                  <div class="card h-100">
+                    <div class="card-header" id="titoloGraficoStato">Visite per stato</div>
+                    <div class="card-body">
+                      <div class="contenitore-grafico contenitore-grafico-ciambella">
+                        <canvas
+                          id="graficoStato"
+                          role="img"
+                          aria-labelledby="titoloGraficoStato"
+                          aria-describedby="riepilogoGraficoStato"
+                        ></canvas>
+                      </div>
+                      <p class="visually-hidden riepilogo-grafico" id="riepilogoGraficoStato">
+                        Dati non disponibili.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-12 col-lg-6">
+                  <div class="card h-100">
+                    <div class="card-header" id="titoloGraficoMedico">Visite per medico</div>
+                    <div class="card-body">
+                      <div class="contenitore-grafico contenitore-grafico-cartesiano">
+                        <canvas
+                          id="graficoMedico"
+                          role="img"
+                          aria-labelledby="titoloGraficoMedico"
+                          aria-describedby="riepilogoGraficoMedico"
+                        ></canvas>
+                      </div>
+                      <p class="visually-hidden riepilogo-grafico" id="riepilogoGraficoMedico">
+                        Dati non disponibili.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-12 col-lg-6">
+                  <div class="card h-100">
+                    <div class="card-header" id="titoloGraficoPeriodo">Andamento visite per periodo</div>
+                    <div class="card-body">
+                      <div class="contenitore-grafico contenitore-grafico-cartesiano">
+                        <canvas
+                          id="graficoPeriodo"
+                          role="img"
+                          aria-labelledby="titoloGraficoPeriodo"
+                          aria-describedby="riepilogoGraficoPeriodo"
+                        ></canvas>
+                      </div>
+                      <p class="visually-hidden riepilogo-grafico" id="riepilogoGraficoPeriodo">
+                        Dati non disponibili.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Variante PAZIENTE: riepilogo personale del soggetto selezionato. -->
+            <div id="dashboardPaziente" class="solo-paziente">
+              <div class="row g-3 mb-4">
+                <div class="col-6 col-lg-4">
+                  <div class="card kpi h-100">
+                    <div class="card-body">
+                      <span class="kpi-icona kpi-icona-teal"><i class="bi bi-calendar-check"></i></span>
+                      <p class="kpi-numero" id="mieVisite">–</p>
+                      <p class="kpi-etichetta">Le mie visite</p>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-6 col-lg-4">
+                  <div class="card kpi h-100">
+                    <div class="card-body">
+                      <span class="kpi-icona kpi-icona-ambra"><i class="bi bi-calendar-event"></i></span>
+                      <p class="kpi-numero" id="mieVisiteFuture">–</p>
+                      <p class="kpi-etichetta">Visite in programma</p>
+                    </div>
+                  </div>
+                </div>
+                <div class="col-6 col-lg-4">
+                  <div class="card kpi h-100">
+                    <div class="card-body">
+                      <span class="kpi-icona kpi-icona-viola"><i class="bi bi-file-medical"></i></span>
+                      <p class="kpi-numero" id="mieiReferti">–</p>
+                      <p class="kpi-etichetta">I miei referti</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card mb-4">
+                <div class="card-header">
+                  <i class="bi bi-calendar-event me-2"></i>Prossimo appuntamento
+                </div>
+                <div class="card-body" id="prossimoAppuntamento">–</div>
+              </div>
+
+              <div class="card mb-4">
+                <div class="card-header">
+                  <i class="bi bi-calendar-check me-2"></i>Le mie visite
+                </div>
+                <div class="table-responsive">
+                  <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                      <tr>
+                        <th>Data e ora</th>
+                        <th>Medico</th>
+                        <th>Motivo</th>
+                        <th>Stato</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tabellaMieVisite"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <i class="bi bi-file-medical me-2"></i>I miei referti
+                </div>
+                <div class="table-responsive">
+                  <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                      <tr>
+                        <th>Data emissione</th>
+                        <th>Visita del</th>
+                        <th>Medico</th>
+                        <th>Diagnosi</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tabellaMieiReferti"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- SEZIONE: Pazienti -->
+          <section id="sezione-pazienti" class="d-none">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+              <h2 class="mb-0">Pazienti</h2>
+              <button class="btn btn-primary solo-medico" id="btnNuovoPaziente">
+                <i class="bi bi-plus-lg me-1"></i>Nuovo paziente
+              </button>
+            </div>
+            <div class="strumenti-lista strumenti-filtri mb-3">
+              <div class="campo-ricerca-locale">
+                <label class="form-label" for="ricercaPazienti">Cerca pazienti</label>
+                <div class="input-group">
+                  <span class="input-group-text" aria-hidden="true">
+                    <i class="bi bi-search"></i>
+                  </span>
+                  <input
+                    id="ricercaPazienti"
+                    type="search"
+                    class="form-control"
+                    placeholder="Nome, e-mail, codice fiscale o telefono"
+                    autocomplete="off"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-outline-primary btn-azzera-ricerca"
+                    id="azzeraRicercaPazienti"
+                    aria-label="Cancella ricerca pazienti"
+                    title="Cancella ricerca"
+                  >
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                  </button>
+                </div>
+              </div>
+              <p
+                class="riepilogo-risultati"
+                id="conteggioPazienti"
+                aria-live="polite"
+                aria-atomic="true"
+              ></p>
+            </div>
+            <div class="table-responsive table-responsive-card-mobile">
+              <table class="table table-hover align-middle tabella-card-mobile tabella-pazienti-mobile">
+                <thead>
+                  <tr>
+                    <th id="intestazione-paziente">Paziente</th>
+                    <th id="intestazione-paziente-cf">Codice fiscale</th>
+                    <th id="intestazione-paziente-nascita">Data nascita</th>
+                    <th id="intestazione-paziente-telefono">Telefono</th>
+                    <th id="intestazione-paziente-consenso">Consenso privacy</th>
+                    <th id="intestazione-paziente-azioni" class="text-end">Azioni</th>
+                  </tr>
+                </thead>
+                <tbody id="tabellaPazienti"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- SEZIONE: Medici -->
+          <section id="sezione-medici" class="d-none">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+              <h2 class="mb-0">Medici</h2>
+              <button class="btn btn-primary solo-medico" id="btnNuovoMedico">
+                <i class="bi bi-plus-lg me-1"></i>Nuovo medico
+              </button>
+            </div>
+            <div class="strumenti-lista strumenti-filtri mb-3">
+              <div class="campo-ricerca-locale">
+                <label class="form-label" for="ricercaMedici">Cerca medici</label>
+                <div class="input-group">
+                  <span class="input-group-text" aria-hidden="true">
+                    <i class="bi bi-search"></i>
+                  </span>
+                  <input
+                    id="ricercaMedici"
+                    type="search"
+                    class="form-control"
+                    placeholder="Nome, specialità, albo o stato"
+                    autocomplete="off"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-outline-primary btn-azzera-ricerca"
+                    id="azzeraRicercaMedici"
+                    aria-label="Cancella ricerca medici"
+                    title="Cancella ricerca"
+                  >
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                  </button>
+                </div>
+              </div>
+              <p
+                class="riepilogo-risultati"
+                id="conteggioMedici"
+                aria-live="polite"
+                aria-atomic="true"
+              ></p>
+            </div>
+            <div class="table-responsive table-responsive-card-mobile">
+              <table class="table table-hover align-middle tabella-card-mobile tabella-medici-mobile">
+                <thead>
+                  <tr>
+                    <th id="intestazione-medico">Medico</th>
+                    <th id="intestazione-medico-specialita">Specialità</th>
+                    <th id="intestazione-medico-albo">N. albo</th>
+                    <th id="intestazione-medico-stato">Stato</th>
+                    <th id="intestazione-medico-azioni" class="text-end">Azioni</th>
+                  </tr>
+                </thead>
+                <tbody id="tabellaMedici"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- SEZIONE: Visite -->
+          <section id="sezione-visite" class="d-none">
+            <h2 class="mb-4">Visite</h2>
+
+            <!-- Form di prenotazione -->
+            <div class="card mb-4 card-prenotazione-visita">
+              <div class="card-header intestazione-prenotazione-desktop">
+                Prenota una nuova visita
+              </div>
+              <div class="card-header intestazione-prenotazione-mobile">
+                <button
+                  type="button"
+                  class="pulsante-pannello-mobile"
+                  id="togglePrenotazioneVisita"
+                  aria-expanded="false"
+                  aria-controls="pannelloPrenotazioneVisita"
+                >
+                  <span>
+                    <i class="bi bi-calendar-plus me-2" aria-hidden="true"></i>
+                    Prenota una nuova visita
+                  </span>
+                  <i class="bi bi-chevron-down chevron-pannello" aria-hidden="true"></i>
+                </button>
+              </div>
+              <div
+                class="card-body pannello-prenotazione-visita"
+                id="pannelloPrenotazioneVisita"
+                role="region"
+                aria-labelledby="togglePrenotazioneVisita"
+              >
+                <form id="formVisita" class="row g-3">
+                  <div class="col-md-3">
+                    <label class="form-label" for="visitaPaziente">Paziente</label>
+                    <select id="visitaPaziente" name="id_paziente" class="form-select" required></select>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label" for="visitaMedico">Medico</label>
+                    <select id="visitaMedico" name="id_medico" class="form-select" required></select>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label" for="visitaDataOra">Data e ora</label>
+                    <input
+                      id="visitaDataOra"
+                      name="data_ora"
+                      type="datetime-local"
+                      class="form-control"
+                      required
+                    />
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label" for="visitaMotivo">Motivo</label>
+                    <input id="visitaMotivo" name="motivo" type="text" class="form-control" />
+                  </div>
+                  <div class="col-12">
+                    <button type="submit" class="btn btn-primary">
+                      <i class="bi bi-calendar-plus me-1"></i>Prenota
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <div
+              class="card pannello-filtri-visite strumenti-filtri mb-3"
+              aria-labelledby="titoloFiltriVisite"
+            >
+              <div class="card-header" id="titoloFiltriVisite">
+                <i class="bi bi-funnel me-2" aria-hidden="true"></i>Filtra visite
+              </div>
+              <div class="card-body">
+                <div class="filtri-visite-grid" id="filtriVisite">
+                  <div class="campo-filtro-stato">
+                    <label class="form-label" for="filtroVisiteStato">Stato</label>
+                    <select id="filtroVisiteStato" class="form-select">
+                      <option value="">Tutte</option>
+                      <option value="PRENOTATA">Prenotate</option>
+                      <option value="EFFETTUATA">Effettuate</option>
+                      <option value="ANNULLATA">Annullate</option>
+                    </select>
+                  </div>
+                  <div class="filtro-ricerca-visite">
+                    <label class="form-label" for="filtroVisiteTesto">Ricerca testuale</label>
+                    <input
+                      id="filtroVisiteTesto"
+                      type="search"
+                      class="form-control"
+                      placeholder="Paziente, medico o motivo"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="attivatore-altri-filtri-visite">
+                    <button
+                      type="button"
+                      class="btn btn-outline-secondary w-100"
+                      id="toggleAltriFiltriVisite"
+                      aria-expanded="false"
+                      aria-controls="pannelloAltriFiltriVisite"
+                    >
+                      <span>
+                        <i class="bi bi-sliders me-1" aria-hidden="true"></i>
+                        Altri filtri
+                      </span>
+                      <span
+                        class="badge text-bg-light d-none"
+                        id="conteggioDateAttive"
+                      ></span>
+                    </button>
+                  </div>
+                  <div
+                    class="filtri-date-visite"
+                    id="pannelloAltriFiltriVisite"
+                    role="region"
+                    aria-labelledby="toggleAltriFiltriVisite"
+                  >
+                    <div class="campo-data-iniziale-visite">
+                      <label class="form-label" for="filtroVisiteDataIniziale">Data iniziale</label>
+                      <input
+                        id="filtroVisiteDataIniziale"
+                        type="date"
+                        class="form-control"
+                        aria-describedby="erroreIntervalloVisite"
+                      />
+                    </div>
+                    <div class="campo-data-finale-visite">
+                      <label class="form-label" for="filtroVisiteDataFinale">Data finale</label>
+                      <input
+                        id="filtroVisiteDataFinale"
+                        type="date"
+                        class="form-control"
+                        aria-describedby="erroreIntervalloVisite"
+                      />
+                    </div>
+                  </div>
+                  <div class="filtro-azioni-visite">
+                    <button
+                      type="button"
+                      class="btn btn-outline-primary btn-azzera-filtri-visite"
+                      id="azzeraFiltriVisite"
+                      disabled
+                    >
+                      <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>
+                      Azzera filtri
+                    </button>
+                  </div>
+                </div>
+                <p
+                  class="messaggio-validazione d-none"
+                  id="erroreIntervalloVisite"
+                  aria-live="polite"
+                  aria-atomic="true"
+                ></p>
+                <div class="riepilogo-filtri-visite">
+                  <p
+                    class="riepilogo-risultati mb-0"
+                    id="conteggioVisite"
+                    aria-live="polite"
+                    aria-atomic="true"
+                  ></p>
+                  <p
+                    class="riepilogo-risultati mb-0"
+                    id="conteggioFiltriAttivi"
+                    aria-live="polite"
+                    aria-atomic="true"
+                  ></p>
+                </div>
+              </div>
+            </div>
+
+            <div class="table-responsive table-responsive-card-mobile">
+              <table class="table table-hover align-middle tabella-card-mobile tabella-visite-mobile">
+                <thead>
+                  <tr>
+                    <th id="intestazione-visita-data">Data e ora</th>
+                    <th id="intestazione-visita-paziente">Paziente</th>
+                    <th id="intestazione-visita-medico">Medico</th>
+                    <th id="intestazione-visita-motivo">Motivo</th>
+                    <th id="intestazione-visita-stato">Stato</th>
+                    <th id="intestazione-visita-azioni" class="text-end">Azioni</th>
+                  </tr>
+                </thead>
+                <tbody id="tabellaVisite"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- SEZIONE: Referti -->
+          <section id="sezione-referti" class="d-none">
+            <h2 class="mb-4">Referti</h2>
+
+            <!-- Form referto (visibile solo al ruolo Medico) -->
+            <div class="card mb-4 solo-medico">
+              <div class="card-header">Crea un referto (per visite effettuate)</div>
+              <div class="card-body">
+                <form id="formReferto" class="row g-3">
+                  <div class="col-md-4">
+                    <label class="form-label" for="refertoVisita">Visita effettuata</label>
+                    <select id="refertoVisita" name="id_visita" class="form-select" required></select>
+                  </div>
+                  <div class="col-md-8">
+                    <label class="form-label" for="refertoDiagnosi">Diagnosi</label>
+                    <input id="refertoDiagnosi" name="diagnosi" type="text" class="form-control" required />
+                  </div>
+                  <div class="col-12">
+                    <button type="submit" class="btn btn-primary">
+                      <i class="bi bi-file-earmark-plus me-1"></i>Emetti referto
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+            <div class="nota solo-paziente d-none mb-4" id="avvisoRefertiPaziente">
+              <i class="bi bi-info-circle"></i>
+              <span>
+                In ruolo <strong>Paziente</strong> puoi solo consultare i referti
+                delle tue visite.
+              </span>
+            </div>
+
+            <div class="table-responsive">
+              <table class="table table-hover align-middle">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Visita</th>
+                    <th>Diagnosi</th>
+                    <th>Data emissione</th>
+                  </tr>
+                </thead>
+                <tbody id="tabellaReferti"></tbody>
+              </table>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <nav class="bottom-navigation" id="navigazioneMobile" data-ruolo="paziente" aria-label="Navigazione principale">
+      <button type="button" class="bottom-navigation-item attivo" data-sezione="dashboard">
+        <i class="bi bi-house" aria-hidden="true"></i><span>Home</span>
+      </button>
+      <button type="button" class="bottom-navigation-item solo-medico d-none" data-sezione="pazienti">
+        <i class="bi bi-people" aria-hidden="true"></i><span>Pazienti</span>
+      </button>
+      <button type="button" class="bottom-navigation-item solo-medico d-none" data-sezione="medici">
+        <i class="bi bi-person-badge" aria-hidden="true"></i><span>Medici</span>
+      </button>
+      <button type="button" class="bottom-navigation-item" data-sezione="visite">
+        <i class="bi bi-calendar-check" aria-hidden="true"></i><span>Visite</span>
+      </button>
+      <button type="button" class="bottom-navigation-item" data-sezione="referti">
+        <i class="bi bi-file-medical" aria-hidden="true"></i><span>Referti</span>
+      </button>
+    </nav>
+
+    <!-- MODALE: Paziente (creazione/modifica) -->
+    <div
+      class="modal fade modal-anagrafica"
+      id="modalePaziente"
+      tabindex="-1"
+      aria-labelledby="titoloModalePaziente"
+    >
+      <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down">
+        <form class="modal-content" id="formPaziente">
+          <div class="modal-header">
+            <h5 class="modal-title" id="titoloModalePaziente">Paziente</h5>
+            <button
+              type="button"
+              class="btn-close"
+              data-bs-dismiss="modal"
+              aria-label="Chiudi"
+            ></button>
+          </div>
+          <div class="modal-body">
+            <input type="hidden" id="pazienteId" />
+            <div class="row g-3">
+              <div class="col-md-6">
+                <label class="form-label" for="pazienteNome">Nome</label>
+                <input id="pazienteNome" name="nome" class="form-control" required />
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="pazienteCognome">Cognome</label>
+                <input id="pazienteCognome" name="cognome" class="form-control" required />
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="pazienteCf">Codice fiscale</label>
+                <input id="pazienteCf" name="codice_fiscale" class="form-control" maxlength="16" required />
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="pazienteNascita">Data di nascita</label>
+                <input id="pazienteNascita" name="data_nascita" type="date" class="form-control" required />
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="pazienteEmail">Email</label>
+                <input id="pazienteEmail" name="email" type="email" class="form-control" required />
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="pazienteTelefono">Telefono</label>
+                <input id="pazienteTelefono" name="telefono" class="form-control" />
+              </div>
+              <div class="col-12 form-check ms-2">
+                <input id="pazienteConsenso" name="consenso_privacy" type="checkbox" class="form-check-input" />
+                <label class="form-check-label" for="pazienteConsenso">
+                  Consenso al trattamento dei dati (privacy)
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+              Annulla
+            </button>
+            <button type="submit" class="btn btn-primary">Salva</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODALE: Medico (creazione/modifica) -->
+    <div
+      class="modal fade modal-anagrafica"
+      id="modaleMedico"
+      tabindex="-1"
+      aria-labelledby="titoloModaleMedico"
+    >
+      <div class="modal-dialog modal-dialog-scrollable modal-fullscreen-sm-down">
+        <form class="modal-content" id="formMedico">
+          <div class="modal-header">
+            <h5 class="modal-title" id="titoloModaleMedico">Medico</h5>
+            <button
+              type="button"
+              class="btn-close"
+              data-bs-dismiss="modal"
+              aria-label="Chiudi"
+            ></button>
+          </div>
+          <div class="modal-body">
+            <input type="hidden" id="medicoId" />
+            <div class="row g-3">
+              <div class="col-md-6">
+                <label class="form-label" for="medicoNome">Nome</label>
+                <input id="medicoNome" name="nome" class="form-control" required />
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="medicoCognome">Cognome</label>
+                <input id="medicoCognome" name="cognome" class="form-control" required />
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="medicoSpecialita">Specialità</label>
+                <select id="medicoSpecialita" name="id_specialita" class="form-select" required></select>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="medicoAlbo">Numero albo</label>
+                <input id="medicoAlbo" name="numero_albo" class="form-control" required />
+              </div>
+              <div class="col-md-8">
+                <label class="form-label" for="medicoEmail">Email</label>
+                <input id="medicoEmail" name="email" type="email" class="form-control" required />
+              </div>
+              <div class="col-md-4 d-flex align-items-end">
+                <div class="form-check ms-1">
+                  <input id="medicoAttivo" name="attivo" type="checkbox" class="form-check-input" checked />
+                  <label class="form-check-label" for="medicoAttivo">Attivo</label>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+              Annulla
+            </button>
+            <button type="submit" class="btn btn-primary">Salva</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODALE: conferma annullamento visita -->
+    <div
+      class="modal fade"
+      id="modaleConfermaAnnullamento"
+      tabindex="-1"
+      aria-labelledby="titoloConfermaAnnullamento"
+      aria-describedby="descrizioneConfermaAnnullamento"
+    >
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="titoloConfermaAnnullamento">
+              Conferma annullamento
+            </h5>
+            <button
+              type="button"
+              class="btn-close"
+              data-bs-dismiss="modal"
+              aria-label="Chiudi"
+            ></button>
+          </div>
+          <div class="modal-body">
+            <p id="descrizioneConfermaAnnullamento">
+              Stai per annullare definitivamente questa visita. Verifica i dati prima di procedere.
+            </p>
+            <dl class="row mb-0">
+              <dt class="col-sm-4">Paziente</dt>
+              <dd class="col-sm-8" id="confermaAnnullamentoPaziente"></dd>
+              <dt class="col-sm-4">Data e ora</dt>
+              <dd class="col-sm-8" id="confermaAnnullamentoDataOra"></dd>
+            </dl>
+          </div>
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              id="btnTornaIndietroAnnullamento"
+              data-bs-dismiss="modal"
+            >
+              Torna indietro
+            </button>
+            <button type="button" class="btn btn-danger" id="btnConfermaAnnullamento">
+              Conferma annullamento
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Librerie (CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+    <!-- Codice applicativo (vedi nota sul versionamento nell'head) -->
+    <script src="js/api.js?v=6"></script>
+    <script src="js/app.js?v=19"></script>
+  </body>
+</html>

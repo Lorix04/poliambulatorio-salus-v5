@@ -1,0 +1,674 @@
+"""Computed availability and deterministic first-available application service."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from hashlib import sha256
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session as DbSession
+
+from app.v2.appointments.models import ResourceOccupancy
+from app.v2.authorization.service import Principal
+from app.v2.identity.audit import AuditWriter
+from app.v2.identity.errors import ForbiddenError, InvalidStateError, ResourceNotFoundError, SlotAlreadyBookedError
+from app.v2.organization.models import (
+    HealthcareService,
+    Location,
+    Organization,
+    Practitioner,
+    PractitionerRole,
+    PractitionerService,
+    ProfessionalCredential,
+    Room,
+    StaffMember,
+)
+from app.v2.scheduling.locks import SchedulingLockManager
+from app.v2.scheduling.models import (
+    AvailabilityException,
+    AvailabilityTemplate,
+    ClosureDay,
+    ScheduleBlock,
+)
+from app.v2.scheduling.time import valid_local_instants
+from app.v2.shared.clock import Clock
+
+
+@dataclass(frozen=True, slots=True)
+class ComputedSlot:
+    slot_id: str
+    starts_at: datetime
+    ends_at: datetime
+    occupancy_starts_at: datetime
+    occupancy_ends_at: datetime
+    practitioner_public_id: UUID
+    room_public_id: UUID
+    healthcare_service_public_id: UUID
+    location_public_id: UUID
+    timezone: str
+
+
+def _overlaps(start_a: datetime, end_a: datetime, start_b: datetime, end_b: datetime) -> bool:
+    return start_a < end_b and start_b < end_a
+
+
+def _candidate_id(*parts: object) -> str:
+    canonical = "\x1f".join(str(part) for part in parts).encode("utf-8")
+    return sha256(canonical).hexdigest()
+
+
+class SchedulingService:
+    SLOT_STEP = timedelta(minutes=15)
+    CORE_HORIZON = timedelta(days=180)
+
+    def __init__(
+        self,
+        clock: Clock,
+        audit_writer: AuditWriter,
+        lock_manager: SchedulingLockManager | None = None,
+    ) -> None:
+        self.clock = clock
+        self.audit = audit_writer
+        self.locks = lock_manager or SchedulingLockManager()
+
+    @staticmethod
+    def _scope(principal: Principal) -> int:
+        if principal.organization_id is None:
+            raise ForbiddenError()
+        return principal.organization_id
+
+    def compute_slots(
+        self,
+        db: DbSession,
+        principal: Principal,
+        *,
+        service_public_id: UUID,
+        location_public_id: UUID,
+        date_from: date,
+        date_to: date,
+        practitioner_public_id: UUID | None,
+        timezone_name: str,
+        limit: int = 100,
+        exclude_appointment_id: int | None = None,
+    ) -> list[ComputedSlot]:
+        organization_id = self._scope(principal)
+        if date_to < date_from or (date_to - date_from).days > 180:
+            raise InvalidStateError()
+        now = self.clock.now().astimezone(UTC)
+        zone = ZoneInfo(timezone_name)
+        if datetime.combine(date_from, time.min, zone).astimezone(UTC) > now + self.CORE_HORIZON:
+            raise InvalidStateError()
+        service = db.scalar(
+            select(HealthcareService).where(
+                HealthcareService.public_id == service_public_id,
+                HealthcareService.organization_id == organization_id,
+                HealthcareService.status == "ACTIVE",
+            )
+        )
+        location = db.scalar(
+            select(Location).where(
+                Location.public_id == location_public_id,
+                Location.organization_id == organization_id,
+                Location.status == "ACTIVE",
+            )
+        )
+        organization = db.get(Organization, organization_id)
+        if service is None or location is None or organization is None or organization.status != "ACTIVE":
+            raise ResourceNotFoundError()
+        if principal.location_id is not None and principal.location_id != location.id:
+            raise ResourceNotFoundError()
+
+        assignment_statement = (
+            select(PractitionerService, Practitioner, StaffMember)
+            .join(Practitioner, Practitioner.id == PractitionerService.practitioner_id)
+            .join(StaffMember, StaffMember.id == Practitioner.staff_member_id)
+            .where(
+                PractitionerService.healthcare_service_id == service.id,
+                PractitionerService.status == "ACTIVE",
+                or_(PractitionerService.location_id.is_(None), PractitionerService.location_id == location.id),
+                Practitioner.status == "ACTIVE",
+                StaffMember.status == "ACTIVE",
+                StaffMember.organization_id == organization_id,
+            )
+        )
+        if practitioner_public_id is not None:
+            assignment_statement = assignment_statement.where(Practitioner.public_id == practitioner_public_id)
+        assignments = list(db.execute(assignment_statement).tuples())
+        if not assignments:
+            return []
+        practitioner_ids = {practitioner.id for _, practitioner, _ in assignments}
+        templates = list(
+            db.scalars(
+                select(AvailabilityTemplate).where(
+                    AvailabilityTemplate.practitioner_id.in_(practitioner_ids),
+                    AvailabilityTemplate.location_id == location.id,
+                    or_(AvailabilityTemplate.healthcare_service_id.is_(None), AvailabilityTemplate.healthcare_service_id == service.id),
+                    AvailabilityTemplate.status == "ACTIVE",
+                    AvailabilityTemplate.valid_from <= date_to,
+                    AvailabilityTemplate.valid_until >= date_from,
+                )
+            )
+        )
+        exceptions = list(
+            db.scalars(
+                select(AvailabilityException).where(
+                    AvailabilityException.practitioner_id.in_(practitioner_ids),
+                    AvailabilityException.location_id == location.id,
+                    or_(AvailabilityException.healthcare_service_id.is_(None), AvailabilityException.healthcare_service_id == service.id),
+                    AvailabilityException.status == "ACTIVE",
+                    AvailabilityException.local_date.between(date_from, date_to),
+                )
+            )
+        )
+        roles = list(
+            db.scalars(
+                select(PractitionerRole).where(
+                    PractitionerRole.practitioner_id.in_(practitioner_ids),
+                    PractitionerRole.status == "ACTIVE",
+                    or_(PractitionerRole.location_id.is_(None), PractitionerRole.location_id == location.id),
+                    or_(PractitionerRole.specialty_id.is_(None), PractitionerRole.specialty_id == service.specialty_id),
+                )
+            )
+        )
+        credentials = list(
+            db.scalars(
+                select(ProfessionalCredential).where(
+                    ProfessionalCredential.practitioner_id.in_(practitioner_ids),
+                    ProfessionalCredential.status == "VALID",
+                    ProfessionalCredential.verified_at.is_not(None),
+                )
+            )
+        )
+        rooms = list(
+            db.scalars(
+                select(Room).where(
+                    Room.location_id == location.id,
+                    Room.status == "ACTIVE",
+                    *(
+                        (Room.room_type == service.required_room_type,)
+                        if service.required_room_type is not None
+                        else ()
+                    ),
+                ).order_by(Room.public_id)
+            )
+        )
+        if not rooms:
+            return []
+        closures = list(
+            db.scalars(
+                select(ClosureDay).where(
+                    ClosureDay.organization_id == organization_id,
+                    ClosureDay.status == "ACTIVE",
+                    ClosureDay.closed_date.between(date_from - timedelta(days=1), date_to + timedelta(days=1)),
+                    or_(ClosureDay.location_id.is_(None), ClosureDay.location_id == location.id),
+                )
+            )
+        )
+        broad_start = datetime.combine(date_from - timedelta(days=1), time.min, zone).astimezone(UTC)
+        broad_end = datetime.combine(date_to + timedelta(days=2), time.min, zone).astimezone(UTC)
+        blocks = list(
+            db.scalars(
+                select(ScheduleBlock).where(
+                    ScheduleBlock.organization_id == organization_id,
+                    ScheduleBlock.status == "ACTIVE",
+                    ScheduleBlock.starts_at < broad_end,
+                    ScheduleBlock.ends_at > broad_start,
+                )
+            )
+        )
+        occupancy_statement = select(ResourceOccupancy).where(
+                    ResourceOccupancy.active.is_(True),
+                    ResourceOccupancy.starts_at < broad_end,
+                    ResourceOccupancy.ends_at > broad_start,
+                )
+        if exclude_appointment_id is not None:
+            occupancy_statement = occupancy_statement.where(
+                or_(ResourceOccupancy.appointment_id.is_(None), ResourceOccupancy.appointment_id != exclude_appointment_id)
+            )
+        occupancies = list(db.scalars(occupancy_statement))
+
+        template_by_practitioner: dict[int, list[AvailabilityTemplate]] = {}
+        exception_by_practitioner: dict[int, list[AvailabilityException]] = {}
+        for row in templates:
+            template_by_practitioner.setdefault(row.practitioner_id, []).append(row)
+        for row in exceptions:
+            exception_by_practitioner.setdefault(row.practitioner_id, []).append(row)
+
+        slots: dict[tuple[datetime, UUID, UUID], ComputedSlot] = {}
+        current_date = date_from
+        while current_date <= date_to:
+            for assignment, practitioner, _staff in assignments:
+                sources: list[tuple[time, time]] = [
+                    (row.local_start, row.local_end)
+                    for row in template_by_practitioner.get(practitioner.id, [])
+                    if row.weekday == current_date.weekday()
+                    and row.valid_from <= current_date <= row.valid_until
+                ]
+                sources.extend(
+                    (row.local_start, row.local_end)
+                    for row in exception_by_practitioner.get(practitioner.id, [])
+                    if row.local_date == current_date and row.kind == "ADD"
+                )
+                for source_start, source_end in sources:
+                    cursor = datetime.combine(current_date, source_start)
+                    local_end = datetime.combine(current_date, source_end)
+                    while cursor < local_end:
+                        for starts_at in valid_local_instants(cursor, timezone_name):
+                            ends_at = starts_at + timedelta(minutes=service.duration_minutes)
+                            occupancy_start = starts_at - timedelta(minutes=service.buffer_before_minutes)
+                            occupancy_end = ends_at + timedelta(minutes=service.buffer_after_minutes)
+                            if starts_at <= now or starts_at > now + self.CORE_HORIZON:
+                                continue
+                            if assignment.valid_from is not None and starts_at < assignment.valid_from:
+                                continue
+                            if assignment.valid_until is not None and starts_at >= assignment.valid_until:
+                                continue
+                            if not self._inside_civil_source(
+                                current_date, source_start, source_end, occupancy_start, occupancy_end, timezone_name
+                            ):
+                                continue
+                            if not self._eligible(
+                                practitioner.id, starts_at, zone, roles, credentials
+                            ):
+                                continue
+                            if self._removed(
+                                practitioner.id, current_date, occupancy_start, occupancy_end,
+                                exception_by_practitioner, timezone_name,
+                            ):
+                                continue
+                            for room in rooms:
+                                if self._closed(
+                                    organization_id, location.id, room.id,
+                                    occupancy_start, occupancy_end, zone, closures,
+                                ):
+                                    continue
+                                if any(
+                                    _overlaps(occupancy_start, occupancy_end, row.starts_at, row.ends_at)
+                                    and (row.practitioner_id == practitioner.id or row.room_id == room.id)
+                                    for row in blocks
+                                ):
+                                    continue
+                                if any(
+                                    _overlaps(occupancy_start, occupancy_end, row.starts_at, row.ends_at)
+                                    and (row.practitioner_id == practitioner.id or row.room_id == room.id)
+                                    for row in occupancies
+                                ):
+                                    continue
+                                slot = ComputedSlot(
+                                    slot_id=_candidate_id(starts_at.isoformat(), practitioner.public_id, room.public_id, service.public_id, location.public_id),
+                                    starts_at=starts_at,
+                                    ends_at=ends_at,
+                                    occupancy_starts_at=occupancy_start,
+                                    occupancy_ends_at=occupancy_end,
+                                    practitioner_public_id=practitioner.public_id,
+                                    room_public_id=room.public_id,
+                                    healthcare_service_public_id=service.public_id,
+                                    location_public_id=location.public_id,
+                                    timezone=timezone_name,
+                                )
+                                slots[(starts_at, practitioner.public_id, room.public_id)] = slot
+                        cursor += self.SLOT_STEP
+            current_date += timedelta(days=1)
+        return [slots[key] for key in sorted(slots)][:limit]
+
+    def first_available(self, *args, **kwargs) -> ComputedSlot | None:
+        kwargs["limit"] = 1
+        slots = self.compute_slots(*args, **kwargs)
+        return slots[0] if slots else None
+
+    def create_template(
+        self,
+        db: DbSession,
+        principal: Principal,
+        *,
+        practitioner_public_id: UUID,
+        location_public_id: UUID,
+        service_public_id: UUID | None,
+        weekday: int,
+        local_start: time,
+        local_end: time,
+        valid_from: date,
+        valid_until: date,
+        request_id: str | None,
+    ) -> AvailabilityTemplate:
+        organization_id = self._scope(principal)
+        now = self.clock.now()
+        with db.begin():
+            practitioner = self._practitioner_in_scope(db, practitioner_public_id, organization_id)
+            location = self._location_in_scope(db, location_public_id, organization_id, principal)
+            service = None
+            if service_public_id is not None:
+                service = db.scalar(select(HealthcareService).where(HealthcareService.public_id == service_public_id, HealthcareService.organization_id == organization_id))
+                if service is None:
+                    raise ResourceNotFoundError()
+            keys = {
+                ("organization", organization_id, "global"),
+                ("practitioner", practitioner.id, "global"),
+                ("location", location.id, "global"),
+            }
+            if service:
+                keys.add(("service", service.id, "global"))
+            self.locks.acquire(db, keys)
+            self._require_active_masters(
+                db,
+                organization_id=organization_id,
+                practitioner_id=practitioner.id,
+                location_id=location.id,
+                service_id=service.id if service else None,
+            )
+            row = AvailabilityTemplate(
+                practitioner_id=practitioner.id,
+                location_id=location.id,
+                healthcare_service_id=service.id if service else None,
+                weekday=weekday,
+                local_start=local_start,
+                local_end=local_end,
+                valid_from=valid_from,
+                valid_until=valid_until,
+                status="ACTIVE",
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(row)
+            db.flush()
+            self._audit(db, principal, "AVAILABILITY_TEMPLATE_CREATED", "AvailabilityTemplate", row.public_id, request_id)
+        return row
+
+    def create_exception(
+        self,
+        db: DbSession,
+        principal: Principal,
+        *,
+        practitioner_public_id: UUID,
+        location_public_id: UUID,
+        service_public_id: UUID | None,
+        local_date: date,
+        local_start: time,
+        local_end: time,
+        kind: str,
+        reason: str,
+        request_id: str | None,
+    ) -> AvailabilityException:
+        organization_id = self._scope(principal)
+        now = self.clock.now()
+        with db.begin():
+            practitioner = self._practitioner_in_scope(db, practitioner_public_id, organization_id)
+            location = self._location_in_scope(db, location_public_id, organization_id, principal)
+            service = None
+            if service_public_id is not None:
+                service = db.scalar(select(HealthcareService).where(HealthcareService.public_id == service_public_id, HealthcareService.organization_id == organization_id))
+                if service is None:
+                    raise ResourceNotFoundError()
+            keys = {
+                ("organization", organization_id, "global"),
+                ("practitioner", practitioner.id, "global"),
+                ("practitioner", practitioner.id, local_date.isoformat()),
+                ("location", location.id, "global"),
+                ("location", location.id, local_date.isoformat()),
+            }
+            if service:
+                keys.add(("service", service.id, "global"))
+            self.locks.acquire(db, keys)
+            self._require_active_masters(
+                db,
+                organization_id=organization_id,
+                practitioner_id=practitioner.id,
+                location_id=location.id,
+                service_id=service.id if service else None,
+            )
+            row = AvailabilityException(
+                practitioner_id=practitioner.id,
+                location_id=location.id,
+                healthcare_service_id=service.id if service else None,
+                local_date=local_date,
+                local_start=local_start,
+                local_end=local_end,
+                kind=kind,
+                reason=reason,
+                status="ACTIVE",
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(row)
+            db.flush()
+            self._audit(db, principal, "AVAILABILITY_EXCEPTION_CREATED", "AvailabilityException", row.public_id, request_id)
+        return row
+
+    def create_closure(
+        self,
+        db: DbSession,
+        principal: Principal,
+        *,
+        location_public_id: UUID | None,
+        room_public_id: UUID | None,
+        closed_date: date,
+        reason: str,
+        request_id: str | None,
+    ) -> ClosureDay:
+        organization_id = self._scope(principal)
+        now = self.clock.now()
+        with db.begin():
+            location = self._location_in_scope(db, location_public_id, organization_id, principal) if location_public_id else None
+            room = None
+            if room_public_id is not None:
+                room = db.scalar(select(Room).join(Location, Location.id == Room.location_id).where(Room.public_id == room_public_id, Location.organization_id == organization_id))
+                if room is None or location is None or room.location_id != location.id:
+                    raise ResourceNotFoundError()
+            keys = {
+                ("organization", organization_id, "global"),
+                ("organization", organization_id, closed_date.isoformat()),
+            }
+            if location:
+                keys.add(("location", location.id, "global"))
+                keys.add(("location", location.id, closed_date.isoformat()))
+            if room:
+                keys.add(("room", room.id, "global"))
+                keys.add(("room", room.id, closed_date.isoformat()))
+            self.locks.acquire(db, keys)
+            self._require_active_masters(
+                db,
+                organization_id=organization_id,
+                location_id=location.id if location else None,
+                room_id=room.id if room else None,
+            )
+            row = ClosureDay(
+                organization_id=organization_id,
+                location_id=location.id if location else None,
+                room_id=room.id if room else None,
+                closed_date=closed_date,
+                reason=reason,
+                status="ACTIVE",
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(row)
+            db.flush()
+            self._audit(db, principal, "CLOSURE_DAY_CREATED", "ClosureDay", row.public_id, request_id)
+        return row
+
+    def create_block(
+        self,
+        db: DbSession,
+        principal: Principal,
+        *,
+        practitioner_public_id: UUID | None,
+        room_public_id: UUID | None,
+        starts_at: datetime,
+        ends_at: datetime,
+        reason: str,
+        timezone_name: str,
+        request_id: str | None,
+    ) -> ScheduleBlock:
+        organization_id = self._scope(principal)
+        if starts_at.tzinfo is None or ends_at.tzinfo is None or starts_at >= ends_at:
+            raise InvalidStateError()
+        now = self.clock.now()
+        zone = ZoneInfo(timezone_name)
+        try:
+            with db.begin():
+                practitioner = self._practitioner_in_scope(db, practitioner_public_id, organization_id) if practitioner_public_id else None
+                room = None
+                if room_public_id:
+                    room = db.scalar(select(Room).join(Location, Location.id == Room.location_id).where(Room.public_id == room_public_id, Location.organization_id == organization_id, Room.status == "ACTIVE"))
+                    if room is None:
+                        raise ResourceNotFoundError()
+                    if principal.location_id is not None and room.location_id != principal.location_id:
+                        raise ResourceNotFoundError()
+                if practitioner is None and room is None:
+                    raise InvalidStateError()
+                keys: set[tuple[object, ...]] = set()
+                if practitioner:
+                    keys |= self.locks.interval_keys("practitioner", practitioner.id, starts_at, ends_at, zone)
+                if room:
+                    keys |= self.locks.interval_keys("room", room.id, starts_at, ends_at, zone)
+                    keys.add(("location", room.location_id, "global"))
+                keys.add(("organization", organization_id, "global"))
+                self.locks.acquire(db, keys)
+                self._require_active_masters(
+                    db,
+                    organization_id=organization_id,
+                    practitioner_id=practitioner.id if practitioner else None,
+                    location_id=room.location_id if room else None,
+                    room_id=room.id if room else None,
+                )
+                row = ScheduleBlock(
+                    organization_id=organization_id,
+                    practitioner_id=practitioner.id if practitioner else None,
+                    room_id=room.id if room else None,
+                    starts_at=starts_at.astimezone(UTC),
+                    ends_at=ends_at.astimezone(UTC),
+                    reason=reason,
+                    status="ACTIVE",
+                    created_at=now,
+                    updated_at=now,
+                )
+                db.add(row)
+                db.flush()
+                self._audit(db, principal, "SCHEDULE_BLOCK_CREATED", "ScheduleBlock", row.public_id, request_id)
+            return row
+        except IntegrityError as exc:
+            constraint = getattr(getattr(getattr(exc, "orig", None), "diag", None), "constraint_name", None)
+            if constraint in {"ex_resource_occupancy_practitioner", "ex_resource_occupancy_room"}:
+                raise SlotAlreadyBookedError() from exc
+            raise
+
+    def _audit(self, db, principal, event_code, target_type, target_public_id, request_id) -> None:
+        self.audit.append(
+            db,
+            event_code=event_code,
+            outcome="SUCCESS",
+            actor_user_id=principal.user_id,
+            actor_session_id=principal.session_id,
+            active_role_code=principal.active_role_code,
+            target_type=target_type,
+            target_public_id=target_public_id,
+            request_id=request_id,
+        )
+
+    @staticmethod
+    def _practitioner_in_scope(db, public_id, organization_id) -> Practitioner:
+        row = db.scalar(
+            select(Practitioner)
+            .join(StaffMember, StaffMember.id == Practitioner.staff_member_id)
+            .where(
+                Practitioner.public_id == public_id,
+                Practitioner.status == "ACTIVE",
+                StaffMember.organization_id == organization_id,
+                StaffMember.status == "ACTIVE",
+            )
+        )
+        if row is None:
+            raise ResourceNotFoundError()
+        return row
+
+    @staticmethod
+    def _require_active_masters(
+        db,
+        *,
+        organization_id,
+        practitioner_id=None,
+        location_id=None,
+        service_id=None,
+        room_id=None,
+    ) -> None:
+        organization = db.get(Organization, organization_id)
+        if organization is None or organization.status != "ACTIVE":
+            raise ResourceNotFoundError()
+        if location_id is not None:
+            location = db.get(Location, location_id)
+            if location is None or location.status != "ACTIVE":
+                raise ResourceNotFoundError()
+        if service_id is not None:
+            service = db.get(HealthcareService, service_id)
+            if service is None or service.status != "ACTIVE":
+                raise ResourceNotFoundError()
+        if room_id is not None:
+            room = db.get(Room, room_id)
+            if room is None or room.status != "ACTIVE":
+                raise ResourceNotFoundError()
+        if practitioner_id is not None:
+            practitioner = db.get(Practitioner, practitioner_id)
+            staff = db.get(StaffMember, practitioner.staff_member_id) if practitioner else None
+            if (
+                practitioner is None
+                or practitioner.status != "ACTIVE"
+                or staff is None
+                or staff.status != "ACTIVE"
+            ):
+                raise ResourceNotFoundError()
+
+    @staticmethod
+    def _location_in_scope(db, public_id, organization_id, principal) -> Location:
+        row = db.scalar(select(Location).where(Location.public_id == public_id, Location.organization_id == organization_id, Location.status == "ACTIVE"))
+        if row is None or (principal.location_id is not None and row.id != principal.location_id):
+            raise ResourceNotFoundError()
+        return row
+
+    @staticmethod
+    def _inside_civil_source(day: date, start: time, end: time, occupancy_start: datetime, occupancy_end: datetime, timezone_name: str) -> bool:
+        starts = valid_local_instants(datetime.combine(day, start), timezone_name)
+        ends = valid_local_instants(datetime.combine(day, end), timezone_name)
+        return any(bound_start <= occupancy_start and occupancy_end <= bound_end for bound_start in starts for bound_end in ends if bound_start < bound_end)
+
+    @staticmethod
+    def _eligible(practitioner_id: int, starts_at: datetime, zone: ZoneInfo, roles, credentials) -> bool:
+        has_role = any(
+            row.practitioner_id == practitioner_id
+            and (row.valid_from is None or row.valid_from <= starts_at)
+            and (row.valid_until is None or starts_at < row.valid_until)
+            for row in roles
+        )
+        local_day = starts_at.astimezone(zone).date()
+        has_credential = any(
+            row.practitioner_id == practitioner_id
+            and row.valid_from <= local_day <= row.valid_until
+            for row in credentials
+        )
+        return has_role and has_credential
+
+    @staticmethod
+    def _removed(practitioner_id: int, day: date, start: datetime, end: datetime, by_practitioner, timezone_name: str) -> bool:
+        for row in by_practitioner.get(practitioner_id, []):
+            if row.local_date != day or row.kind != "REMOVE":
+                continue
+            remove_starts = valid_local_instants(datetime.combine(day, row.local_start), timezone_name)
+            remove_ends = valid_local_instants(datetime.combine(day, row.local_end), timezone_name)
+            if any(_overlaps(start, end, a, b) for a in remove_starts for b in remove_ends if a < b):
+                return True
+        return False
+
+    @staticmethod
+    def _closed(organization_id: int, location_id: int, room_id: int, start: datetime, end: datetime, zone: ZoneInfo, closures) -> bool:
+        first = start.astimezone(zone).date()
+        last = (end - timedelta(microseconds=1)).astimezone(zone).date()
+        return any(
+            first <= row.closed_date <= last
+            and row.organization_id == organization_id
+            and (row.location_id is None or row.location_id == location_id)
+            and (row.room_id is None or row.room_id == room_id)
+            for row in closures
+        )

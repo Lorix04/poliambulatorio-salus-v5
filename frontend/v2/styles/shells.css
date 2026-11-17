@@ -1,0 +1,182 @@
+/* F38 — Global application shell. Authentication-specific fidelity lives in authentication.css. */
+.app-shell{min-height:100dvh;background:var(--salus-page-bg);color:var(--salus-text)}
+.app-header{position:sticky;z-index:var(--z-header);top:0;height:var(--header-height);display:flex;align-items:center;gap:1.15rem;border-bottom:1px solid var(--salus-border);background:var(--salus-surface-sticky);padding:0 2rem;backdrop-filter:blur(10px)}
+.app-header>.brand{flex:0 0 auto;font-size:2rem}.app-header>.brand .brand__mark{width:2.7rem;height:2.7rem}
+.app-header__context{display:flex;min-width:0;align-items:center;gap:.85rem;margin-right:auto;padding-left:1.2rem;border-left:1px solid var(--salus-border)}
+.app-header__context>.icon{width:1.5rem;height:1.5rem;color:var(--salus-primary)}
+.app-header__context>div{display:grid;min-width:0;gap:.12rem}.app-header__context strong{overflow:hidden;color:var(--salus-strong);font-size:.97rem;text-overflow:ellipsis;white-space:nowrap}.app-header__context .profile-role{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-header__actions{display:flex;flex:0 0 auto;align-items:center;gap:.45rem}.notification-trigger{position:relative}
+.app-header__administration-brand{display:flex;align-items:center;gap:1.15rem;margin-right:auto}.app-header__administration-brand>.brand{font-size:2rem}.app-header__administration-brand>.brand .brand__mark{width:2.7rem;height:2.7rem}.app-header__administration-label{padding-left:1.15rem;border-left:1px solid var(--salus-border);color:var(--salus-heading);font-size:1.22rem;font-weight:var(--font-weight-bold)}
+.staff-layout{display:grid;grid-template-columns:var(--sidebar-width) minmax(0,1fr);min-height:calc(100dvh - var(--header-height))}
+.sidebar{position:sticky;top:var(--header-height);align-self:start;height:calc(100dvh - var(--header-height));display:flex;min-width:0;flex-direction:column;border-right:1px solid var(--salus-border);background:var(--salus-surface);padding:1.25rem .75rem 1rem}
+.sidebar nav{min-width:0}.sidebar__close{display:none}
+.nav-list{display:grid;gap:.3rem;margin:0;padding:0;list-style:none}.nav-link{display:flex;min-height:3rem;align-items:center;gap:.85rem;border-radius:.5rem;padding:.72rem .85rem;color:var(--salus-nav-text);font-weight:var(--font-weight-medium);text-decoration:none;transition:background var(--motion-fast),color var(--motion-fast),box-shadow var(--motion-fast)}.nav-link>.icon{width:1.22rem;height:1.22rem;color:currentColor}.nav-link:hover{background:var(--salus-nav-hover)}.nav-link[aria-current=page]{background:var(--salus-light);color:var(--salus-primary-strong);box-shadow:inset .22rem 0 0 var(--salus-primary)}
+.sidebar__help{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:.75rem;margin-top:auto;border-top:1px solid var(--salus-border);padding:1rem .55rem .25rem;color:var(--salus-secondary);font-size:.82rem}.sidebar__help>.icon{width:1.45rem;height:1.45rem;color:var(--salus-heading)}.sidebar__help strong{display:block;margin-bottom:.15rem;color:var(--salus-heading)}.sidebar__help p{margin:0}
+.sidebar-backdrop{display:none}
+.app-content-column,.patient-content-column{display:flex;min-width:0;min-height:calc(100dvh - var(--header-height));flex-direction:column}.page-main{min-width:0;width:100%;max-width:calc(var(--content-max) + 2*var(--space-6));flex:1;margin:0 auto;padding:2rem}.page-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:var(--space-4);margin-bottom:var(--space-5)}.page-header :is(h1,p){margin-bottom:.35rem}.mobile-menu-button{display:none}
+.app-footer{display:flex;min-height:3.75rem;align-items:center;justify-content:space-between;gap:1rem;border-top:1px solid var(--salus-border);background:rgb(255 255 255 / 76%);padding:.85rem 2rem;color:var(--salus-secondary);font-size:.78rem}.app-footer__legal,.app-footer__links{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}.app-footer__links{justify-content:flex-end}.app-footer a{color:inherit;text-underline-offset:.18em}.app-footer a:hover{color:var(--salus-primary)}
+
+/* Patient shell */
+.patient-header{position:sticky;z-index:var(--z-header);top:0;display:grid;grid-template-columns:minmax(18rem,1fr) auto minmax(18rem,1fr);height:var(--header-height);align-items:center;gap:1rem;border-bottom:1px solid var(--salus-border);background:var(--salus-surface-sticky);padding:0 2.5rem;backdrop-filter:blur(10px)}
+.patient-brand-lockup{display:flex;min-width:0;align-items:center;gap:1rem}.patient-brand-lockup .brand{font-size:2rem}.patient-brand-lockup .brand__mark{width:2.7rem;height:2.7rem}.patient-brand-lockup__tagline{color:var(--salus-secondary);font-size:.88rem;white-space:nowrap}
+.patient-nav{display:flex;align-self:stretch}.patient-nav .nav-list{display:flex;align-items:stretch;gap:.8rem}.patient-nav .nav-link{position:relative;min-height:100%;border-radius:0;padding-inline:.85rem;color:var(--salus-nav-text);font-size:.98rem;font-weight:var(--font-weight-medium);box-shadow:none}.patient-nav .nav-link>.icon{display:none}.patient-nav .nav-link:hover{background:transparent;color:var(--salus-primary)}.patient-nav .nav-link[aria-current=page]{background:transparent;color:var(--salus-primary-strong);font-weight:var(--font-weight-bold);box-shadow:inset 0 -.2rem 0 var(--salus-primary)}
+.patient-header__account{justify-self:end}.patient-header__account .account-menu__button{min-width:0}.patient-main{width:min(var(--content-max),calc(100% - 3rem));flex:1;margin:0 auto;padding:2.6rem 0}.patient-content-column>.app-footer{margin-top:auto}
+
+/* Authentication fallback. F37's authentication.css intentionally overrides these values. */
+.auth-shell{min-height:100vh;display:grid;grid-template-rows:auto 1fr auto;background:var(--salus-auth-shell)}.auth-header,.auth-footer{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);padding:var(--space-5) max(var(--space-5),calc((100vw - 84rem)/2))}.auth-footer{color:var(--salus-secondary);font-size:var(--font-size-body-sm);border-top:1px solid var(--salus-border)}.auth-main{display:grid;place-items:center;padding:var(--space-6) var(--space-4);background:var(--salus-light)}.auth-card{width:min(31rem,100%);border:1px solid var(--salus-border);border-left:.55rem solid var(--salus-primary);border-radius:var(--radius-lg);background:var(--salus-surface);box-shadow:var(--shadow);padding:clamp(1.5rem,5vw,2.8rem)}.auth-card .brand{margin-bottom:var(--space-5)}.auth-card form{display:grid;gap:var(--space-4)}.auth-links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--space-3);margin-top:var(--space-4)}.auth-security{margin-top:var(--space-5);padding-top:var(--space-4);border-top:1px solid var(--salus-border);color:var(--salus-secondary);font-size:var(--font-size-body-sm)}.administration-auth .auth-card{border-left-color:var(--salus-administration-border)}
+
+@media(max-width:63.99rem){
+  .mobile-menu-button{display:inline-grid}.app-header{height:4.25rem;backdrop-filter:none;padding-inline:.8rem;gap:.55rem}.app-header>.brand{font-size:1.55rem}.app-header>.brand .brand__mark{width:2.1rem;height:2.1rem}.app-header__context{display:none}.app-header__administration-brand{gap:.65rem}.app-header__administration-brand>.brand{font-size:1.5rem}.app-header__administration-brand>.brand .brand__mark{width:2.05rem;height:2.05rem}.app-header__administration-label{padding-left:.7rem;font-size:1rem}.app-header__actions{margin-left:auto}
+  .staff-layout{grid-template-columns:1fr}.sidebar{position:fixed;z-index:var(--z-sidebar);top:4.25rem;left:0;width:min(18rem,calc(100% - 3.25rem));height:calc(100dvh - 4.25rem);visibility:hidden;transform:translateX(-105%);box-shadow:var(--shadow-drawer);transition:transform var(--motion-fast),visibility var(--motion-fast)}.sidebar[data-open=true]{visibility:visible;transform:translateX(0);transition-property:transform}.sidebar__close{display:flex;width:100%;align-items:center;justify-content:flex-start;gap:.65rem;margin-bottom:.75rem;border:0;border-radius:.5rem;background:transparent;padding:.65rem .75rem;color:var(--salus-strong);font-weight:var(--font-weight-semibold)}.sidebar-backdrop:not([hidden]){display:block;position:fixed;z-index:var(--z-sidebar-backdrop);inset:4.25rem 0 0;border:0;background:var(--salus-sidebar-overlay)}
+  .app-content-column{min-height:calc(100dvh - 4.25rem)}.page-main{padding:1.5rem 1rem}.app-footer{padding-inline:1rem}
+  .patient-header{grid-template-columns:1fr auto;height:4.25rem;backdrop-filter:none;padding:0 .85rem}.patient-brand-lockup{gap:.55rem}.patient-brand-lockup .brand{font-size:1.55rem}.patient-brand-lockup .brand__mark{width:2.1rem;height:2.1rem}.patient-brand-lockup__tagline{display:none}.patient-header__account{grid-column:2}.patient-nav{position:fixed;z-index:var(--z-header);inset:auto 0 0;height:4.85rem;border-top:1px solid var(--salus-border);background:rgb(255 255 255 / 98%);box-shadow:0 -.35rem 1.2rem rgb(16 35 31 / 7%);overflow:visible}.patient-nav .nav-list{display:grid;width:100%;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}.patient-nav .nav-link{display:grid;min-width:0;min-height:4.85rem;place-items:center;align-content:center;gap:.28rem;padding:.4rem .15rem;color:var(--salus-nav-text);font-size:clamp(.74rem,3.15vw,.82rem);font-weight:var(--font-weight-semibold);line-height:1.05;text-align:center;overflow-wrap:anywhere}.patient-nav .nav-link>.icon{display:block;width:clamp(1.35rem,6vw,1.6rem);height:clamp(1.35rem,6vw,1.6rem);stroke-width:2}.patient-nav .nav-link[aria-current=page]{background:var(--salus-light);box-shadow:inset 0 .2rem 0 var(--salus-primary)}.patient-content-column{min-height:calc(100dvh - 4.25rem);padding-bottom:4.85rem}.patient-main{width:min(100% - 2rem,var(--content-max));padding:1.5rem 0}.patient-content-column .app-footer{display:none}html{scroll-padding-bottom:5.65rem}
+}
+
+@media(max-width:47.99rem){
+  .app-header__administration-label{display:none}.app-header .account-menu__button .app-header__account-copy{display:none}.app-header .account-menu__button{gap:.25rem}.app-header .account-menu__button>.icon{display:none}.app-header .avatar{width:2.15rem;height:2.15rem}.app-footer{display:grid;justify-items:start}.app-footer__links{justify-content:flex-start}
+  .patient-header .account-menu__button .app-header__account-copy{display:block}.patient-header .account-menu__button .profile-name{display:block;max-width:5.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem}.patient-header .account-menu__button>.icon{display:block;width:.9rem;height:.9rem}.patient-header .avatar{width:2rem;height:2rem;font-size:.72rem}
+  .auth-header{padding:var(--space-4)}.auth-header>span{display:none}.auth-footer{display:grid;padding:var(--space-4)}.auth-main{padding:var(--space-4);background:var(--salus-bg)}.auth-card{border-left-width:.35rem;padding:var(--space-5)}
+}
+
+/* F39 fidelity fix 2 — CURRENT mockup variants for appointment detail and profile footer. */
+@media(min-width:64rem){
+  .patient-shell--appointment-detail .patient-header{grid-template-columns:minmax(20rem,1fr) auto minmax(14rem,.7fr)}
+  .patient-shell--appointment-detail .patient-nav .nav-list{gap:.2rem}
+  .patient-shell--appointment-detail .patient-nav .nav-link{display:flex;gap:.6rem;padding-inline:1.05rem}
+  .patient-shell--appointment-detail .patient-nav .nav-link>.icon{display:block;width:1.25rem;height:1.25rem}
+  .patient-shell--appointment-detail .patient-nav .nav-link[aria-current=page]{border-radius:.45rem .45rem 0 0;background:var(--salus-light);box-shadow:inset 0 -.2rem 0 var(--salus-primary)}
+}
+.patient-profile-footer{min-height:4.5rem;padding-inline:3.25rem}
+.patient-profile-footer__brand{display:flex;align-items:center;gap:.85rem}
+.patient-profile-footer__brand strong{color:var(--salus-primary);font-size:1.25rem}
+.patient-profile-footer__brand span:last-child{color:var(--salus-secondary)}
+
+/* F39 fidelity fix 3 — desktop patient-shell proportions from CURRENT mockups. */
+@media(min-width:64rem){
+  .patient-header{padding-inline:3rem}
+  .patient-brand-lockup .brand{font-size:2.15rem}
+  .patient-brand-lockup .brand__mark{width:2.9rem;height:2.9rem}
+  .patient-brand-lockup__tagline{font-size:.92rem}
+  .patient-nav .nav-link{font-size:1rem;padding-inline:1rem}
+  .patient-shell--appointment-detail .patient-brand-lockup__tagline{display:none}
+  .patient-shell--appointment-detail .patient-header{grid-template-columns:minmax(13rem,.82fr) auto minmax(12rem,.65fr)}
+  .patient-shell--appointment-detail .patient-nav .nav-link{gap:.65rem;padding-inline:1.15rem}
+  .patient-shell--appointment-detail .patient-nav .nav-link>.icon{width:1.35rem;height:1.35rem}
+}
+
+/* F39 responsive fix — mobile shell safe-area and no-content-obscuring rules. */
+@media (max-width: 63.99rem) {
+  .patient-nav {
+    height: calc(4.85rem + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .patient-nav .nav-list {
+    height: 4.85rem;
+  }
+  .patient-content-column {
+    padding-bottom: calc(5.85rem + env(safe-area-inset-bottom));
+  }
+  html {
+    scroll-padding-bottom: calc(6.1rem + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 25rem) {
+  .patient-header {
+    padding-inline: .65rem;
+  }
+  .patient-brand-lockup .brand {
+    font-size: 1.4rem;
+  }
+  .patient-brand-lockup .brand__mark {
+    width: 1.9rem;
+    height: 1.9rem;
+  }
+  .patient-header .account-menu__button {
+    gap: .25rem;
+  }
+  .patient-header .account-menu__button .profile-name {
+    max-width: 3.7rem;
+    font-size: .72rem;
+  }
+  .patient-nav .nav-link {
+    gap: .22rem;
+    padding-inline: .08rem;
+    font-size: .72rem;
+  }
+}
+
+/* Keep the four enlarged patient destinations on one line on very narrow phones. */
+@media (max-width: 22rem) {
+  .patient-nav .nav-link {
+    gap: .18rem;
+    font-size: .68rem;
+    letter-spacing: -.015em;
+  }
+}
+
+/* F40 — Reception shell polish. */
+@media(min-width:64rem){
+  .staff-shell--reception .sidebar{padding-top:1.45rem;background:var(--salus-surface)}
+  .staff-shell--reception .nav-link{min-height:3.2rem;font-size:.9rem}
+  .staff-shell--reception .nav-link>.icon{width:1.3rem;height:1.3rem}
+  .staff-shell--reception .sidebar__help{border:1px solid var(--salus-border);border-radius:.65rem;background:rgb(255 255 255 / 80%);padding:.8rem;margin-inline:.1rem;margin-bottom:.3rem}
+  .staff-shell--reception .app-header__context strong{font-size:1rem}
+  .staff-shell--reception .app-header__context .profile-role{font-size:.78rem}
+}
+
+/* F40 Fidelity Fix — Reception shell proportions and navigation detail. */
+@media(min-width:64rem){
+  .staff-shell--reception .app-header{height:5rem;padding-inline:2.25rem}
+  .staff-shell--reception .app-header>.brand{font-size:2.15rem}
+  .staff-shell--reception .app-header>.brand .brand__mark{width:2.9rem;height:2.9rem}
+  .staff-shell--reception .app-header__context{gap:.7rem;padding-left:1.4rem}
+  .staff-shell--reception .app-header__context>.icon{width:1.35rem;height:1.35rem}
+  .staff-shell--reception .staff-layout{min-height:calc(100dvh - 5rem)}
+  .staff-shell--reception .sidebar{top:5rem;height:calc(100dvh - 5rem);overflow:hidden;padding:1.45rem .75rem 1rem}
+  .staff-shell--reception .sidebar::before,.staff-shell--reception .sidebar::after{content:"";position:absolute;z-index:-1;left:-2.2rem;bottom:2.4rem;width:8.5rem;height:14rem;border-radius:70% 30% 62% 38%/45% 55% 45% 55%;background:var(--salus-light);transform:rotate(-20deg);opacity:.85}
+  .staff-shell--reception .sidebar::after{left:2.3rem;bottom:-1.2rem;width:7rem;height:12rem;transform:rotate(20deg);opacity:.7}
+  .staff-shell--reception .nav-link{min-height:3.35rem;padding:.78rem .9rem;font-size:.92rem}
+  .staff-shell--reception .nav-link>.icon{width:1.35rem;height:1.35rem}
+  .staff-shell--reception .sidebar__help{position:relative;z-index:1;background:rgb(255 255 255 / 88%)}
+  .staff-shell--reception .notification-trigger__count{position:absolute;top:-.18rem;right:-.15rem;display:grid;min-width:1.05rem;height:1.05rem;place-items:center;border:2px solid var(--salus-surface);border-radius:var(--radius-pill);background:var(--salus-danger);padding:0 .18rem;color:var(--salus-on-primary);font-size:.58rem;font-weight:var(--font-weight-bold);line-height:1}
+  .staff-shell--reception .notification-trigger__count[hidden]{display:none}
+}
+
+/* F41 — Doctor shell aligned with the clinical mockups. */
+@media(min-width:64rem){
+  .staff-shell--doctor .app-header{height:4.65rem;padding-inline:2.35rem}
+  .staff-shell--doctor .app-header>.brand{font-size:2.15rem}
+  .staff-shell--doctor .app-header>.brand .brand__mark{width:2.85rem;height:2.85rem}
+  .staff-shell--doctor .app-header__context{gap:.7rem;padding-left:1.4rem}
+  .staff-shell--doctor .app-header__context>.icon{width:1.35rem;height:1.35rem}
+  .staff-shell--doctor .app-header__context strong{font-size:1rem}
+  .staff-shell--doctor .staff-layout{min-height:calc(100dvh - 4.65rem)}
+  .staff-shell--doctor .sidebar{top:4.65rem;height:calc(100dvh - 4.65rem);padding:1.25rem .7rem 1rem;background:var(--salus-surface)}
+  .staff-shell--doctor .nav-link{min-height:3.25rem;padding:.72rem .85rem;font-size:.96rem}
+  .staff-shell--doctor .nav-link>.icon{width:1.35rem;height:1.35rem}
+  .staff-shell--doctor .sidebar__help{margin-top:auto;border-top:1px solid var(--salus-border);padding:1rem .65rem .25rem}
+  .staff-shell--doctor .notification-trigger__count{position:absolute;top:-.18rem;right:-.15rem;display:grid;min-width:1.05rem;height:1.05rem;place-items:center;border:2px solid var(--salus-surface);border-radius:var(--radius-pill);background:var(--salus-danger);padding:0 .18rem;color:var(--salus-on-primary);font-size:.58rem;font-weight:var(--font-weight-bold);line-height:1}
+  .staff-shell--doctor .notification-trigger__count[hidden]{display:none}
+}
+.staff-shell--doctor .app-footer{display:none}
+.staff-shell--doctor .app-content-column{min-height:calc(100dvh - var(--header-height))}
+
+/* F43.1 — Patient desktop/tablet header: at the 64rem switch the old
+   three 18rem minimum columns plus navigation exceed the viewport. */
+@media (max-width: 63.99rem) and (prefers-reduced-motion: reduce) {
+  .sidebar, .sidebar * { transition-property: none; }
+}
+
+@media (min-width: 64rem) and (max-width: 80rem) {
+  .patient-header {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, max-content);
+    gap: .5rem;
+    padding-inline: 1.25rem;
+  }
+  .patient-brand-lockup { gap: .5rem; }
+  .patient-brand-lockup__tagline { display: none; }
+  .patient-nav .nav-list { gap: 0; }
+  .patient-nav .nav-link { padding-inline: .55rem; }
+  .patient-header__account { min-width: 0; }
+}

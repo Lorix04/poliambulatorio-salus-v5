@@ -1,0 +1,20 @@
+{
+  "status": "UPDATED",
+  "phase": "F46",
+  "baseline_root": "tests_v2/visual_baselines/f46",
+  "cases": 9,
+  "environment": {
+    "browser": "144.0.7559.96",
+    "browser_executable": "chromium",
+    "playwright": "1.57.0",
+    "python": "3.13.5",
+    "os": "Linux 6.18.44",
+    "machine": "x86_64",
+    "locale": "it-IT",
+    "timezone": "Europe/Rome",
+    "device_scale_factor": 1,
+    "color_scheme": "light",
+    "reduced_motion": "reduce"
+  },
+  "source_digest": "b90fa91b37b5dde59839f3dbe7fbf4086e46643016fa62c03108fae9f77324a7"
+}

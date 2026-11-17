@@ -1,0 +1,34 @@
+[
+  {
+    "test": "dashboard shows mockup sections and only one active navigation item",
+    "status": "PASS"
+  },
+  {
+    "test": "clinical input values are empty and unsupported note is disabled",
+    "status": "PASS"
+  },
+  {
+    "test": "saves four exact mapped observations through encounter API and clears saved inputs",
+    "status": "PASS"
+  },
+  {
+    "test": "rejects incomplete blood pressure without API writes",
+    "status": "PASS"
+  },
+  {
+    "test": "no document overflow at 320, 360, 390, 768, 1024 or 1487 px",
+    "status": "PASS"
+  },
+  {
+    "test": "switching selection loads authorized encounter and patient context",
+    "status": "PASS"
+  },
+  {
+    "test": "partial failure preserves only unsaved values and prevents duplicate re-submission",
+    "status": "PASS"
+  },
+  {
+    "test": "planned encounters are started using server ETag, not local status mutation",
+    "status": "PASS"
+  }
+]

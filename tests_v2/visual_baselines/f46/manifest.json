@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "phase": "F46",
+  "renderer_version": 1,
+  "generated_at": "2026-09-22T14:08:36.356212+00:00",
+  "fixed_now": "2026-09-17T08:30:00+02:00",
+  "source_digest": "b90fa91b37b5dde59839f3dbe7fbf4086e46643016fa62c03108fae9f77324a7",
+  "policy": {
+    "pixel_delta_threshold": 24,
+    "max_diff_ratio": 0.0002,
+    "animations": "disabled",
+    "screenshot_scale": "css",
+    "full_page": false,
+    "baseline_updates_require_acknowledgement": "F46_VISUAL_CHANGE_REVIEWED"
+  },
+  "environment": {
+    "browser": "144.0.7559.96",
+    "browser_executable": "chromium",
+    "playwright": "1.57.0",
+    "python": "3.13.5",
+    "os": "Linux 6.18.44",
+    "machine": "x86_64",
+    "locale": "it-IT",
+    "timezone": "Europe/Rome",
+    "device_scale_factor": 1,
+    "color_scheme": "light",
+    "reduced_motion": "reduce"
+  },
+  "cases": [
+    {
+      "id": "patient-home/desktop",
+      "scenario": "patient-home",
+      "label": "Patient Home",
+      "route": "/app/patient/home",
+      "viewport": {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      },
+      "baseline": "patient-home__desktop-1440x900.png",
+      "sha256": "e290d7c05cdd72e835a18bedb243fbd6a8f7fb8e57e737d905543afe19d74269",
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "id": "patient-home/tablet",
+      "scenario": "patient-home",
+      "label": "Patient Home",
+      "route": "/app/patient/home",
+      "viewport": {
+        "name": "tablet",
+        "width": 768,
+        "height": 1024
+      },
+      "baseline": "patient-home__tablet-768x1024.png",
+      "sha256": "632ae26d4b9721e8bbc4ab2fb33c295661df8340f812b3d69f71425b74781240",
+      "dimensions": [
+        768,
+        1024
+      ]
+    },
+    {
+      "id": "patient-home/mobile",
+      "scenario": "patient-home",
+      "label": "Patient Home",
+      "route": "/app/patient/home",
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      },
+      "baseline": "patient-home__mobile-390x844.png",
+      "sha256": "bc2aea0df9359e8528ad4cbad5c3d109124d9317fb9b25e223d25da987c927a4",
+      "dimensions": [
+        390,
+        844
+      ]
+    },
+    {
+      "id": "reception-agenda/desktop",
+      "scenario": "reception-agenda",
+      "label": "Reception Agenda",
+      "route": "/app/reception/agenda",
+      "viewport": {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      },
+      "baseline": "reception-agenda__desktop-1440x900.png",
+      "sha256": "06742a573e8bcb2c3c2ae42e54ddc4e208f3819bae2571a23ae097b825038f11",
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "id": "reception-agenda/tablet",
+      "scenario": "reception-agenda",
+      "label": "Reception Agenda",
+      "route": "/app/reception/agenda",
+      "viewport": {
+        "name": "tablet",
+        "width": 768,
+        "height": 1024
+      },
+      "baseline": "reception-agenda__tablet-768x1024.png",
+      "sha256": "ef1f5ab8209d7ed59d30e2a667502b2bcd45fd2184612088c015222022ec31c0",
+      "dimensions": [
+        768,
+        1024
+      ]
+    },
+    {
+      "id": "reception-agenda/mobile",
+      "scenario": "reception-agenda",
+      "label": "Reception Agenda",
+      "route": "/app/reception/agenda",
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      },
+      "baseline": "reception-agenda__mobile-390x844.png",
+      "sha256": "12404531ef5eb322b14c304dd640411cebadc428bafcc922e537fb4ebdb60adc",
+      "dimensions": [
+        390,
+        844
+      ]
+    },
+    {
+      "id": "doctor-encounter/desktop",
+      "scenario": "doctor-encounter",
+      "label": "Doctor Encounter",
+      "route": "/app/doctor/encounters/enc-1",
+      "viewport": {
+        "name": "desktop",
+        "width": 1440,
+        "height": 900
+      },
+      "baseline": "doctor-encounter__desktop-1440x900.png",
+      "sha256": "931103b98bc0e6d1ffd90a75abad51e944b9fa6ee2166e7ba472af11478082f0",
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "id": "doctor-encounter/tablet",
+      "scenario": "doctor-encounter",
+      "label": "Doctor Encounter",
+      "route": "/app/doctor/encounters/enc-1",
+      "viewport": {
+        "name": "tablet",
+        "width": 768,
+        "height": 1024
+      },
+      "baseline": "doctor-encounter__tablet-768x1024.png",
+      "sha256": "11a573d0fde04a11ffab172409ec63b58f9eb1a17b5b963ba00619a0dd41e48e",
+      "dimensions": [
+        768,
+        1024
+      ]
+    },
+    {
+      "id": "doctor-encounter/mobile",
+      "scenario": "doctor-encounter",
+      "label": "Doctor Encounter",
+      "route": "/app/doctor/encounters/enc-1",
+      "viewport": {
+        "name": "mobile",
+        "width": 390,
+        "height": 844
+      },
+      "baseline": "doctor-encounter__mobile-390x844.png",
+      "sha256": "087354223f8a274c8de8143fa7c60cc72b7682ddd2f3046550ff629479b15d6b",
+      "dimensions": [
+        390,
+        844
+      ]
+    }
+  ]
+}

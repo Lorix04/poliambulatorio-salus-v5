@@ -1,0 +1,90 @@
+[
+  {
+    "stem": "06_Nuovo_Paziente",
+    "title": "Nuovo paziente — validazione",
+    "mockup": "Dashboard Salus: Nuovo Paziente.png",
+    "before": "06_Nuovo_Paziente.png",
+    "after": "06_Nuovo_Paziente.png",
+    "comparison": "06_Nuovo_Paziente_HQ.jpg",
+    "sizes": {
+      "mockup": [
+        1487,
+        1058
+      ],
+      "before": [
+        3072,
+        2254
+      ],
+      "after": [
+        3072,
+        2358
+      ]
+    }
+  },
+  {
+    "stem": "09_Dettaglio_Appuntamento",
+    "title": "Dettaglio appuntamento",
+    "mockup": "Dashboard Salus per Visita Cardiologica.png",
+    "before": "09_Dettaglio_Appuntamento.png",
+    "after": "09_Dettaglio_Appuntamento.png",
+    "comparison": "09_Dettaglio_Appuntamento_HQ.jpg",
+    "sizes": {
+      "mockup": [
+        1487,
+        1058
+      ],
+      "before": [
+        3072,
+        2402
+      ],
+      "after": [
+        3072,
+        2142
+      ]
+    }
+  },
+  {
+    "stem": "11_Notifiche_Completa",
+    "title": "Notifiche",
+    "mockup": "Centro Notifiche Salus tra Verde e Teal.png",
+    "before": "11_Notifiche_Completa.png",
+    "after": "11_Notifiche_Completa.png",
+    "comparison": "11_Notifiche_Completa_HQ.jpg",
+    "sizes": {
+      "mockup": [
+        1487,
+        1058
+      ],
+      "before": [
+        3072,
+        2464
+      ],
+      "after": [
+        3072,
+        2138
+      ]
+    }
+  },
+  {
+    "stem": "12_Checkin_Registrato",
+    "title": "Check-in registrato",
+    "mockup": "Dettaglio Visita Cardiologica Salus.png",
+    "before": "12_Checkin_Registrato.png",
+    "after": "12_Checkin_Registrato.png",
+    "comparison": "12_Checkin_Registrato_HQ.jpg",
+    "sizes": {
+      "mockup": [
+        1487,
+        1058
+      ],
+      "before": [
+        3072,
+        2292
+      ],
+      "after": [
+        3072,
+        2192
+      ]
+    }
+  }
+]

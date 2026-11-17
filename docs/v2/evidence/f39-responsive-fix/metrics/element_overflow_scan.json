@@ -1,0 +1,237 @@
+{
+  "412": {
+    "home": {
+      "vw": 412,
+      "scrollWidth": 412,
+      "bad": []
+    },
+    "appointments": {
+      "vw": 412,
+      "scrollWidth": 412,
+      "bad": []
+    },
+    "book": {
+      "vw": 412,
+      "scrollWidth": 412,
+      "bad": []
+    },
+    "reports": {
+      "vw": 412,
+      "scrollWidth": 412,
+      "bad": []
+    },
+    "report": {
+      "vw": 412,
+      "scrollWidth": 412,
+      "bad": []
+    },
+    "profile": {
+      "vw": 412,
+      "scrollWidth": 412,
+      "bad": []
+    },
+    "privacy": {
+      "vw": 412,
+      "scrollWidth": 412,
+      "bad": []
+    },
+    "appointment": {
+      "vw": 412,
+      "scrollWidth": 412,
+      "bad": []
+    },
+    "booking-confirmation": {
+      "vw": 412,
+      "scrollWidth": 412,
+      "bad": []
+    }
+  },
+  "390": {
+    "home": {
+      "vw": 390,
+      "scrollWidth": 390,
+      "bad": []
+    },
+    "appointments": {
+      "vw": 390,
+      "scrollWidth": 390,
+      "bad": []
+    },
+    "book": {
+      "vw": 390,
+      "scrollWidth": 390,
+      "bad": []
+    },
+    "reports": {
+      "vw": 390,
+      "scrollWidth": 390,
+      "bad": []
+    },
+    "report": {
+      "vw": 390,
+      "scrollWidth": 390,
+      "bad": []
+    },
+    "profile": {
+      "vw": 390,
+      "scrollWidth": 390,
+      "bad": []
+    },
+    "privacy": {
+      "vw": 390,
+      "scrollWidth": 390,
+      "bad": []
+    },
+    "appointment": {
+      "vw": 390,
+      "scrollWidth": 390,
+      "bad": []
+    },
+    "booking-confirmation": {
+      "vw": 390,
+      "scrollWidth": 390,
+      "bad": []
+    }
+  },
+  "375": {
+    "home": {
+      "vw": 375,
+      "scrollWidth": 375,
+      "bad": []
+    },
+    "appointments": {
+      "vw": 375,
+      "scrollWidth": 375,
+      "bad": []
+    },
+    "book": {
+      "vw": 375,
+      "scrollWidth": 375,
+      "bad": []
+    },
+    "reports": {
+      "vw": 375,
+      "scrollWidth": 375,
+      "bad": []
+    },
+    "report": {
+      "vw": 375,
+      "scrollWidth": 375,
+      "bad": []
+    },
+    "profile": {
+      "vw": 375,
+      "scrollWidth": 375,
+      "bad": []
+    },
+    "privacy": {
+      "vw": 375,
+      "scrollWidth": 375,
+      "bad": []
+    },
+    "appointment": {
+      "vw": 375,
+      "scrollWidth": 375,
+      "bad": []
+    },
+    "booking-confirmation": {
+      "vw": 375,
+      "scrollWidth": 375,
+      "bad": []
+    }
+  },
+  "360": {
+    "home": {
+      "vw": 360,
+      "scrollWidth": 360,
+      "bad": []
+    },
+    "appointments": {
+      "vw": 360,
+      "scrollWidth": 360,
+      "bad": []
+    },
+    "book": {
+      "vw": 360,
+      "scrollWidth": 360,
+      "bad": []
+    },
+    "reports": {
+      "vw": 360,
+      "scrollWidth": 360,
+      "bad": []
+    },
+    "report": {
+      "vw": 360,
+      "scrollWidth": 360,
+      "bad": []
+    },
+    "profile": {
+      "vw": 360,
+      "scrollWidth": 360,
+      "bad": []
+    },
+    "privacy": {
+      "vw": 360,
+      "scrollWidth": 360,
+      "bad": []
+    },
+    "appointment": {
+      "vw": 360,
+      "scrollWidth": 360,
+      "bad": []
+    },
+    "booking-confirmation": {
+      "vw": 360,
+      "scrollWidth": 360,
+      "bad": []
+    }
+  },
+  "320": {
+    "home": {
+      "vw": 320,
+      "scrollWidth": 320,
+      "bad": []
+    },
+    "appointments": {
+      "vw": 320,
+      "scrollWidth": 320,
+      "bad": []
+    },
+    "book": {
+      "vw": 320,
+      "scrollWidth": 320,
+      "bad": []
+    },
+    "reports": {
+      "vw": 320,
+      "scrollWidth": 320,
+      "bad": []
+    },
+    "report": {
+      "vw": 320,
+      "scrollWidth": 320,
+      "bad": []
+    },
+    "profile": {
+      "vw": 320,
+      "scrollWidth": 320,
+      "bad": []
+    },
+    "privacy": {
+      "vw": 320,
+      "scrollWidth": 320,
+      "bad": []
+    },
+    "appointment": {
+      "vw": 320,
+      "scrollWidth": 320,
+      "bad": []
+    },
+    "booking-confirmation": {
+      "vw": 320,
+      "scrollWidth": 320,
+      "bad": []
+    }
+  }
+}

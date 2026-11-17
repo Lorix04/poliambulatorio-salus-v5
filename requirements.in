@@ -1,0 +1,22 @@
+# Direct application dependencies
+fastapi==0.133.1
+starlette==1.3.1
+uvicorn[standard]==0.34.0
+SQLAlchemy==2.0.36
+pydantic==2.10.4
+pydantic-settings==2.15.0
+python-dotenv==1.2.3
+python-multipart==0.0.32
+psycopg[binary]==3.3.4
+alembic==1.19.1
+tzdata==2026.3
+email-validator==2.2.0
+pwdlib[argon2]==0.3.1
+
+# Security pins for transitive dependencies. See docs/publication/DEPENDENCY_REMEDIATION.md.
+certifi==2026.10.19
+dnspython==2.9.2
+
+# Direct test dependencies
+pytest==9.0.3
+httpx==0.28.1

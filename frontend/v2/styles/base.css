@@ -1,0 +1,37 @@
+*, *::before, *::after { box-sizing: border-box; }
+html { min-width: 0; scroll-padding-top: calc(var(--header-height) + 1rem); -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+body { margin: 0; background: var(--salus-bg); color: var(--salus-text); font-family: var(--font); line-height: var(--line-height-body); }
+body:has(dialog[open]) { overflow: hidden; }
+button, input, select, textarea { font: inherit; }
+button, a, input, select, textarea { touch-action: manipulation; }
+a { color: var(--salus-strong); text-underline-offset: .2em; }
+button, [role="button"] { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .55; }
+h1, h2, h3 { color: var(--salus-heading); line-height: var(--line-height-heading); margin-block: 0 var(--space-3); }
+h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); letter-spacing: -.025em; }
+h2 { font-size: clamp(1.25rem, 3vw, 1.55rem); }
+h3 { font-size: 1.05rem; }
+p { margin-block: 0 var(--space-4); }
+img, svg { max-width: 100%; }
+[hidden] { display: none !important; }
+:focus-visible { outline: var(--focus-width) solid var(--salus-focus); outline-offset: var(--focus-offset); }
+[tabindex="-1"]:focus { outline: none; }
+.skip-link { position: fixed; z-index: var(--z-skip-link); left: 1rem; top: .5rem; transform: translateY(-180%); background: var(--salus-strong); color: var(--salus-on-primary); padding: .75rem 1rem; border-radius: var(--radius-sm); }
+.skip-link:focus { transform: none; }
+.sr-only { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
+.muted { color: var(--salus-secondary); }
+.eyebrow { color: var(--salus-primary); font-size: .78rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.page-intro { color: var(--salus-secondary); font-size: 1.05rem; max-width: 48rem; }
+.boot-state { width: min(32rem, calc(100% - 2rem)); margin: 20vh auto; text-align: center; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+/* F45 user preferences; default Salus colors and layout remain unchanged. */
+:where(a, button, input, select, textarea, [tabindex]) { scroll-margin-block: calc(var(--header-height) + 1rem) calc(var(--touch-target) + 1rem); }
+@media (prefers-contrast: more) {
+  :root :is(.button, .table-wrap, .card, .field input, .field select, .field textarea) { border-color: currentColor; }
+}
+@media (forced-colors: active) {
+  :focus-visible { outline: 2px solid Highlight; outline-offset: var(--focus-offset); }
+  :is([aria-current="page"], [aria-pressed="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is(.button, .icon-button, .badge) { border: 1px solid ButtonText; }
+}

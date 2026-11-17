@@ -1,0 +1,217 @@
+/*
+ * Salus Design System — F35
+ *
+ * Semantic CSS custom properties are the runtime source of truth. Tailwind's
+ * F35 theme adapter maps to these tokens; the browser UI does not depend on
+ * Tailwind being present at runtime.
+ */
+:root {
+  color-scheme: light;
+
+  /* Brand + neutral palette. */
+  --salus-green-700: #0b5146;
+  --salus-green-600: #126b5b;
+  --salus-green-100: #e8f4f1;
+  --salus-canvas: #f5f7f7;
+  --salus-surface: #fff;
+  --salus-border: #dde5e3;
+  --salus-control-border: #9fb7b1;
+  --salus-heading: #10231f;
+  --salus-text: #162521;
+  --salus-text-secondary: #5f6f6a;
+  --salus-text-tertiary: #334743;
+  --salus-nav-text: #30443f;
+  --salus-on-primary: #fff;
+
+  /* Semantic status colors. */
+  --salus-success: #247a52;
+  --salus-warning: #a45a00;
+  --salus-danger: #b42318;
+  --salus-info: #1769aa;
+  --salus-focus: #1769aa;
+
+  /* Semantic surfaces and foregrounds. */
+  --salus-info-surface: #eef6fc;
+  --salus-info-text: #123b59;
+  --salus-success-surface: #eef8f3;
+  --salus-success-text: #164e35;
+  --salus-warning-surface: #fff6e9;
+  --salus-warning-text: #673900;
+  --salus-danger-surface: #fff1f0;
+  --salus-error-neutral-surface: #edf2f5;
+  --salus-error-neutral-text: #244056;
+  --salus-danger-text: #6b1712;
+  --salus-badge-neutral-surface: #edf2f1;
+  --salus-badge-neutral-text: #334743;
+  --salus-badge-success-surface: #e4f4ec;
+  --salus-badge-warning-surface: #fff0dc;
+  --salus-badge-danger-surface: #fdeceb;
+  --salus-badge-info-surface: #e9f3fb;
+  --salus-nav-hover: #f0f6f4;
+  --salus-table-header: #f0f5f4;
+  --salus-notification-unread: #f5faff;
+  --salus-skeleton: #e4ecea;
+  --salus-dashed-border: #adc1bc;
+  --salus-notification-border: #a5b4b0;
+  --salus-auth-shell: #f7faf9;
+  --salus-administration-surface: #f8faf9;
+  --salus-administration-border: #394a46;
+  --salus-surface-sticky: rgb(255 255 255 / 97%);
+  --salus-surface-actions: rgb(255 255 255 / 96%);
+
+  /* Overlay colors. */
+  --salus-overlay-soft: rgb(16 35 31 / 42%);
+  --salus-overlay: rgb(16 35 31 / 55%);
+  --salus-sidebar-overlay: rgb(16 35 31 / 40%);
+
+  /* Typography. */
+  --font: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-size-xs: .78rem;
+  --font-size-sm: .83rem;
+  --font-size-body-sm: .9rem;
+  --font-size-body: 1rem;
+  --font-size-body-lg: 1.05rem;
+  --font-size-lead: 1.15rem;
+  --font-size-title-sm: 1.25rem;
+  --font-size-title-md: 1.55rem;
+  --font-size-title-lg: 2.5rem;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 650;
+  --font-weight-bold: 700;
+  --font-weight-strong: 750;
+  --font-weight-emphasis: 800;
+  --font-weight-heavy: 850;
+  --line-height-body: 1.5;
+  --line-height-heading: 1.18;
+
+  /* 4/8-aligned spacing scale retained from RC2. */
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  /* Shape. */
+  --radius-sm: .5rem;
+  --radius-md: .75rem;
+  --radius-lg: 1rem;
+  --radius-pill: 99rem;
+
+  /* Interaction sizing and focus. */
+  --control-height: 2.75rem;
+  --touch-target: 2.75rem;
+  --focus-width: 3px;
+  --focus-offset: 3px;
+
+  /* Elevation. */
+  --shadow-card: 0 1px 2px rgb(11 81 70 / 3%);
+  --shadow-floating: 0 .5rem 1.8rem rgb(11 81 70 / 8%);
+  --shadow-drawer: -.5rem 0 2rem rgb(16 35 31 / 18%);
+
+  /* Layout. */
+  --header-height: 4.75rem;
+  --sidebar-width: 14.5rem;
+  --content-max: 76rem;
+  --breakpoint-compact: 48rem;
+  --breakpoint-shell: 64rem;
+
+  /* Layering. */
+  --z-clinical-context: 10;
+  --z-header: 20;
+  --z-popover: 30;
+  --z-sidebar-backdrop: 34;
+  --z-sidebar: 35;
+  --z-drawer-backdrop: 40;
+  --z-drawer: 41;
+  --z-skip-link: 1000;
+
+  /* Motion. */
+  --motion-fast: .18s ease;
+  --motion-skeleton: 1.4s ease-in-out;
+
+  /* Backward-compatible semantic aliases used by the RC2 component CSS. */
+  --salus-primary: var(--salus-green-600);
+  --salus-primary-strong: var(--salus-green-700);
+  --salus-primary-surface: var(--salus-green-100);
+  --salus-page-bg: var(--salus-canvas);
+  --salus-card: var(--salus-surface);
+  --salus-strong: var(--salus-primary-strong);
+  --salus-light: var(--salus-primary-surface);
+  --salus-bg: var(--salus-page-bg);
+  --salus-secondary: var(--salus-text-secondary);
+  --shadow: var(--shadow-floating);
+}
+
+/* Administration semantic palette — preserves F47/F48 and Phase 3C colors. */
+:root {
+  --salus-admin-canvas: #f7fbfb;
+  --salus-admin-text: #101f56;
+  --salus-admin-shell-text: #112455;
+  --salus-admin-surface: var(--salus-surface);
+  --salus-admin-sidebar-surface: #fbfefd;
+  --salus-admin-navigation-text: #121f53;
+  --salus-admin-navigation-selected-surface: #e3f3f0;
+  --salus-admin-navigation-selected-text: #006e60;
+  --salus-admin-ink: #0b2052;
+  --salus-admin-muted: #5b6f96;
+  --salus-admin-primary: #007b6e;
+  --salus-admin-primary-hover: #006155;
+  --salus-admin-info-border: #a6d8d1;
+  --salus-admin-soft: #effaf8;
+  --salus-admin-info-text: #4a6588;
+  --salus-admin-symbol-surface: #e3f5f0;
+  --salus-admin-symbol-text: #00796c;
+  --salus-admin-card-border: #d4e3ed;
+  --salus-admin-label: #112454;
+  --salus-admin-control-border: #cbd9e8;
+  --salus-admin-control-text: #152653;
+  --salus-admin-search-icon: #224777;
+  --salus-admin-reset-link: #00796d;
+  --salus-admin-table-border: #d7e5eb;
+  --salus-admin-table-text: #142650;
+  --salus-admin-table-heading-surface: #eef5f7;
+  --salus-admin-table-heading-text: #283d59;
+  --salus-admin-table-cell-border: #e2e9f1;
+  --salus-admin-avatar-surface: #e0f2ef;
+  --salus-admin-avatar-text: #00796f;
+  --salus-admin-email-muted: #62769d;
+  --salus-admin-role-surface: #e9eef5;
+  --salus-admin-role-text: #3e5076;
+  --salus-admin-open-border: #31a395;
+  --salus-admin-open-link: #007d6f;
+  --salus-admin-action-icon: #152f58;
+  --salus-admin-footer-muted: #607593;
+  --salus-admin-pager-icon: #265278;
+  --salus-admin-page-selected-surface: #e5f4f0;
+  --salus-admin-page-selected-text: #007064;
+  --salus-admin-back-link: #00766c;
+  --salus-admin-section-ink: #0f2452;
+  --salus-admin-section-muted: #5d7299;
+  --salus-admin-detail-muted: #5b7198;
+  --salus-admin-profile-note: var(--salus-admin-detail-muted);
+  --salus-admin-summary-border: #cedce8;
+  --salus-admin-summary-icon: #15416b;
+  --salus-admin-warning-border: #f1d0a1;
+  --salus-admin-warning-surface: #fff8ed;
+  --salus-admin-warning-text: #624825;
+  --salus-admin-warning-icon: #b76e04;
+  --salus-admin-danger-text: #c1252f;
+  --salus-admin-danger-border: #d94451;
+  --salus-admin-warning-action-text: #9c610f;
+  --salus-admin-warning-action-border: #d99836;
+  --salus-admin-form-action-border: #e2eaf0;
+  --salus-admin-hint-border: #d6e4ed;
+  --salus-admin-hint-icon: #132b5d;
+  --salus-admin-hint-muted: #5b729a;
+  --salus-admin-success-surface: #effaf7;
+  --salus-admin-success-border: #acd9d0;
+  --salus-admin-success-ink: #087666;
+  --salus-admin-success-text: #345a71;
+  --salus-admin-summary-mobile-border: #dae3e8;
+  --salus-admin-context-ink: #006b60;
+  --salus-admin-context-muted: #657596;
+  --salus-admin-suspended-surface: #fce9e9;
+  --salus-admin-suspended-text: #bc2632;
+}

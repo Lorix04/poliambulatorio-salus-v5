@@ -1,0 +1,104 @@
+name: V2 heavy gate
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+  push:
+    branches: [main, v2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-heavy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-regression:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.11
+        env:
+          POSTGRES_DB: salus_test_heavy
+          POSTGRES_USER: salus_test_owner
+          POSTGRES_PASSWORD: ci-only-owner-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U salus_test_owner -d salus_test_heavy"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      UV_NO_PROGRESS: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      APP_ENV: test
+      DATABASE_URL: postgresql+psycopg://salus_test_owner:ci-only-owner-password@127.0.0.1:5432/salus_test_heavy
+      SALUS_TEST_RUNTIME_DATABASE_URL: postgresql+psycopg://salus_test_app:ci-only-runtime-password@127.0.0.1:5432/salus_test_heavy
+      SALUS_TEST_DATABASE: "1"
+      AUDIT_IP_HMAC_KEY: 1111111111111111111111111111111111111111111111111111111111111111
+      AUTH_THROTTLE_HMAC_KEY: 2222222222222222222222222222222222222222222222222222222222222222
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Python
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: 3.12.13
+      - name: Node
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: 24.15.0
+      - name: uv
+        uses: astral-sh/setup-uv@85856786d1ce8acfbcc2f13a5f3fbd6b938f9f41 # v7.1.2
+        with:
+          version: 0.11.32
+          enable-cache: true
+          cache-dependency-glob: requirements.txt
+      - name: Install and provision
+        run: |
+          uv venv --python 3.12.13 .venv-ci
+          uv pip sync --python .venv-ci/bin/python requirements.txt
+          docker exec -i \
+            -e SALUS_RUNTIME_USER=salus_test_app \
+            -e SALUS_RUNTIME_PASSWORD=ci-only-runtime-password \
+            "${{ job.services.postgres.id }}" \
+            bash -s < infrastructure/postgres/init/01-create-runtime-role.sh
+      - name: Full backend, migration, backup and security regression
+        env:
+          DOCUMENT_STORAGE_ROOT: ${{ runner.temp }}/salus-documents
+          SALUS_CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: .venv-ci/bin/python -m pytest tests_v2 -q --deselect=tests_v2/test_backup_restore.py::test_real_backup_and_isolated_restore_preserve_database_and_document_bytes --deselect=tests_v2/test_backup_restore.py::test_incomplete_restore_cleans_only_owned_target --deselect=tests_v2/test_v1_migration.py::test_mapping_reconciliation_and_rerun_are_deterministic --deselect=tests_v2/test_v1_migration.py::test_hash_and_document_mismatch_fail_closed --deselect=tests_v2/test_v1_migration.py::test_database_failure_rolls_back_entire_import
+      - name: Isolated frontend browser test runtime
+        run: |
+          uv venv --python 3.12.13 .venv-frontend
+          uv pip sync --python .venv-frontend/bin/python requirements.frontend-tests.txt
+          .venv-frontend/bin/python -m playwright install --with-deps chromium
+      - name: Frontend and V1 isolated regressions
+        env:
+          SALUS_PLAYWRIGHT_PYTHON: ${{ github.workspace }}/.venv-frontend/bin/python
+        run: |
+          npm ci --ignore-scripts
+          npm audit
+          npm run build:css
+          git diff --exit-code -- frontend/v2/styles/tailwind.generated.css
+          node --test tests/*.test.js
+          node --test tests_v2/frontend_*.test.mjs
+          .venv-ci/bin/python scripts/run_v1_tests_safely.py --allow-missing-protected-db
+      - name: Reproducibility and contract gates
+        run: |
+          cp requirements.txt "$RUNNER_TEMP/requirements.txt"
+          uv pip compile --universal --python-version 3.12 requirements.in --output-file "$RUNNER_TEMP/requirements.txt"
+          diff -u <(tail -n +3 requirements.txt) <(tail -n +3 "$RUNNER_TEMP/requirements.txt")
+          .venv-ci/bin/python scripts/ci/validate_workflows.py
+          .venv-ci/bin/python scripts/ci/check_repository_safety.py
+          .venv-ci/bin/python scripts/export_v2_openapi.py
+          git diff --exit-code -- docs/v2/openapi-v2.json
+          uvx --from pip-audit==2.9.0 pip-audit -r requirements.txt
+      - name: Docker build and static Compose deployment gate
+        run: |
+          docker build --pull=false -t salus-v2-app:ci -f Dockerfile .
+          docker build --pull=false -t salus-v2-frontend:ci -f Dockerfile.frontend .
+          .venv-ci/bin/python -m pytest tests_v2/test_deployment.py -q

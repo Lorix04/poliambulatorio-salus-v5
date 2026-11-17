@@ -23,13 +23,13 @@
     },
     {
       "path": ".github/workflows/v2-fast.yml",
-      "bytes": 6204,
-      "sha256": "0e2f37fca4b7c3794280997eb2c96c13d352742b60c1bf38a24d53cc3b9dfdc1"
+      "bytes": 6194,
+      "sha256": "094a238e4df7a487ec8d985c1cc1687e11327d94a3c2656fa5236db9626d7696"
     },
     {
       "path": ".github/workflows/v2-heavy.yml",
-      "bytes": 4873,
-      "sha256": "ae6b5f236f268f76aee257dc37027a8826a38964bf0a123a49de17a6cb188e94"
+      "bytes": 4863,
+      "sha256": "0afeb5d02b23e72a1126387a596538b45b5890c3009f2e8d431c9ecf9a013a0d"
     },
     {
       "path": ".github/workflows/v2-release-evidence.yml",

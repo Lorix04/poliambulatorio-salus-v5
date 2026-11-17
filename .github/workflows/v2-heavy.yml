@@ -34,7 +34,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       APP_ENV: test
       DATABASE_URL: postgresql+psycopg://salus_test_owner:ci-only-owner-password@127.0.0.1:5432/salus_test_heavy
-      SALUS_TEST_RUNTIME_DATABASE_URL: postgresql+psycopg://salus_test_app:ci-only-runtime-password@127.0.0.1:5432/salus_test_heavy
+      SALUS_TEST_RUNTIME_DATABASE_URL: postgresql+psycopg://salus_app:ci-only-runtime-password@127.0.0.1:5432/salus_test_heavy
       SALUS_TEST_DATABASE: "1"
       AUDIT_IP_HMAC_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
       AUTH_THROTTLE_HMAC_KEY: "2222222222222222222222222222222222222222222222222222222222222222"
@@ -62,7 +62,7 @@ jobs:
           uv venv --python 3.12.13 .venv-ci
           uv pip sync --python .venv-ci/bin/python requirements.txt
           docker exec -i \
-            -e SALUS_RUNTIME_USER=salus_test_app \
+            -e SALUS_RUNTIME_USER=salus_app \
             -e SALUS_RUNTIME_PASSWORD=ci-only-runtime-password \
             "${{ job.services.postgres.id }}" \
             bash -s < infrastructure/postgres/init/01-create-runtime-role.sh

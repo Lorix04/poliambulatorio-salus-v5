@@ -42,6 +42,12 @@ def validate_workflows(root: Path = ROOT) -> list[Path]:
         if not isinstance(jobs, dict) or not jobs:
             raise WorkflowPolicyError(f"no jobs in {path.name}")
         for job in jobs.values():
+            for scope in (document, job, *job.get("steps", [])):
+                for key, value in scope.get("env", {}).items():
+                    if key in {"AUDIT_IP_HMAC_KEY", "AUTH_THROTTLE_HMAC_KEY"} and (
+                        not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value)
+                    ):
+                        raise WorkflowPolicyError(f"{key} must be a 64-digit hex string in {path.name}")
             for step in job.get("steps", []):
                 action = step.get("uses")
                 if action and not action.startswith("./") and not FULL_SHA.fullmatch(action):

@@ -23,18 +23,18 @@
     },
     {
       "path": ".github/workflows/v2-fast.yml",
-      "bytes": 6196,
-      "sha256": "ccba75f15bc2a836afcf013b80546920102d34044e87e6f62abf995667844fce"
+      "bytes": 6204,
+      "sha256": "0e2f37fca4b7c3794280997eb2c96c13d352742b60c1bf38a24d53cc3b9dfdc1"
     },
     {
       "path": ".github/workflows/v2-heavy.yml",
-      "bytes": 4869,
-      "sha256": "70d1a21136e972fc0679dd900ce07a63a8021ccb0a14a8c8d3cb35791175f21a"
+      "bytes": 4873,
+      "sha256": "ae6b5f236f268f76aee257dc37027a8826a38964bf0a123a49de17a6cb188e94"
     },
     {
       "path": ".github/workflows/v2-release-evidence.yml",
-      "bytes": 2323,
-      "sha256": "a01d3db0c7171e0cbc5c07b3a7c860688c3c864297da0b5ce4e461c6323f0a63"
+      "bytes": 2327,
+      "sha256": "e8f1982916924adcb29b0cb058460f7899da15973bfc7bcdc80eada7e65deeae"
     },
     {
       "path": ".gitignore",
@@ -2443,8 +2443,8 @@
     },
     {
       "path": "scripts/ci/validate_workflows.py",
-      "bytes": 2626,
-      "sha256": "ccfb8aedaf153127f2a6e6d7e5b2923045ccc59e46a5ea7d2ef450cab63f358c"
+      "bytes": 3065,
+      "sha256": "225ce6d6e7ae9cdd7c5b0af48c998956fce15d1db671ac53c426285ada8a4223"
     },
     {
       "path": "scripts/docker-entrypoint.sh",

@@ -35,7 +35,7 @@ def test_browser(browser, origin, zone, scenarios, password):
                 expect(page.get_by_text(f'{got["total"]} eventi trovati', exact=True)).to_be_visible()
                 page.get_by_role("button", name="Esporta JSON", exact=True).click()
                 dialog = page.get_by_role("dialog", name="Esporta eventi audit")
-                dialog.get_by_label(re.compile("Motivo dell")).fill("QA_TIMEZONE")
+                dialog.get_by_label(re.compile("Codice motivo dell")).fill("QA_TIMEZONE")
                 with page.expect_download() as download:
                     with page.expect_response(lambda r: r.url.endswith("/api/v2/audit-exports")) as exported:
                         dialog.get_by_role("button", name="Esporta JSON", exact=True).click()

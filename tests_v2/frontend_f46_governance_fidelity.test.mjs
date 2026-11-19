@@ -6,7 +6,7 @@ const css=await readFile(new URL('../frontend/v2/styles/governance.css', import.
 test('F46 audit: metadata notice lives in header, not beside filters',()=>{
  assert.match(code,/contextNotice\.classList\.add\('gov-audit-context'\)/);
  assert.match(code,/node\.querySelector\('\.page-header'\)\.append\(contextNotice\)/);
- assert.match(code,/mk\('div','gov-audit-top',form,result\)/);
+ assert.match(code,/mk\('div','gov-audit-top',.*filterPanel,result\)/);
  assert.match(css,/\.gov-audit \.(?:gov-filter-grid|page-header)/);
 });
 test('F46 professional credentials: expiry and registration are still present in one section',()=>{

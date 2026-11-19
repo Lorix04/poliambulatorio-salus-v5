@@ -368,3 +368,22 @@
 @media (max-width: 36rem) {
   .gov-availability-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.gov-audit-top > .gov-audit-actions,
+.gov-audit-top > .gov-audit-filters { grid-column: 1 / -1; }
+.gov-audit-actions { display: flex; justify-content: flex-end; }
+.gov-audit-actions .button { min-height: 44px; }
+.gov-audit-filters > summary {
+  min-height: 44px;
+  cursor: pointer;
+  padding: .65rem .85rem;
+}
+.gov-audit-filter-status {
+  margin-inline-start: .65rem;
+  color: var(--salus-secondary);
+  overflow-wrap: anywhere;
+}
+.gov-audit .gov-audit-filters > .gov-filter-card { padding: .65rem .85rem 1rem; }
+@media (max-width: 47.99rem) {
+  .gov-audit-actions { justify-content: flex-start; }
+}

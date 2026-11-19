@@ -1951,7 +1951,7 @@
   .reception-appointment-layout{grid-template-columns:minmax(0,1.65fr) minmax(17rem,.75fr);gap:.85rem}
   .reception-appointment-summary--mockup,.reception-service-card,.reception-admin-state-card,.reception-appointment-patient,.reception-appointment-context,.reception-appointment-actions{padding:1rem 1.05rem}
   .reception-appointment-summary-list{display:grid}.reception-appointment-summary-row{display:grid;grid-template-columns:1.5rem 8.4rem minmax(0,1fr);gap:.6rem;align-items:center;border-top:1px solid var(--salus-border);padding:.68rem .05rem}.reception-appointment-summary-row:first-child{border-top:0}.reception-appointment-summary-row>.icon{color:var(--salus-primary)}.reception-appointment-summary-label{color:var(--salus-secondary)}
-  .reception-service-card__head{display:grid;grid-template-columns:3.4rem minmax(0,1fr) auto;align-items:center;gap:.75rem}.reception-service-card__icon{display:grid;width:3.2rem;height:3.2rem;place-items:center;border-radius:50%;background:var(--salus-light);color:var(--salus-primary)}.reception-service-card__head h2{margin:0;font-size:1.12rem}.reception-service-card__head p{margin:.12rem 0 0;color:var(--salus-secondary)}.reception-service-card__facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem;margin-top:.9rem;border-top:1px solid var(--salus-border);padding-top:.8rem}.reception-service-card__facts>div{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.45rem}.reception-service-card__facts>.icon{color:var(--salus-primary)}
+  .reception-service-card__head{display:grid;grid-template-columns:3.4rem minmax(0,1fr) auto;align-items:center;gap:.75rem}.reception-service-card__icon{display:grid;width:3.2rem;height:3.2rem;place-items:center;border-radius:50%;background:var(--salus-light);color:var(--salus-primary)}.reception-service-card__head h2{margin:0;font-size:1.12rem}.reception-service-card__head p{margin:.12rem 0 0;color:var(--salus-secondary)}.reception-service-card__facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem;margin-top:.9rem;border-top:1px solid var(--salus-border);padding-top:.8rem}.reception-service-card__facts>div{display:grid;grid-template-columns:1.25rem minmax(0,1fr);align-content:start;align-items:start;gap:.2rem .45rem}.reception-service-card__facts .reception-appointment-summary-row>strong{grid-column:2}.reception-service-card__facts>.icon{color:var(--salus-primary)}
   .reception-admin-state-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.65rem;align-items:start;border-top:1px solid var(--salus-border);padding:.7rem 0}.reception-admin-state-row:first-of-type{border-top:0}.reception-admin-state-dot{width:.72rem;height:.72rem;margin-top:.25rem;border-radius:50%;background:var(--salus-primary)}
   .reception-checkin-topfacts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin-bottom:.8rem;border:1px solid var(--salus-border);border-radius:var(--radius-md);background:var(--salus-surface)}.reception-checkin-topfacts>.reception-summary-fact{border-bottom:0}
   .reception-checkin-success{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.75rem;align-items:center;margin-bottom:.8rem;border:1px solid var(--salus-border);border-radius:var(--radius-md);background:var(--salus-success-surface);padding:.9rem 1rem;color:var(--salus-success-text)}.reception-checkin-success__icon{display:grid;width:3rem;height:3rem;place-items:center;border-radius:50%;background:var(--salus-primary);color:var(--salus-on-primary)}.reception-checkin-success h2{margin:0 0 .15rem;font-size:1.18rem}.reception-checkin-success p{margin:0}
@@ -1981,7 +1981,7 @@
   .reception-availability-actions{display:grid;grid-template-columns:1fr}.reception-availability-actions>.button{width:100%}
   .reception-review-summary-row{grid-template-columns:1.4rem minmax(0,1fr)}.reception-review-summary-label,.reception-review-summary-value,.reception-review-modify{grid-column:2}.reception-review-modify{justify-self:start}
   .reception-booking-success{grid-template-columns:1fr}.reception-booking-success__actions{min-width:0}
-  .reception-header-status{display:grid;justify-items:start}.reception-header-status h1{font-size:1.75rem}.reception-appointment-summary-row{grid-template-columns:1.4rem minmax(0,1fr)}.reception-appointment-summary-label,.reception-appointment-summary-row>strong{grid-column:2}.reception-service-card__head{grid-template-columns:3rem minmax(0,1fr)}.reception-service-card__head>.badge{grid-column:1/-1}.reception-service-card__facts{grid-template-columns:1fr}.reception-checkin-topfacts{grid-template-columns:1fr}
+  .reception-header-status{display:grid;justify-items:start}.reception-header-status h1{font-size:1.75rem}.reception-service-card__head{grid-template-columns:3rem minmax(0,1fr)}.reception-service-card__head>.badge{grid-column:1/-1}.reception-service-card__facts{grid-template-columns:1fr}.reception-checkin-topfacts{grid-template-columns:1fr}
   .reception-notification-controls__top,.reception-notification-controls__bottom{display:grid}.reception-notification-search{min-width:0;width:100%}.reception-notification-tabs{display:grid;grid-template-columns:repeat(3,1fr)}.reception-notification-tab{min-width:0}.reception-notification-order{justify-content:space-between}.reception-notification{grid-template-columns:.55rem 2.6rem minmax(0,1fr)}.reception-notification__actions{grid-column:3;justify-content:flex-start;flex-wrap:wrap}
 }
 .reception-slot-row>.reception-slot-select{pointer-events:auto}
@@ -2422,4 +2422,24 @@
   .doctor-encounter-page .doctor-tabs-hint { display:flex; align-items:center; gap:.32rem; margin:0 0 .75rem; color:var(--salus-secondary); font-size:.75rem; line-height:1.4; }
   .doctor-encounter-page .doctor-tabs-hint .icon { width:1rem; height:1rem; flex:none; }
   .doctor-encounter-page .doctor-tabs:focus-visible, .doctor-encounter-page .doctor-tab:focus-visible { outline:2px solid var(--salus-primary); outline-offset:-2px; }
+}
+
+.reception-appointment-summary-row { overflow-wrap: anywhere; }
+@media (max-width: 72rem) {
+  .reception-appointment-summary-row {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, .95fr) minmax(0, 1.2fr);
+    gap: .55rem;
+    align-items: start;
+  }
+}
+
+@media (max-width: 22rem) {
+  .reception-service-card__facts .reception-appointment-summary-row {
+    grid-template-columns: 1.25rem minmax(0, 1fr);
+    row-gap: .2rem;
+  }
+  .reception-service-card__facts .reception-appointment-summary-row > strong {
+    grid-column: 2;
+  }
 }

@@ -97,7 +97,68 @@ export function administrationNewAccount({api,navigate}){
  return node;
 }
 
-export function administrationAssignment({api,id,navigate}){const node=root('assignment');node.append(backLink(`/administration/users/${id}`,'Torna all’account'));const body=loadingState();node.append(body);Promise.all([api.getAdminUser(id),api.getProvisioningOptions()]).then(([result,options])=>{const user=result.payload.data,etag=result.headers.get('ETag');const form=h('form',{className:'admin-card admin-assignment-form'},h('h1',{text:'Cambia assegnazione'}),alertBox('Un account ha un solo ruolo operativo corrente. Modificarlo revoca tutte le sessioni.','warning'),h('p',{text:`Account: ${user.display_name||user.email}`}),selectField('Nuovo ruolo','assignment-role','role_code',true),selectField('Organizzazione','assignment-org','organization_public_id',true),selectField('Sede','assignment-location','location_public_id'),inputField('Motivo','assignment-reason','reason_code'),h('button',{type:'submit',className:'button',text:'Conferma riassegnazione'}));const role=form.querySelector('#assignment-role'),org=form.querySelector('#assignment-org'),loc=form.querySelector('#assignment-location');populate(role,options.roles,r=>r.code,r=>r.display_name);populate(org,options.organizations,r=>r.public_id,r=>r.name);org.onchange=()=>populate(loc,options.locations.filter(r=>r.organization_public_id===org.value),r=>r.public_id,r=>r.name);form.onsubmit=async e=>{e.preventDefault();if(validationSummary(form))return;const submit=form.querySelector('button[type=submit]');setBusy(submit,true);const values=Object.fromEntries(new FormData(form));if(!values.location_public_id)values.location_public_id=null;try{await api.reassignAdminUser(id,values,etag);navigate(`/administration/users/${id}`,{replace:true});}catch(err){form.prepend(alertBox('Riassegnazione non completata.','danger'));setBusy(submit,false);}};body.replaceWith(form);}).catch(err=>body.replaceWith(serviceError(err)));return node;}
+export function administrationAssignment({api, id, navigate}) {
+  const node = root('assignment');
+  const body = h('div');
+  node.append(backLink(`/administration/users/${id}`, 'Torna all’account'), body);
+
+  async function load() {
+    body.replaceChildren(loadingState('Caricamento delle opzioni di assegnazione…'));
+    try {
+      const [result, options] = await Promise.all([api.getAdminUser(id), api.getProvisioningOptions()]);
+      const user = result.payload.data;
+      const etag = result.headers.get('ETag');
+      const roleField = selectField('Nuovo ruolo', 'assignment-role', 'role_code', true);
+      const orgField = selectField('Organizzazione', 'assignment-org', 'organization_public_id', true);
+      const locationField = selectField('Sede', 'assignment-location', 'location_public_id');
+      const role = roleField.querySelector('select');
+      const org = orgField.querySelector('select');
+      const loc = locationField.querySelector('select');
+      const submit = h('button', {type:'submit', className:'button', text:'Conferma riassegnazione'});
+      const form = h('form', {className:'admin-card admin-assignment-form'},
+        h('h1', {text:'Cambia assegnazione'}),
+        alertBox('Un account ha un solo ruolo operativo corrente. Modificarlo revoca tutte le sessioni.', 'warning'),
+        h('p', {text:`Account: ${user.display_name || user.email}`}),
+        roleField, orgField, locationField,
+        inputField('Motivo', 'assignment-reason', 'reason_code'), submit);
+      populate(role, options.roles, row => row.code, row => row.display_name);
+      populate(org, options.organizations, row => row.public_id, row => row.name);
+      function updateLocations() {
+        const rows = options.locations.filter(row => row.organization_public_id === org.value);
+        loc.disabled = rows.length === 0;
+        if (loc.disabled) {
+          loc.replaceChildren(h('option', {value:'', text:org.value
+            ? 'Nessuna sede disponibile'
+            : 'Seleziona prima l’organizzazione'}));
+        } else {
+          populate(loc, rows, row => row.public_id, row => row.name);
+        }
+      }
+      org.onchange = updateLocations;
+      updateLocations();
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (validationSummary(form)) return;
+        setBusy(submit, true);
+        const values = Object.fromEntries(new FormData(form));
+        if (!values.location_public_id) values.location_public_id = null;
+        try {
+          await api.reassignAdminUser(id, values, etag);
+          navigate(`/administration/users/${id}`, {replace:true});
+        } catch {
+          form.prepend(alertBox('Riassegnazione non completata.', 'danger'));
+          setBusy(submit, false);
+        }
+      };
+      body.replaceChildren(form);
+    } catch (error) {
+      body.replaceChildren(serviceError(error, load));
+    }
+  }
+
+  load();
+  return node;
+}
 export function administrationRoles({api}){const node=root('roles');node.append(heading('Ruoli','Catalogo dei ruoli disponibili. Ogni account ha una sola assegnazione operativa corrente.'));const body=loadingState();node.append(body);api.listAdminRoles().then(r=>body.replaceWith(table([{label:'Ruolo',key:'display_name'},{label:'Codice',key:'code'}],r.payload.items))).catch(err=>body.replaceWith(serviceError(err)));return node;}
 export function administrationSessions(){const node=root('sessions');node.append(heading('Sessioni','La gestione delle sessioni è disponibile dal dettaglio di ogni account.'),alertBox('Il backend espone la revoca di tutte le sessioni di un account, non la revoca selettiva.'),link('/administration/users','Apri utenti'));return node;}
 export function administrationSecurity(){const node=root('security');node.append(heading('Sicurezza','Area tecnica separata dalla gestione clinica.'),section('Controlli di sicurezza','shield',null,[summaryList([['Autorizzazioni','Verificate lato server'],['Ruolo corrente','Singola assegnazione'],['Riassegnazione','Revoca tutte le sessioni'],['Dati clinici','Non disponibili in Administration']])]));return node;}

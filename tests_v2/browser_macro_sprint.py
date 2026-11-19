@@ -358,6 +358,7 @@ def group_auditor(test):
     with test.step("D01-auditor-filter-export", auditor):
         test.go(auditor, "/app/auditor/audit")
         expect(auditor.locator("main h1")).to_be_visible()
+        auditor.locator(".gov-audit-filters summary").click()
         button(auditor, "Filtra").click()
         test.go(auditor, "/app/auditor/exports")
         button(auditor, "Esporta JSON").click()

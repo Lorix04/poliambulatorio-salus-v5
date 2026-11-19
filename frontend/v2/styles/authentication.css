@@ -439,3 +439,5 @@
 .auth-shell--recovery .auth-artwork--actions::after {
   content: none;
 }
+
+.auth-card--action .auth-control__action--labeled { min-height: 44px; }

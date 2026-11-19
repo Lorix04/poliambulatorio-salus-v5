@@ -177,7 +177,7 @@ export function accountActionPage({ route, identity }) {
   const form = h("form", { method: "post", novalidate: true, className: "auth-form" });
   let token; let email; let password; let confirmation;
   if (route.name !== "recovery") {
-    token = authField({ label: route.name === "activate" ? "Codice di attivazione" : "Codice ricevuto", id: "action-token", name: "token", autocomplete: "off", required: true, placeholder: "Inserisci il codice di sicurezza", iconName: "key-round" });
+    token = authField({ label: route.name === "activate" ? "Codice di attivazione" : "Codice ricevuto", id: "action-token", name: "token", autocomplete: "off", required: true, placeholder: "Codice di sicurezza", iconName: "key-round" });
     token.field.classList.add("auth-token-field");
     form.append(token.field);
   }
@@ -185,8 +185,8 @@ export function accountActionPage({ route, identity }) {
     email = authField({ label: "E-mail", id: "action-email", name: "email", type: "email", autocomplete: "email", required: true, placeholder: "nome.cognome@example.it", iconName: "mail" });
     form.append(email.field);
   } else {
-    password = passwordField({ id: "action-password", name: "password", label: "Nuova password", autocomplete: "new-password", placeholder: "Inserisci la nuova password", hint: "Usa almeno 15 caratteri. Puoi usare spazi e caratteri Unicode.", showText: true });
-    confirmation = passwordField({ id: "action-password-confirm", name: "password_confirm", label: "Conferma password", autocomplete: "new-password", placeholder: "Conferma la nuova password", showText: true });
+    password = passwordField({ id: "action-password", name: "password", label: "Nuova password", autocomplete: "new-password", placeholder: "Nuova password", hint: "Usa almeno 15 caratteri. Puoi usare spazi e caratteri Unicode.", showText: true });
+    confirmation = passwordField({ id: "action-password-confirm", name: "password_confirm", label: "Conferma password", autocomplete: "new-password", placeholder: "Ripeti la password", showText: true });
     form.append(password.field);
     if (route.name === "reset") form.append(passwordRulesPanel(password.input));
     form.append(confirmation.field);

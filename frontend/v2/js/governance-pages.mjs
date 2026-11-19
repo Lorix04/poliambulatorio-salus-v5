@@ -85,7 +85,7 @@ function exportModal(api, filters, total, trigger){
     h('p',{className:'muted',text:'Il server esporta solo metadati autorizzati in JSON, massimo 1.000 eventi. Il motivo è obbligatorio e viene registrato nel log audit.'}),
     mk('section','gov-export-summary',h('h3',{text:'Riepilogo esportazione'}),richDetail([['file-text','Filtri applicati',Object.entries(filters).filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`).join(' · ')||'Nessuno'],['calendar-days','Eventi trovati',total==null?'Da verificare':total],['file-text','Formato disponibile','JSON · fino a 1.000 eventi']]))
   );
-  const form=h('form',{className:'gov-export-form__fields'},field('Motivo dell’esportazione *',h('input',{name:'reason_code',required:true,pattern:'[A-Z0-9_]{1,64}',maxlength:'64',placeholder:'ES_VERIFICA_ACCESSI','aria-describedby':'gov-export-hint'})),h('small',{id:'gov-export-hint',text:'Usa lettere maiuscole, numeri e underscore (1–64 caratteri).'}));
+  const form=h('form',{className:'gov-export-form__fields'},field('Codice motivo dell’esportazione *',h('input',{name:'reason_code',required:true,pattern:'[A-Z0-9_]{1,64}',maxlength:'64',placeholder:'VERIFICA_ACCESSI','aria-describedby':'gov-export-hint'})),h('small',{id:'gov-export-hint',text:'Inserisci un codice da 1 a 64 caratteri. Usa solo lettere maiuscole, cifre e trattini bassi (es. VERIFICA_ACCESSI).'}));
   const submit=h('button',{className:'button',type:'submit',text:'Esporta JSON'});form.append(mk('div','gov-export-actions',btn('Annulla',()=>d.close()),submit));content.append(form);
   const d=dialog('Esporta eventi audit',content,trigger);
   form.onsubmit=async(event)=>{event.preventDefault();if(!form.reportValidity())return;setBusy(submit,true);try{
@@ -102,12 +102,16 @@ export function auditorRegistry({api}, {exportMode=false}={}){
   const node=main(exportMode?'Esportazioni audit':'Registro audit','Consulta gli eventi di audit e controllo degli accessi. Sono disponibili esclusivamente metadati autorizzati.');
   node.classList.add('gov-audit');
   const start=h('input',{type:'date',name:'from'}),end=h('input',{type:'date',name:'to'});
-  const form=h('form',{className:'card gov-filter-card'},mk('div','gov-filter-grid',field('Dal',start),field('Al',end),field('Evento',select('event_code',[...anyOpt,...['LOGIN_SUCCESS','LOGIN_FAILED','ACCESS_DENIED','AUDIT_QUERY','AUDIT_EXPORT_CREATED','USER_ROLE_ASSIGNED','REPORT_FINALIZED'].map(s=>[s,s.replaceAll('_',' ')])])),field('Esito',select('outcome',[...anyOpt,['SUCCESS','Successo'],['FAILURE','Fallito'],['DENIED','Negato']])),field('Ruolo',select('active_role_code',[...anyOpt,...['PATIENT','RECEPTION','DOCTOR','NURSE','HEALTH_MANAGER','AUDITOR','SYSADMIN'].map(s=>[s,s.replaceAll('_',' ')])]))));
+  const form=h('form',{className:'gov-filter-card'},mk('div','gov-filter-grid',field('Dal',start),field('Al',end),field('Evento',select('event_code',[...anyOpt,...['LOGIN_SUCCESS','LOGIN_FAILED','ACCESS_DENIED','AUDIT_QUERY','AUDIT_EXPORT_CREATED','USER_ROLE_ASSIGNED','REPORT_FINALIZED'].map(s=>[s,s.replaceAll('_',' ')])])),field('Esito',select('outcome',[...anyOpt,['SUCCESS','Successo'],['FAILURE','Fallito'],['DENIED','Negato']])),field('Ruolo',select('active_role_code',[...anyOpt,...['PATIENT','RECEPTION','DOCTOR','NURSE','HEALTH_MANAGER','AUDITOR','SYSADMIN'].map(s=>[s,s.replaceAll('_',' ')])]))));
   const query=input('request_id','Request ID');query.maxLength=128;
   const exportButton=btn('Esporta JSON',(e)=>exportModal(api,filters,lastTotal,e.currentTarget));
   const reset=btn('Azzera filtri',()=>{form.reset();apply();},'gov-reset');
   const search= h('button',{type:'submit',className:'button',text:'Filtra'});
-  form.append(mk('div','gov-filter-toolbar',field('Request ID',query),mk('div','gov-filter-buttons',reset,search,exportButton)));
+  form.append(mk('div','gov-filter-toolbar',field('Request ID',query),mk('div','gov-filter-buttons',reset,search)));
+  const filterStatus = h('span', {className:'gov-audit-filter-status', text:'Nessun filtro attivo'});
+  const filterSummary = h('summary', {}, h('strong', {text:'Filtri'}), filterStatus);
+  const compact = matchMedia('(max-width: 63.99rem)');
+  const filterPanel = h('details', {className:'card gov-audit-filters', open: !compact.matches}, filterSummary, form);
   let filters={},page=1,pageSize=10,lastTotal=null,serial=0;
   function getFilters(){const values=Object.fromEntries(new FormData(form));const from=auditDayBoundary(values.from),to=auditDayBoundary(values.to, 1);if(from&&to&&from>=to)throw Error('Intervallo di date non valido.');const out={};if(from)out.occurred_from=from;if(to)out.occurred_to=to;for(const key of ['event_code','outcome','active_role_code','request_id'])if(values[key]?.trim())out[key]=values[key].trim();return out;}
   const result=card('',loadingState());result.classList.add('gov-audit-results');
@@ -121,14 +125,30 @@ export function auditorRegistry({api}, {exportMode=false}={}){
     const size=title.querySelector('select');size.value=String(pageSize);size.onchange=()=>{pageSize=Number(size.value);page=1;load()};
     resultBody.replaceChildren(title,emptyOrTable(cols,data.items,'Nessun evento'));
   }catch(error){if(current===serial)resultBody.replaceChildren(serviceError(error,load));}};
-  const apply=()=>{try{filters=getFilters();page=1;load()}catch{message(node,'L’intervallo di date non è valido.')}};
+  const apply = () => {
+    try {
+      filters = getFilters();
+      const values = [
+        ['Dal', start.value], ['Al', end.value],
+        ['Evento', filters.event_code && nameOf(auditEvents, filters.event_code)],
+        ['Esito', filters.outcome && form.elements.outcome.selectedOptions[0].textContent],
+        ['Ruolo', filters.active_role_code && nameOf(roleNames, filters.active_role_code)],
+        ['Request ID', filters.request_id],
+      ];
+      filterStatus.textContent = values.filter(([, value]) => value)
+        .map(([label, value]) => `${label}: ${value}`).join(' · ') || 'Nessun filtro attivo';
+      page = 1;
+      load();
+    } catch {
+      message(node, 'L’intervallo di date non è valido.');
+    }
+  };
   form.onsubmit=e=>{e.preventDefault();apply()};
   // Place the metadata-only notice in the page header (as in the selected Audit A mockup).
-  // The filters and results remain normal document-flow sections below the header.
   const contextNotice=info('Vista minimizzata','Il registro audit mostra solo i metadati necessari alle attività di verifica e indagine; non contiene dati clinici.');
   contextNotice.classList.add('gov-audit-context');
   node.querySelector('.page-header').append(contextNotice);
-  node.append(mk('div','gov-audit-top',form,result));
+  node.append(mk('div','gov-audit-top',mk('div','gov-audit-actions',exportButton),filterPanel,result));
   if(exportMode)node.querySelector('.page-header').append(notice('Le esportazioni non sono una cronologia: il server fornisce il file JSON al momento della richiesta.'));
   queueMicrotask(()=>{if(result.isConnected)load()});return node;
 }

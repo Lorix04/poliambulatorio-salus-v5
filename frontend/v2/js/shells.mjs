@@ -91,18 +91,21 @@ function accountMenu(session, logout, { signal, showHeaderRole = true, compactHe
   const name = displayName(session);
   const triggerName = compactHeaderName ? (name.trim().split(/\s+/)[0] || name) : name;
   const role = session.active_role.role_display_name || session.active_role.role_code;
+  const avatarText = initials(name);
+  const visibleLabel = [avatarText, triggerName, showHeaderRole ? role : ""].filter(Boolean).join(" ");
+  const menuLabel = triggerName === name ? "Apri menu account" : `Apri menu account di ${name}`;
   const organization = session.organization?.name;
   const id = `account-menu-${++accountMenuSequence}`;
   const wrapper = h("div", { className: "account-menu" });
   const copy = h("span", { className: "app-header__account-copy" }, h("span", { className: "profile-name", text: triggerName }));
-  if (showHeaderRole) copy.append(h("span", { className: "profile-role", text: role }));
+  if (showHeaderRole) copy.append(" ", h("span", { className: "profile-role", text: role }));
   const button = h("button", {
     className: "account-menu__button",
     type: "button",
     "aria-expanded": "false",
     "aria-controls": id,
-    "aria-label": `Apri menu account di ${name}`,
-  }, h("span", { className: "avatar", text: initials(name) }), copy, icon("chevron-down"));
+    "aria-label": `${visibleLabel} · ${menuLabel}`,
+  }, h("span", { className: "avatar", text: avatarText }), " ", copy, icon("chevron-down"));
   const popover = h("div", { className: "account-menu__popover", id, hidden: true, "aria-label": "Account" },
     h("div", { className: "account-menu__identity" },
       h("span", { className: "avatar avatar--large", text: initials(name) }),

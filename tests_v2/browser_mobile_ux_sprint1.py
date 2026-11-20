@@ -248,8 +248,14 @@ def variants(test, chromium, eid, patient, doctor, reception, nurse):
         test.save(page, f"{name}-{variant}")
 
     responses = {}
+
+    def record_response(response):
+        if response.status == 200:
+            responses[urlsplit(response.url).path] = response
+
     for name, page, path, selector in surfaces:
-        page.on("response", lambda response: responses.update({urlsplit(response.url).path: response}))
+        page.route("**/*", lambda route: route.continue_())
+        page.on("response", record_response)
         page.set_viewport_size({"width": 700, "height": 360})
         test.go(page, path)
         measure(page, name, selector, "landscape")
@@ -303,8 +309,13 @@ def patient_task(test):
     search.fill("Visita dimostrativa")
     choice = choices.get_by_role("button", name="Visita dimostrativa", exact=False)
     choice.tap()
+    expect(search).to_be_hidden()
+    expect(page.locator(".patient-service-selection")).to_contain_text("Visita dimostrativa")
+    button(page, "Cambia prestazione").tap()
+    expect(search).to_be_focused()
     expect(choice).to_have_attribute("aria-pressed", "true")
     expect(search).not_to_have_attribute("aria-invalid", "true")
+    choice.tap()
     page.locator("#booking-location").select_option(cfg["site"])
     page.locator("#booking-date").fill(cfg["empty"])
     primary.tap()
@@ -321,7 +332,10 @@ def patient_task(test):
     button(page, "Modifica ricerca").tap()
     expect(page.locator("#booking-date")).to_be_focused()
     expect(page.locator("#booking-date")).to_have_value(cfg["available"])
+    expect(page.locator(".patient-service-selection")).to_contain_text("Visita dimostrativa")
+    button(page, "Cambia prestazione").tap()
     expect(search).to_have_value("Visita dimostrativa")
+    choice.tap()
     primary.tap()
     first_slot.tap()
     expect(page.get_by_role("heading", name="Conferma la prenotazione")).to_be_focused()

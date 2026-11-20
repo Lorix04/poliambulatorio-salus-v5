@@ -1,0 +1,387 @@
+@font-face {
+  font-family: Manrope;
+  src: url("/assets/fonts/manrope-latin.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: Geist;
+  src: url("/assets/fonts/geist-sans.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:is(.patient-header, .patient-home-page, .patient-book-page,
+    .staff-shell--reception .app-header, .reception-agenda-page, .reception-appointment-page) {
+  --font: Geist, ui-sans-serif, system-ui, sans-serif;
+  --font-display: Manrope, var(--font);
+  --premium-surface: var(--salus-surface);
+  --premium-quiet: var(--salus-green-100);
+  --premium-radius: var(--radius-lg);
+  --premium-gap: clamp(.8rem, 2vw, 1.35rem);
+  font-family: var(--font);
+  font-weight: 400;
+  line-height: 1.5;
+}
+:is(.patient-home-page, .patient-book-page, .reception-agenda-page, .reception-appointment-page) :is(h1, h2, h3) {
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -.025em;
+}
+:is(.patient-home-page, .patient-book-page, .reception-agenda-page, .reception-appointment-page) h1 {
+  font-size: clamp(1.65rem, 3.5vw, 2.55rem);
+}
+:is(.patient-home-page, .patient-book-page, .reception-agenda-page, .reception-appointment-page) :is(.button, .badge, strong, th) {
+  font-weight: 600;
+}
+:is(.patient-home-page, .patient-book-page, .reception-agenda-page, .reception-appointment-page) .card {
+  border-radius: var(--premium-radius);
+  box-shadow: none;
+}
+
+
+/* One navigation tree for all Patient widths. Its height is also the clearance. */
+.patient-shell {
+  --premium-nav-height: 4.25rem;
+  --premium-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (max-width: 63.99rem) {
+  :is(.patient-header, .staff-shell--reception .app-header) {
+    height: calc(3.75rem + env(safe-area-inset-top, 0px));
+    padding-block-start: env(safe-area-inset-top, 0px);
+    background: var(--salus-surface);
+    backdrop-filter: none;
+  }
+  .patient-shell .patient-nav {
+    height: calc(var(--premium-nav-height) + var(--premium-safe-bottom));
+    padding: 0 env(safe-area-inset-right, 0px) var(--premium-safe-bottom) env(safe-area-inset-left, 0px);
+    background: var(--salus-surface);
+    box-shadow: none;
+  }
+  .patient-shell .patient-nav .nav-list {
+    height: var(--premium-nav-height);
+    gap: 0;
+  }
+  .patient-shell .patient-nav .nav-link {
+    min-height: 100%;
+    border-radius: 0;
+    gap: .25rem;
+    padding: .4rem .1rem;
+    font-size: clamp(.7rem, 3vw, .83rem);
+    font-weight: 550;
+  }
+  .patient-shell .patient-nav .nav-link > .icon {
+    width: 1.26rem;
+    height: 1.26rem;
+  }
+  .patient-shell .patient-nav .nav-link[aria-current="page"] {
+    background: var(--salus-green-100);
+    box-shadow: inset 0 2px 0 var(--salus-green-600);
+    color: var(--salus-green-700);
+    font-weight: 650;
+  }
+  .patient-shell .patient-content-column {
+    min-height: calc(100dvh - 3.75rem);
+    padding-bottom: calc(var(--premium-nav-height) + var(--premium-safe-bottom) + 1rem);
+  }
+  .patient-shell .patient-book-page {
+    --booking-nav-clearance: calc(var(--premium-nav-height) + var(--premium-safe-bottom));
+  }
+  html:has(.patient-shell):not(:has(.patient-book-page)) {
+    scroll-padding-block-end: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.patient-home-page .patient-home-content {
+  display: grid;
+  gap: var(--premium-gap);
+}
+.patient-home-page .patient-hero--dashboard {
+  margin: 0;
+  padding: .3rem 0;
+}
+.patient-home-page .patient-hero--dashboard h1 {
+  margin: 0;
+}
+.patient-home-page .patient-home-primary {
+  display: grid;
+  align-content: start;
+  gap: .7rem;
+  min-width: 0;
+}
+.patient-home-page .patient-home-grid {
+  align-items: start;
+}
+.patient-home-page .patient-home-grid--secondary {
+  margin: 0;
+}
+.patient-home-page .patient-visit-card {
+  background: var(--premium-quiet);
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.patient-home-page .patient-visit-card__kicker .eyebrow {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 600;
+  font-size: .86rem;
+}
+.patient-home-page .patient-book-cta {
+  display: flex;
+  justify-content: flex-start;
+  padding: .65rem .9rem;
+  gap: .65rem;
+  min-height: 3rem;
+  color: var(--salus-on-primary);
+  background: var(--salus-green-600);
+}
+.patient-home-page .patient-book-cta:hover {
+  background: var(--salus-green-700);
+}
+.patient-home-page .patient-book-cta > .icon { color: currentColor; }
+.patient-home-page .patient-book-cta .icon:last-child {
+  margin-inline-start: auto;
+}
+.patient-home-page .patient-home-row {
+  padding-block: .6rem;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.patient-book-page :is(.patient-service-editor, .patient-service-selection, .patient-booking-advanced) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.patient-book-page .patient-service-editor {
+  display: grid;
+  gap: .6rem;
+}
+.patient-book-page .patient-service-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem;
+  background: var(--premium-quiet);
+  border-radius: var(--radius-md);
+  padding: .68rem .8rem;
+  overflow-wrap: anywhere;
+}
+.patient-book-page .patient-service-selection strong {
+  display: block;
+}
+.patient-book-page .patient-booking-advanced {
+  position: static !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  overflow: visible !important;
+  clip: auto !important;
+  white-space: normal !important;
+}
+.patient-book-page .patient-booking-advanced > summary {
+  display: list-item;
+  padding: .62rem .25rem;
+  min-height: 44px;
+  color: var(--salus-green-700);
+  cursor: pointer;
+}
+.patient-book-page :is(.patient-service-choice,.patient-confirmation-row__value,.patient-slot-row) {
+  overflow-wrap: anywhere;
+}
+.patient-book-page :is(.patient-booking-form,.patient-slot-card,.patient-confirmation-card) {
+  padding: clamp(.85rem, 2.7vw, 1.55rem);
+}
+.patient-book-page .patient-slot-list {
+  gap: .55rem;
+}
+.patient-book-page .patient-slot-row {
+  font-weight: 550;
+  border-radius: var(--radius-md);
+}
+.patient-book-page .patient-booking-steps :is(strong, span) {
+  font-weight: 600;
+}
+@media (max-width: 63.99rem) {
+  .patient-home-page .patient-home-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--premium-gap);
+  }
+  .patient-home-page .patient-profile-summary {
+    display: none;
+  }
+}
+@media (max-width: 47.99rem) {
+  .patient-book-page .page-header h1 {
+    font-size: clamp(1.58rem, 6.6vw, 1.95rem);
+  }
+  .patient-book-page .patient-slot-row {
+    display: grid;
+    grid-template-columns: minmax(4rem, .47fr) minmax(0, 1fr);
+    align-items: center;
+    gap: .32rem .65rem;
+    padding: .65rem;
+  }
+  .patient-book-page .patient-slot-row__time {
+    grid-row: span 2;
+  }
+  .patient-book-page .patient-slot-row > .button {
+    align-self: center;
+    justify-self: end;
+  }
+}
+
+.reception-appointment-page .reception-appointment-summary {
+  overflow-wrap: anywhere;
+  background: var(--premium-surface);
+}
+.reception-appointment-page .reception-primary-action {
+  display: flex;
+  margin-block-start: var(--space-3);
+}
+.reception-appointment-page .reception-primary-action .button {
+  min-height: 44px;
+}
+.reception-appointment-page .reception-back-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.reception-agenda-page .reception-table--agenda td {
+  overflow-wrap: anywhere;
+}
+.reception-agenda-page .reception-table--agenda td[data-label="Ora"] {
+  font-variant-numeric: tabular-nums;
+}
+.reception-agenda-page .reception-row-actions .button {
+  min-height: 44px;
+}
+
+@media (max-width: 47.99rem) {
+  .reception-agenda-page .reception-agenda-toolbar {
+    display: grid;
+    grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem;
+    gap: .45rem;
+  }
+  .reception-agenda-page .reception-day-button,
+  .reception-agenda-page .reception-today-button,
+  .reception-agenda-page .reception-mobile-filter-toggle {
+    min-height: 44px;
+    min-width: 0;
+  }
+  .reception-agenda-page .reception-today-button {
+    padding-inline: .25rem;
+  }
+  .reception-agenda-page .reception-date-control {
+    min-width: 0;
+    width: auto;
+  }
+  .reception-agenda-page .reception-mobile-filter-toggle {
+    grid-column: 2 / -1;
+    width: 100%;
+  }
+  .reception-agenda-page .reception-table--agenda tbody tr {
+    display: grid;
+    grid-template-columns: 3.2rem minmax(0, 1fr) auto;
+    align-items: start;
+    gap: .26rem .58rem;
+    padding: .75rem;
+    border-radius: var(--premium-radius);
+  }
+  .reception-agenda-page .reception-table--agenda tbody td {
+    display: block;
+    grid-column: 2;
+    padding: 0;
+    width: auto;
+    min-width: 0;
+    border: 0;
+    text-align: start;
+  }
+  .reception-agenda-page .reception-table--agenda td::before {
+    content: none;
+  }
+  .reception-agenda-page .reception-table--agenda tbody td[data-label="Ora"] {
+    white-space: nowrap;
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    color: var(--salus-green-700);
+  }
+  .reception-agenda-page .reception-table--agenda tbody td[data-label="Azioni"] {
+    grid-column: 3;
+    grid-row: 1 / span 3;
+    align-self: center;
+  }
+  .reception-agenda-page .reception-table--agenda tbody :is(td[data-label="Professionista"], td[data-label="Stanza"]) {
+    display: none;
+  }
+  .reception-agenda-page .reception-table--agenda :is(.reception-person--compact, .reception-person__copy) {
+    min-width: 0;
+  }
+  .reception-agenda-page .reception-table--agenda .reception-person--compact > .reception-avatar {
+    display: none;
+  }
+  .reception-agenda-page .reception-table--agenda tbody td[data-label="Paziente"] { grid-column: 2; grid-row: 1; }
+  .reception-agenda-page .reception-table--agenda tbody td[data-label="Prestazione"] {
+    grid-column: 2;
+    grid-row: 2;
+    padding: 0;
+    border: 0;
+  }
+  .reception-agenda-page .reception-table--agenda tbody td[data-label="Stato"] { grid-column: 2; grid-row: 3; }
+  .reception-agenda-page .reception-table--agenda tbody td[data-label="Ora"] strong { font-size: 1rem; }
+  .reception-agenda-page .reception-table--agenda .badge {
+    white-space: normal;
+  }
+  .reception-appointment-page .reception-appointment-summary-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .65rem;
+  }
+  .reception-appointment-page .reception-appointment-summary-list > div {
+    grid-template-columns: 1.1rem minmax(0, 1fr);
+    gap: .18rem .35rem;
+    min-width: 0;
+  }
+  .reception-appointment-page .reception-appointment-summary-list > div > strong {
+    grid-column: 2;
+  }
+  .reception-appointment-page .reception-appointment-summary-list > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .reception-appointment-page .reception-primary-action .button {
+    width: 100%;
+  }
+}
+
+.patient-book-page .patient-booking-help__contact a {
+  margin-inline-start: .4rem;
+}
+.patient-home-page .patient-hero--dashboard h1,
+.patient-book-page .page-header h1,
+.reception-agenda-page .page-header h1,
+.reception-appointment-page .page-header h1 {
+  font-weight: 700;
+}
+
+.patient-home-page .patient-visit-card--hero {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "top" "facts" "actions";
+}
+.patient-home-page .patient-mobile-visit-manage {
+  display: block;
+  grid-area: actions;
+  min-width: 0;
+}
+.patient-home-page .patient-profile-summary {
+  min-height: 0;
+}
+.patient-home-page .patient-visit-card__actions .button {
+  min-width: 0;
+}
+.patient-book-page .patient-booking-help__contact {
+  border-top: 0;
+  padding-top: 0;
+}

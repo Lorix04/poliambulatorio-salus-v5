@@ -64,7 +64,11 @@ def account(test):
                 check(result["violations"] == 0, f"{role} {width}: axe label-content-name-mismatch")
             trigger.focus()
             page.keyboard.press("Enter")
-            action = button(page.locator(".account-menu"), "Esci")
+            account = page.locator(".account-menu")
+            action = button(account, "Esci")
+            if role == "PATIENT":
+                expect(account.get_by_role("link", name="Il mio profilo", exact=True)).to_be_focused()
+                page.keyboard.press("Tab")
             expect(action).to_be_focused()
             expect(trigger).to_have_attribute("aria-expanded", "true")
             if role == "NURSE":

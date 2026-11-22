@@ -20,9 +20,7 @@ def typography(rehearsal):
     cdp.send("DOM.enable")
     cdp.send("CSS.enable")
     document = cdp.send("DOM.getDocument")["root"]["nodeId"]
-    for selector, family in ((".patient-home h1", "Manrope"), (".patient-facts--hero .patient-rich-fact strong", "Geist")):
-        if not page.locator(selector).count():
-            selector = ".patient-home .patient-visit-card"
+    for selector, family in ((".patient-home h1", "Manrope"), (".patient-home-visit__facts time", "Geist")):
         node = cdp.send("DOM.querySelector", {"nodeId": document, "selector": selector})["nodeId"]
         fonts = cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
         print(f"{selector}: {fonts}")
@@ -65,8 +63,8 @@ def shell(rehearsal):
 def patient(rehearsal):
     page = rehearsal.open("PATIENT", 390)
     cfg = rehearsal.config
-    expect(page.get_by_role("link",name="Prenota una visita",exact=True)).to_be_visible()
-    page.get_by_role("link",name="Prenota una visita",exact=True).click()
+    expect(page.get_by_role("link",name="Cerca e prenota una visita",exact=True)).to_be_visible()
+    page.get_by_role("link",name="Cerca e prenota una visita",exact=True).click()
     search = page.get_by_role("searchbox",name="Cerca una prestazione")
     expect(search).to_be_focused()
     page.evaluate("""() => {

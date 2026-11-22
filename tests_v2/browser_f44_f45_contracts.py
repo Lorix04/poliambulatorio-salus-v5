@@ -117,8 +117,9 @@ def case(p,key):
    for w,h in [(320,720),(390,844),(768,1024)]:
     p.set_viewport_size({'width':w,'height':h});p.evaluate("async role=>{const {mountMobile}=await import('/__mobile__.mjs');await mountMobile(role)}",role);expect(p.locator('main')).to_be_visible();expect(p.locator('.service-error')).to_have_count(0)
     if role=='PATIENT':
-     expect(p.get_by_role('link',name='Prenota una visita',exact=True)).to_be_visible()
-     if w<768:expect(p.get_by_text('I tuoi dati sono protetti.',exact=True)).to_be_visible()
+     expect(p.get_by_role('link',name='Cerca e prenota una visita',exact=True)).to_be_visible()
+     expect(p.get_by_role('heading',name='Nessun prossimo appuntamento',exact=True)).to_be_visible()
+     expect(p.get_by_role('button',name='Apri notifiche',exact=True)).to_be_visible()
      nav=p.get_by_role('navigation',name='Portale Paziente');assert nav.get_by_role('link').count()==4
     elif role=='RECEPTION':
      expect(p.locator('a[href="/app/reception/book"]:visible').first).to_be_visible();expect(p.locator('#agenda-date')).to_be_attached();expect(p.locator('td[data-label="Stanza"]')).to_have_text('Stanza demo');expect(p.locator('.reception-table tbody')).to_contain_text('Alba QA')

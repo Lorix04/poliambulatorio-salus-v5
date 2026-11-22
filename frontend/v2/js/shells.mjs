@@ -87,13 +87,13 @@ function shellFooter(kind = "staff") {
   return h("footer", { className: `app-footer app-footer--${kind}` }, legal, meta);
 }
 
-function accountMenu(session, logout, { signal, showHeaderRole = true, compactHeaderName = false } = {}) {
+function accountMenu(session, logout, { signal, showHeaderRole = true, compactHeaderName = false, avatarOnly = false, profileHref } = {}) {
   const name = displayName(session);
   const triggerName = compactHeaderName ? (name.trim().split(/\s+/)[0] || name) : name;
   const role = session.active_role.role_display_name || session.active_role.role_code;
   const avatarText = initials(name);
-  const visibleLabel = [avatarText, triggerName, showHeaderRole ? role : ""].filter(Boolean).join(" ");
-  const menuLabel = triggerName === name ? "Apri menu account" : `Apri menu account di ${name}`;
+  const visibleLabel = avatarOnly ? avatarText : [avatarText, triggerName, showHeaderRole ? role : ""].filter(Boolean).join(" ");
+  const menuLabel = !avatarOnly && triggerName === name ? "Apri menu account" : `Apri menu account di ${name}`;
   const organization = session.organization?.name;
   const id = `account-menu-${++accountMenuSequence}`;
   const wrapper = h("div", { className: "account-menu" });
@@ -105,13 +105,14 @@ function accountMenu(session, logout, { signal, showHeaderRole = true, compactHe
     "aria-expanded": "false",
     "aria-controls": id,
     "aria-label": `${visibleLabel} · ${menuLabel}`,
-  }, h("span", { className: "avatar", text: avatarText }), " ", copy, icon("chevron-down"));
+  }, h("span", { className: "avatar", text: avatarText }), avatarOnly ? null : [" ", copy], icon("chevron-down"));
   const popover = h("div", { className: "account-menu__popover", id, hidden: true, "aria-label": "Account" },
     h("div", { className: "account-menu__identity" },
       h("span", { className: "avatar avatar--large", text: initials(name) }),
       h("div", { className: "account-menu__identity-copy" }, h("strong", { text: name }), h("span", { className: "profile-role", text: role }), organization ? h("span", { className: "profile-role", text: organization }) : null)
     ),
     h("div", { className: "account-menu__actions" },
+      profileHref ? h("a", { className: "account-menu__action", href: profileHref, "data-route": true }, icon("user-round"), h("span", { text: "Il mio profilo" })) : null,
       h("button", { className: "account-menu__action", type: "button", onClick: () => { close(); logout(); } }, icon("log-out"), h("span", { text: "Esci" }))
     )
   );
@@ -162,7 +163,17 @@ function notificationButton(api, { allHref, showCount = false } = {}) {
   const trigger = h("button", { className: "icon-button notification-trigger", type: "button", "aria-label": "Apri notifiche" }, icon("bell"));
   const countBadge = h("span", { className: "notification-trigger__count", hidden: true, "aria-hidden": "true" });
   trigger.append(countBadge);
-  const refreshCount = async () => { if (!showCount) return; try { const result = await api.listNotifications({ state: "UNREAD", page: 1, page_size: 1 }); const unread = Number(result.payload.total ?? result.payload.items?.length ?? 0); countBadge.textContent = unread > 9 ? "9+" : String(unread); countBadge.hidden = unread === 0; } catch { countBadge.hidden = true; } };
+  const refreshCount = async () => {
+    if (!showCount) return;
+    let unread = 0;
+    try {
+      const { payload } = await api.listNotifications({ state: "UNREAD", page: 1, page_size: 1 });
+      unread = Number(payload.total ?? payload.items?.length ?? 0);
+    } catch { /* The inbox remains available for retry. */ }
+    countBadge.textContent = unread > 9 ? "9+" : String(unread);
+    countBadge.hidden = !unread;
+    trigger.setAttribute("aria-label", unread ? `Apri notifiche, ${countBadge.textContent} da leggere` : "Apri notifiche");
+  };
   refreshCount();
   trigger.onclick = async () => {
     const body = h("div", { className: "drawer__body" }, loadingState("Caricamento notifiche…"));
@@ -389,13 +400,19 @@ function patientBrand() {
 }
 
 export function patientShell({ session, store, api, signal, path, logout, content }) {
-  void store;
-  void api;
+  const isHome = path === "/app/patient/home";
   const isAppointmentDetail = /^\/app\/patient\/appointments\/[^/]+$/.test(path);
   const isProfile = path === "/app/patient/profile";
   const nav = h("nav", { className: "patient-nav", "aria-label": "Portale Paziente" }, h("ul", { className: "nav-list" }, ...PATIENT_NAV.map(([href, iconName, label]) => h("li", {}, h("a", { className: "nav-link", href, "data-route": true, "aria-current": patientNavIsCurrent(path, href) ? "page" : undefined }, icon(iconName), h("span", { text: label }))))));
   if (isAppointmentDetail) nav.classList.add("patient-nav--iconic");
-  const header = h("header", { className: "patient-header" }, patientBrand(), nav, h("div", { className: "patient-header__account" }, accountMenu(session, logout, { signal, showHeaderRole: false, compactHeaderName: true })));
+  const header = h("header", { className: `patient-header${isHome ? " patient-header--home" : ""}` }, patientBrand(), nav,
+    h("div", { className: "patient-header__account" },
+      isHome && store.hasCapability("notification.read") ? notificationButton(api, { showCount: true }) : null,
+      accountMenu(session, logout, {
+        signal, showHeaderRole: false, compactHeaderName: true, avatarOnly: isHome,
+        profileHref: isHome ? "/app/patient/profile" : undefined,
+      })
+    ));
   const footer = isProfile
     ? h("footer", { className: "app-footer app-footer--patient patient-profile-footer" },
         h("div", { className: "patient-profile-footer__brand" }, h("strong", { text: "Salus" }), h("span", { "aria-hidden": "true", text: "|" }), h("span", { text: "Sistema informativo sanitario" })),

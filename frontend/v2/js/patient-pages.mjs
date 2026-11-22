@@ -1,10 +1,9 @@
 import { icon } from "./icons.mjs";
 import {
-  alertBox, confirmationDialog, emptyState, formatDate, h, loadingState, pageHeader, serviceError,
+  alertBox, emptyState, formatDate, h, loadingState, pageHeader, serviceError,
   setBusy, statusBadge, summaryList, validationSummary, staleDataAlert,
 } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
-import { patientAppointmentError } from "./scheduling-appointments.mjs";
 
 const ROME_TZ = "Europe/Rome";
 const DATE_TIME = { dateStyle: "long", timeStyle: "short", timeZone: ROME_TZ };
@@ -110,51 +109,43 @@ function iconFacts(rows, className = "patient-facts") {
   return h("div", { className }, ...rows.map(([name, value]) => h("span", {}, icon(name), h("span", { text: value }))));
 }
 
-function patientAppointmentPreview(row, catalog, { compact = false, onCancel } = {}) {
-  if (!row) return emptyState("Nessun prossimo appuntamento", "Puoi prenotare una nuova visita.", routeLink("/app/patient/book", "Prenota una visita", "button"));
+function patientAppointmentPreview(row, catalog) {
+  if (!row) return h("article", { className: "card patient-home-empty" },
+    h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("calendar-days")),
+    h("div", {}, h("h2", { text: "Nessun prossimo appuntamento" }), h("p", { text: "Le prossime visite compariranno qui." }))
+  );
   const practitioner = catalog?.practitionerById?.get(row.practitioner_public_id);
   const location = catalog?.locationById?.get(row.location_public_id);
   const when = appointmentDateParts(row.starts_at);
-  const fact = (iconName, primary, secondary = null) => h("span", { className: "patient-rich-fact" },
-    icon(iconName),
-    h("span", {}, h("strong", { text: primary }), secondary ? h("small", { text: secondary }) : null)
-  );
-  const article = h("article", { className: `card patient-visit-card${compact ? " patient-visit-card--compact" : ""}` },
-    h("div", { className: "patient-visit-card__top" },
-      h("div", { className: "patient-visit-card__heading" },
-        h("span", { className: "patient-visit-card__kicker" }, icon("calendar-days"), h("span", { className: "eyebrow", text: "Prossimo appuntamento" })),
-        h("h2", { text: row.service_name })
-      ),
-      statusBadge(row.status)
+  const fact = (iconName, value) => h("li", {}, icon(iconName), value);
+  return h("article", { className: "card patient-visit-card patient-home-visit" },
+    h("header", { className: "patient-home-visit__header" },
+      h("p", { className: "patient-home-visit__label", text: "Prossimo appuntamento" }),
+      statusBadge(row.status),
+      h("h2", { text: row.service_name })
     ),
-    h("div", { className: "patient-facts patient-facts--hero" },
-      fact("calendar-days", `${when.date}  ·  ${when.time}`),
-      location ? fact("map-pin", location.name, location.address || null) : null,
-      practitioner ? fact("user-round", `Dr. ${practitioner.first_name} ${practitioner.last_name}`, practitioner.specialty || null) : null
+    h("ul", { className: "patient-home-visit__facts", role: "list" },
+      fact("calendar-days", h("time", { datetime: row.starts_at, text: `${when.date} · ${when.time}` })),
+      location ? fact("map-pin", h("span", { text: location.name })) : null,
+      practitioner ? fact("user-round", h("span", { text: `Dr. ${practitioner.first_name} ${practitioner.last_name}` })) : null
     ),
-    h("div", { className: "patient-visit-card__actions" },
-      h("a", { className: "button patient-visit-card__primary", href: `/app/patient/appointments/${row.public_id}`, "data-route": true }, icon("file-text"), h("span", { text: "Dettagli" })),
-      h("a", { className: "button button--secondary", href: `/app/patient/appointments/${row.public_id}`, "data-route": true }, icon("calendar-plus"), h("span", { text: "Sposta" })),
-      onCancel
-        ? h("button", { className: "button button--quiet patient-danger-link", type: "button", onClick: onCancel }, icon("trash"), h("span", { text: "Annulla" }))
-        : h("button", { className: "button button--quiet patient-danger-link patient-danger-link--disabled", type: "button", disabled: true, title: "Annullamento non disponibile per questo appuntamento" }, icon("trash"), h("span", { text: "Annulla" }))
-    )
+    h("a", { className: "patient-home-visit__detail", href: `/app/patient/appointments/${row.public_id}`, "data-route": true },
+      h("span", { text: "Gestisci appuntamento" }), icon("chevron-right"))
   );
-  return article;
 }
 
-export function patientHome({ scheduling, portal, api, store, signal }) {
+export function patientHome({ scheduling, portal, api, signal }) {
   const node = h("main", { className: "patient-main patient-home patient-home-page", id: "main-content", tabindex: "-1" });
   const body = h("div", { className: "patient-home-content" }, loadingState("Preparazione della tua home…"));
   node.append(body);
   const load = async () => {
     try {
       body.replaceChildren(loadingState("Preparazione della tua home…"));
-      const [profile, appointments, reportsResult, notificationsResult] = await Promise.all([
-        portal.loadProfile(), scheduling.listAll(), api.listReports(1), api.listNotifications({ page: 1, page_size: 3 }),
-      ]);
+      const reportsRequest = api.listReports(1).catch(() => null);
+      const [profile, appointments] = await Promise.all([portal.loadProfile(), scheduling.listAll()]);
+      const now = Date.now();
       const nextSummary = appointments
-        .filter((row) => row.status === "BOOKED" && new Date(row.starts_at) >= new Date())
+        .filter((row) => row.status === "BOOKED" && new Date(row.starts_at).getTime() >= now)
         .sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at))[0];
       let next = nextSummary;
       let catalog = null;
@@ -163,98 +154,29 @@ export function patientHome({ scheduling, portal, api, store, signal }) {
         if (detail.status === "fulfilled") next = detail.value;
         if (catalogResult.status === "fulfilled") catalog = catalogResult.value;
       }
-      const reports = (reportsResult.payload.items || []).filter((row) => ["FINAL", "AMENDED", "ENTERED_IN_ERROR"].includes(row.status));
-      const notifications = notificationsResult.payload.items || [];
+      if (signal?.aborted) return;
       const hero = h("header", { className: "patient-hero patient-hero--dashboard" },
         h("h1", { text: `Buongiorno${profile.first_name ? `, ${profile.first_name}` : ""}` }));
-
-      const profileCard = h("article", { className: "card patient-profile-summary" },
-        h("div", { className: "patient-profile-summary__header" },
-          h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("user-round")),
-          h("div", {}, h("h2", { text: "Il tuo profilo" }), h("p", { className: "muted", text: "I tuoi dati sono aggiornati." })),
-          h("span", { className: "badge badge--success" }, icon("circle-check-big"), h("span", { text: "Completo" }))
-        ),
-        h("div", { className: "patient-profile-summary__details" },
-          iconFacts([
-            ["user-round", `${profile.first_name} ${profile.last_name}`],
-            ["calendar-days", formatDate(profile.date_of_birth, { dateStyle: "long", timeZone: ROME_TZ })],
-            ["mail", profile.email],
-            ["phone", profile.phone],
-          ].filter(([, value]) => value), "patient-facts patient-facts--profile")
-        ),
-        h("a", { className: "patient-inline-link patient-profile-summary__link", href: "/app/patient/profile", "data-route": true }, h("span", { text: "Vai al profilo" }), icon("arrow-right"))
+      const book = h("a", { className: "button patient-book-cta", href: "/app/patient/book", "data-route": true },
+        icon("search"), h("span", { text: "Cerca e prenota una visita" }), icon("chevron-right")
       );
+      body.replaceChildren(hero, h("section", { className: "patient-home-primary", "aria-label": "Appuntamenti" },
+        patientAppointmentPreview(next, catalog), book));
 
-      const canManageNext = next?.status === "BOOKED" && store?.hasCapability?.("appointment.create");
-      const visitCard = patientAppointmentPreview(next, catalog, {
-        compact: true,
-        onCancel: canManageNext ? () => confirmationDialog({
-          title: "Annullare l’appuntamento?",
-          message: "L’operazione è definitiva. Potrai effettuare una nuova prenotazione.",
-          confirmLabel: "Annulla appuntamento",
-          danger: true,
-          errorMessage: patientAppointmentError,
-          onConfirm: async () => { await scheduling.cancel("PATIENT_REQUEST"); await load(); },
-        }) : null,
-      });
-      if (next) visitCard.classList.add("patient-visit-card--hero");
-
-      // Keep appointment management next to the current visit.
-      if (next) {
-        const originalActions = visitCard.querySelector(".patient-visit-card__actions");
-        if (originalActions) {
-          const manage = h("details", { className: "patient-mobile-visit-manage" },
-            h("summary", { text: "Gestisci appuntamento" })
-          );
-          const mobileQuery = window.matchMedia("(max-width:47.99rem)");
-          const syncDisclosure = () => { manage.open = !mobileQuery.matches; };
-          manage.append(originalActions);
-          visitCard.append(manage);
-          syncDisclosure();
-          mobileQuery.addEventListener("change", syncDisclosure, { signal });
-        }
-      }
-
-      const quick = next ? h("a", { className: "button patient-book-cta", href: "/app/patient/book", "data-route": true },
-        icon("calendar-plus"), h("span", { text: "Prenota una visita" }), icon("arrow-right")
-      ) : null;
-
-      const reportCard = h("section", { className: "card patient-home-list" },
-        h("div", { className: "card__header patient-home-list__heading" },
-          h("div", { className: "patient-section-title" }, h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("file-text")), h("h2", { text: "Nuovi referti" })),
-          h("a", { className: "patient-inline-link", href: "/app/patient/reports", "data-route": true }, h("span", { text: "Vedi tutti" }), icon("arrow-right"))
-        )
-      );
-      if (reports.length) {
-        const row = reports[0];
-        reportCard.append(h("a", { className: "patient-home-row", href: `/app/patient/reports/${row.public_id}`, "data-route": true },
-          h("span", { className: "patient-round-icon patient-round-icon--document", "aria-hidden": "true" }, icon("file-text")),
-          h("span", { className: "patient-home-row__copy" }, h("strong", { text: reportTitle(row) }), h("span", { text: `Disponibile dal ${formatDate(row.created_at)}` })),
-          h("span", { className: "button button--secondary patient-home-row__action", text: "Apri" })
-        ));
-      } else reportCard.append(h("p", { className: "muted", text: "Nessun nuovo referto." }));
-
-      const notificationCard = h("section", { className: "card patient-home-list" },
-        h("div", { className: "card__header patient-home-list__heading" },
-          h("div", { className: "patient-section-title" }, h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("bell")), h("h2", { text: "Notifiche" }))
-        )
-      );
-      if (!notifications.length) notificationCard.append(h("p", { className: "muted", text: "Nessuna nuova comunicazione." }));
-      for (const row of notifications.slice(0, 2)) notificationCard.append(h("div", { className: `patient-notification-row${row.state === "UNREAD" ? " patient-notification-row--unread" : ""}` },
-        h("span", { className: "patient-notification-row__dot", "aria-hidden": "true" }),
-        h("span", { className: "patient-round-icon patient-round-icon--small", "aria-hidden": "true" }, icon("file-text")),
-        h("div", {}, h("strong", { text: row.title }), row.message ? h("span", { text: row.message }) : null)
-      ));
-      const privacyNote = h("aside", { className: "patient-mobile-privacy-note" },
-        h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("info")),
-        h("p", {}, h("strong", { text: "I tuoi dati sono protetti." }),
-          h("span", { text: " Le informazioni su privacy e accessi sono disponibili nel tuo profilo." }))
-      );
+      const reports = await reportsRequest;
       if (signal?.aborted) return;
-      const primary = h("section", { className: "patient-home-primary", "aria-label": "Appuntamenti" }, visitCard, quick);
-      body.replaceChildren(hero, h("div", { className: "patient-home-grid" }, primary, profileCard),
-        h("div", { className: "patient-home-grid patient-home-grid--secondary" }, reportCard, notificationCard), privacyNote);
-    } catch (error) { body.replaceChildren(serviceError(error, load)); }
+      const report = reports?.payload.items?.find((row) => ["FINAL", "AMENDED", "ENTERED_IN_ERROR"].includes(row.status));
+      if (report) body.append(h("section", { className: "patient-home-recent", "aria-labelledby": "patient-home-recent-title" },
+        h("h2", { id: "patient-home-recent-title", text: "Ultimo referto" }),
+        h("a", { className: "patient-home-row patient-home-recent__link", href: `/app/patient/reports/${report.public_id}`, "data-route": true },
+          h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("file-text")),
+          h("span", { className: "patient-home-recent__copy" }, h("strong", { text: reportTitle(report) }),
+            h("time", { datetime: report.created_at, text: formatDate(report.created_at) })),
+          icon("chevron-right"))
+      ));
+    } catch (error) {
+      if (!signal?.aborted) body.replaceChildren(serviceError(error, load));
+    }
   };
   load();
   return node;

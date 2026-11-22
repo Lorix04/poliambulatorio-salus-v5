@@ -26,6 +26,7 @@ const appointmentLongParts = (value) => {
   const label = new Intl.DateTimeFormat("it-IT", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: ROME_TZ }).format(date);
   return { date: label ? label[0].toLocaleUpperCase("it-IT") + label.slice(1) : label, time: new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit", timeZone: ROME_TZ }).format(date) };
 };
+const normalizeAgendaSearch = (value) => value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("it-IT").trim();
 const money = (amount, currency = "EUR") => { if (amount === null || amount === undefined) return "Non indicato"; const value = new Intl.NumberFormat("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(amount)); return currency === "EUR" ? `€ ${value}` : `${value} ${currency}`; };
 const main = (className, title, intro, actions = []) => h("main", { className, id: "main-content", tabindex: "-1" }, pageHeader(title, intro, actions));
 const routeButton = (href, label, secondary = false) => h("a", { className: `button${secondary ? " button--secondary" : ""}`, href, "data-route": true, text: label });
@@ -55,7 +56,7 @@ function receptionAgendaLoading() {
 }
 
 export function receptionAgenda({ reception, api, store, session, signal }) {
-  const node = main("page-main reception-page reception-agenda-page", "Agenda", "Consulta e gestisci gli appuntamenti della giornata.", [routeButton("/app/reception/book", "Nuova prenotazione")]);
+  const node = main("page-main reception-page reception-agenda-page", "Agenda", "", [routeButton("/app/reception/book", "Nuova prenotazione")]);
   const header = node.querySelector(".page-header");
   // Keep the established desktop title; mobile presents the more descriptive design copy.
   const mobileTitle = h("span", { className: "reception-mobile-title" });
@@ -99,7 +100,16 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
     h("button", { className: "icon-button reception-day-button reception-next-day", type: "button", "aria-label": "Giorno successivo", onClick: () => shiftDate(1) }, icon("arrow-right")),
     h("button", { className: "button button--secondary button--compact reception-today-button", type: "button", text: "Oggi", onClick: () => { dateInput.value = todayInRome(); rememberDay(); refreshDateText(); load(); } })
   );
-  header?.after(form);
+  const searchInput = h("input", {
+    id: "agenda-search", type: "search", placeholder: "Nome o visita",
+    "aria-describedby": "agenda-search-scope", disabled: true,
+  });
+  const tools = h("div", { className: "reception-agenda-find" },
+    h("label", { className: "reception-agenda-search-label", for: searchInput.id, text: "Cerca appuntamenti" }),
+    h("div", { className: "reception-agenda-search" }, icon("search"), searchInput),
+    h("small", { id: "agenda-search-scope", className: "reception-agenda-search-scope",
+      text: "Solo gli appuntamenti autorizzati della giornata." }));
+  header?.after(h("div", { className: "reception-agenda-controls" }, form, tools));
   const filters = h("form", { className: "reception-filter-grid", "aria-label": "Filtri agenda" });
   // Keep the actual filter positions visible while the catalog request is pending.
   // Disabled skeleton choices are replaced by real options before interaction is enabled.
@@ -116,7 +126,7 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
   const results = h("section", { className: "reception-agenda-results", "aria-live": "polite" });
   let filterDialog = null;
   const filterCount = h("span", { className: "reception-filter-count", "aria-hidden": "true", hidden: true });
-  const mobileAgenda = window.matchMedia("(max-width:47.99rem)");
+  const mobileAgenda = window.matchMedia("(max-width:56.25rem)");
   const openFilters = () => {
     if (filterDialog?.isConnected) return;
     const title = h("h2", { id: "reception-agenda-filter-title", text: "Filtri agenda" });
@@ -143,11 +153,12 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
   };
   const mobileFilterToggle = h("button", {
     className: "button button--secondary reception-mobile-filter-toggle", type: "button",
-    "aria-expanded": "false", "aria-haspopup": "dialog", "aria-controls": "reception-agenda-filters",
+    "aria-label": "Filtra appuntamenti", "aria-expanded": "false", "aria-haspopup": "dialog",
+    "aria-controls": "reception-agenda-filters",
     onClick: openFilters,
-  }, icon("settings"), h("span", { text: "Filtra appuntamenti" }), filterCount);
+  }, icon("settings"), h("span", { text: "Filtra" }));
   mobileAgenda.addEventListener("change", () => { if (!mobileAgenda.matches) filterDialog?.close(); }, { signal });
-  form.append(mobileFilterToggle);
+  tools.append(h("div", { className: "reception-filter-trigger" }, mobileFilterToggle, filterCount));
   filters.id = "reception-agenda-filters";
   filters.classList.add("is-collapsed");
   node.append(filters, results);
@@ -174,6 +185,9 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
     });
     filters.querySelectorAll("button").forEach((control) => { control.disabled = true; });
     dateInput.disabled = true;
+    searchInput.value = "";
+    searchInput.disabled = true;
+    mobileFilterToggle.disabled = true;
     form.querySelectorAll("button").forEach((control) => { control.disabled = true; });
     if (filterDialog?.open) filterDialog.close();
     filterCount.hidden = true;
@@ -255,17 +269,38 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
   });
   const render = () => {
     const location = filters.elements.location?.value || ""; const service = filters.elements.service?.value || ""; const practitioner = filters.elements.practitioner?.value || ""; const status = filters.elements.status?.value || "";
+    const query = normalizeAgendaSearch(searchInput.value);
     const activeFilters = [location, service, practitioner, status].filter(Boolean).length;
     filterCount.hidden = !activeFilters;
     filterCount.textContent = String(activeFilters);
     if (activeFilters) mobileFilterToggle.setAttribute("aria-description", `${activeFilters} ${activeFilters === 1 ? "filtro attivo" : "filtri attivi"}`);
     else mobileFilterToggle.removeAttribute("aria-description");
-    const rows = cached.filter((row) => (!location || row.location_public_id === location) && (!service || row.service_public_id === service) && (!practitioner || row.practitioner_public_id === practitioner) && (!status || row.status === status));
-    const table = rows.length ? receptionAgendaTable(rows, catalog) : emptyState("Nessun appuntamento", "Non risultano visite per i filtri selezionati.");
+    const rows = cached.filter((row) => (!location || row.location_public_id === location)
+      && (!service || row.service_public_id === service) && (!practitioner || row.practitioner_public_id === practitioner)
+      && (!status || row.status === status)
+      && (!query || [fullReceptionName(row.patient), row.service_name || ""].some((value) => normalizeAgendaSearch(value).includes(query))));
+    const canCheckIn = store?.hasCapability?.("appointment.check_in") ?? false;
+    const table = rows.length
+      ? receptionAgendaTable(rows, catalog, canCheckIn)
+      : emptyState("Nessun appuntamento", query ? "Prova un altro nome o una prestazione." : "Non risultano visite per i filtri selezionati.");
+    const now = new Date();
+    const upcomingIndex = dateInput.value === dayInRome(now)
+      ? rows.findIndex((row) => row.status === "BOOKED" && Date.parse(row.starts_at) >= now.getTime())
+      : -1;
+    const jumpToUpcoming = upcomingIndex > 0 ? h("button", {
+      className: "button button--quiet reception-next-appointment", type: "button",
+      text: `Prossimo · ${appointmentLongParts(rows[upcomingIndex].starts_at).time}`,
+      "aria-description": "Vai all’appuntamento nella lista",
+      onClick: () => {
+        // Use the row from the current, authorized and filtered result.
+        const link = table.querySelectorAll(".reception-row-actions a")[upcomingIndex];
+        link.focus({ preventScroll: true });
+        link.scrollIntoView({ block: "center" });
+      },
+    }) : null;
     const late = rows.filter((row) => row.late); const noShow = rows.filter((row) => row.status === "NO_SHOW");
     const rail = h("aside", { className: "reception-agenda-rail", dataset: { hasNotices: String(Boolean(late.length || noShow.length)) } },
       h("section", { className: "card reception-highlight-card" }, h("h2", { text: "In evidenza" }), late.length ? h("div", { className: "reception-highlight" }, h("span", { className: "reception-highlight__icon reception-highlight__icon--warning" }, icon("clock")), h("div", {}, h("strong", { text: `${late.length} paziente${late.length > 1 ? "i" : ""} in ritardo` }), h("p", { text: late[0].patient ? fullReceptionName(late[0].patient) : "Verifica il dettaglio appuntamento" }))) : null, noShow.length ? h("div", { className: "reception-highlight" }, h("span", { className: "reception-highlight__icon reception-highlight__icon--danger" }, icon("x")), h("div", {}, h("strong", { text: `${noShow.length} no-show registrato${noShow.length > 1 ? "i" : ""}` }), h("p", { text: noShow[0].patient ? fullReceptionName(noShow[0].patient) : "Assenza registrata" }))) : null, !late.length && !noShow.length ? h("p", { className: "muted", text: "Nessuna criticità amministrativa nella selezione corrente." }) : null),
-      h("section", { className: "reception-guidance-card" }, h("span", { className: "reception-guidance-card__icon" }, icon("calendar-days")), h("h2", { text: "Gestisci al meglio la tua giornata" }), h("p", { text: "Usa i filtri per trovare rapidamente gli appuntamenti e mantenere ordinato il flusso della segreteria." }))
     );
     if (catalogUnavailable) {
       results.replaceChildren(h("div", { className: "reception-catalog-warning", role: "status" },
@@ -274,10 +309,19 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
       ));
     }
     const warning = catalogUnavailable ? results.firstChild : null;
-    results.replaceChildren(h("div", { className: "reception-agenda-layout" }, h("section", { className: "card reception-agenda-table-card" }, h("div", { className: "reception-section-title" }, h("h2", { text: "Appuntamenti della giornata" }), h("span", { className: "muted", text: `${rows.length} ${rows.length === 1 ? "appuntamento" : "appuntamenti"}${late.length ? ` · ${late.length} in attesa` : ""}`  })), table), rail));
+    results.replaceChildren(h("div", { className: "reception-agenda-layout" },
+      h("section", { className: "card reception-agenda-table-card" },
+        h("div", { className: "reception-section-title" },
+          h("h2", { text: "Appuntamenti della giornata" }),
+          h("div", { className: "reception-agenda-overview" },
+            h("span", { className: "muted", text: `${rows.length} ${rows.length === 1 ? "appuntamento" : "appuntamenti"}${late.length ? ` · ${late.length} in attesa` : ""}` }),
+            jumpToUpcoming)),
+        table),
+      rail));
     if (warning) results.prepend(warning);
     if (scopeMismatch && !catalogUnavailable) results.prepend(h("div", { className: "reception-scope-warning", role: "alert" }, alertBox("Le sedi e gli appuntamenti restituiti dal server non sono coerenti. I dati sono stati nascosti per sicurezza; aggiorna la pagina o contatta l’amministratore.", "warning")));
   };
+  searchInput.addEventListener("input", render);
   const retryCatalogs = async () => {
     if (accessInvalidated) return;
     const current = ++generation;
@@ -294,6 +338,7 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
       // projection while asking the authorized endpoint to revalidate every row.
       cached = [];
       scopeMismatch = false;
+      searchInput.disabled = true;
       results.replaceChildren(receptionAgendaLoading());
       const authorizedRows = await agendaRows(day);
       if (!stillCurrent(current, context) || day !== dateInput.value) return;
@@ -320,6 +365,7 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
       }
     }
     rebuildFilters();
+    searchInput.disabled = false;
     render();
   };
   const load = async () => {
@@ -331,6 +377,7 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
     // Old-day and old-context appointments must not survive a new load/error.
     cached = [];
     scopeMismatch = false;
+    searchInput.disabled = true;
     results.replaceChildren(receptionAgendaLoading());
     try {
       const [agendaResult, catalogResult] = await Promise.allSettled([
@@ -345,6 +392,7 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
       // A disagreeing catalog is a reason to conceal rows, never to grant access.
       cached = catalogUnavailable ? agendaResult.value : reconcile(agendaResult.value, catalog);
       rebuildFilters();
+      searchInput.disabled = false;
       render();
     } catch (error) {
       if (stillCurrent(current, context)) {
@@ -365,13 +413,14 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
 
 function fullReceptionName(patient) { return [patient?.first_name, patient?.last_name].filter(Boolean).join(" ") || "Paziente"; }
 function receptionAge(dob) { if (!dob) return null; const b = new Date(`${dob}T12:00:00`), n = new Date(); let y = n.getFullYear()-b.getFullYear(); if (n.getMonth()<b.getMonth() || (n.getMonth()===b.getMonth() && n.getDate()<b.getDate())) y-=1; return y > 0 ? `${y} anni` : null; }
-function receptionAgendaTable(rows, catalog) {
+function receptionAgendaTable(rows, catalog, canCheckIn) {
   const table = h("table", { className: "reception-table reception-table--agenda" }, h("thead", {}, h("tr", {}, ...["Ora", "Paziente", "Prestazione", "Professionista", "Stanza", "Stato", "Azioni"].map((label) => h("th", { scope: "col", text: label })))), h("tbody"));
   for (const row of rows) {
     const patient = row.patient;
     const practitioner = catalog.practitioners.find((item) => item.public_id === row.practitioner_public_id);
     const roomLabel = row.room_name || row.room_label || (row.room_public_id ? "Ambulatorio assegnato" : "—");
     const siteName = catalog.locations.find((location) => location.public_id === row.location_public_id)?.name;
+    const nextAction = appointmentActions(row, { actor: "RECEPTION", canManage: false, canCheckIn }).includes("check-in") ? "Check-in" : "Apri";
     table.tBodies[0].append(h("tr", { className: row.late ? "reception-table__late" : "" },
       h("td", { "data-label": "Ora" }, h("strong", { text: new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit", timeZone: ROME_TZ }).format(new Date(row.starts_at)) })),
       h("td", { "data-label": "Paziente" }, h("div", { className: "reception-person reception-person--compact" }, h("span", { className: "reception-avatar", text: patient ? `${patient.first_name?.[0] || ""}${patient.last_name?.[0] || ""}`.toUpperCase() : "PA" }), h("span", { className: "reception-person__copy" }, h("strong", { text: fullReceptionName(patient) }), patient?.date_of_birth ? h("small", { text: [formatDate(patient.date_of_birth), patient.date_of_birth ? receptionAge(patient.date_of_birth) : null].filter(Boolean).join(" · ") }) : null))),
@@ -380,7 +429,11 @@ function receptionAgendaTable(rows, catalog) {
       h("td", { "data-label": "Professionista" }, h("span", { className: "reception-cell-stack" }, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Assegnato" }), practitioner?.registration_scheme ? h("small", { text: practitioner.registration_scheme }) : null)),
       h("td", { "data-label": "Stanza", text: roomLabel }),
       h("td", { "data-label": "Stato" }, statusBadge(row.status), row.late ? h("small", { className: "reception-late", text: "10 min di ritardo" }) : null),
-      h("td", { "data-label": "Azioni" }, h("div", { className: "reception-row-actions" }, h("a", { className: "button button--secondary button--compact", href: `/app/reception/appointments/${row.public_id}`, "data-route": true, text: "Apri", "aria-label": `Apri appuntamento di ${fullReceptionName(patient)}` })))
+      h("td", { "data-label": "Azioni" }, h("div", { className: "reception-row-actions" }, h("a", {
+        className: `button button--secondary button--compact${nextAction === "Check-in" ? " reception-row-checkin" : ""}`,
+        href: `/app/reception/appointments/${row.public_id}`, "data-route": true, text: nextAction,
+        "aria-label": `${nextAction} · appuntamento di ${fullReceptionName(patient)}`,
+      })))
     ));
   }
   return h("div", { className: "reception-table-wrap" }, table);
@@ -732,15 +785,21 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
       pageHeaderNode?.querySelector(".reception-header-status")?.remove(); pageHeaderNode?.firstElementChild?.append(h("span", { className: "reception-header-status" }, statusBadge(row.status)));
       const roomLabel = row.room_name || (row.room_public_id ? "Ambulatorio assegnato" : "Non indicato");
       const statusSuccess = row.status === "CHECKED_IN" ? h("section", { className: "reception-checkin-success", role: "status", tabindex: "-1" }, h("span", { className: "reception-checkin-success__icon" }, icon("circle-check-big")), h("div", {}, h("strong", { text: "Check-in registrato" }), h("p", { text: "Il paziente è stato registrato come presente ed è ora disponibile nel flusso assistenziale previsto." }))) : null;
-      const summaryCard = h("article", { className: "card reception-appointment-summary reception-appointment-summary--mockup" }, h("div", { className: "reception-section-title" }, h("h2", { text: row.status === "CHECKED_IN" ? "Dettagli appuntamento" : "Riepilogo appuntamento" })), h("div", { className: "reception-appointment-summary-list" },
+      const summaryCard = h("article", { className: "card reception-appointment-summary reception-appointment-summary--mockup" }, h("div", { className: "reception-section-title" }, h("h2", { text: "Dati della visita" })), h("div", { className: "reception-appointment-summary-list" },
         patientFactLocal("user-round", "Paziente", `${patient.first_name} ${patient.last_name}`),
         patientFactLocal("calendar-days", "Data e ora", `${formatDate(row.starts_at, { dateStyle: "long", timeZone: ROME_TZ })} · ${parts.time}`),
-        patientFactLocal("map-pin", "Sede", location?.name || "Sede assegnata"),
-        patientFactLocal("door-open", "Stanza", roomLabel),
-        patientFactLocal("user-round", "Professionista", practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista assegnato"),
-        patientFactLocal("euro", "Tariffa", money(row.price_amount, row.price_currency))
+        patientFactLocal("map-pin", "Sede", location?.name || "Sede assegnata")
       ));
-      const serviceCard = h("article", { className: "card reception-service-card" }, h("div", { className: "reception-service-card__head" }, h("span", { className: "reception-service-card__icon" }, icon("activity")), h("div", {}, h("h2", { text: "Prestazione" }), h("h3", { text: row.service_name || "Prestazione" }), service?.description ? h("p", { text: service.description }) : null), statusBadge(row.status)), h("div", { className: "reception-service-card__facts" }, patientFactLocal("clock", "Durata prevista", row.duration_minutes ? `${row.duration_minutes} minuti` : "Non indicata"), patientFactLocal("euro", "Tariffa", money(row.price_amount, row.price_currency)), patientFactLocal("file-text", "Note amministrative", "Nessuna nota")));
+      const serviceCard = h("article", { className: "card reception-service-card" },
+        h("div", { className: "reception-service-card__head" },
+          h("span", { className: "reception-service-card__icon", "aria-hidden": "true" }, icon("activity")),
+          h("div", {}, h("h2", { text: "Dettagli operativi" }), service?.description ? h("p", { text: service.description }) : null)),
+        h("div", { className: "reception-service-card__facts" },
+          patientFactLocal("clock", "Durata prevista", row.duration_minutes ? `${row.duration_minutes} minuti` : "Non indicata"),
+          patientFactLocal("euro", "Tariffa", money(row.price_amount, row.price_currency)),
+          patientFactLocal("file-text", "Note amministrative", "Nessuna nota"),
+          patientFactLocal("door-open", "Stanza", roomLabel),
+          patientFactLocal("user-round", "Professionista", practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista assegnato")));
       const timelineEvents = [
         {
           title: "Prenotazione registrata",
@@ -780,15 +839,16 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
         summaryCard.append(h("div", { className: "reception-primary-action" }, checkIn));
       }
       if (actions.includes("reschedule")) actionGrid.append(h("button", { className: "button button--secondary", type: "button", onClick: () => { reschedule.hidden = !reschedule.hidden; if (!reschedule.hidden) reschedule.querySelector("input")?.focus(); } }, icon("calendar-days"), h("span", { text: "Sposta appuntamento" })));
-      if (actions.includes("cancel")) actionGrid.append(h("button", { className: "button button--danger", type: "button", onClick: () => reasonDialog({ title: "Annullare l’appuntamento?", confirmLabel: "Annulla appuntamento", danger: true, onConfirm: async (reason) => { await scheduling.cancel(reason); await load(); } }) }, icon("trash"), h("span", { text: "Annulla appuntamento" })));
+      if (actions.includes("cancel")) actionGrid.append(h("button", { className: "button button--danger-outline", type: "button", onClick: () => reasonDialog({ title: "Annullare l’appuntamento?", confirmLabel: "Annulla appuntamento", danger: true, onConfirm: async (reason) => { await scheduling.cancel(reason); await load(); } }) }, icon("trash"), h("span", { text: "Annulla appuntamento" })));
       if (actions.includes("no-show")) actionGrid.append(h("button", { className: "button button--quiet", type: "button", onClick: () => reasonDialog({ title: "Registrare l’assenza?", confirmLabel: "Segna assente", onConfirm: async (reason) => { await scheduling.noShow(reason); await load(); } }) }, icon("x"), h("span", { text: "Segna assente" })));
       controls.append(actionGrid.childElementCount ? actionGrid : h("div", { className: "reception-inline-info" }, icon("info"), h("p", { text: "Nessuna azione amministrativa disponibile per lo stato corrente." })));
       const day = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(new Date(row.starts_at));
       const agendaHref = `/app/reception/agenda?data=${day}`;
       node.querySelector(".reception-back-link").href = agendaHref;
       const backToAgenda = h("a", { className: "button reception-return-agenda", href: agendaHref, "data-route": true }, icon("arrow-left"), h("span", { text: "Torna all’agenda" }));
-      const left = h("div", { className: "stack reception-appointment-main" }, summaryCard, serviceCard, stateCard, reschedule, row.status === "CHECKED_IN" ? backToAgenda : null);
-      const right = h("aside", { className: "stack reception-appointment-rail" }, patientCard, row.status === "CHECKED_IN" ? null : organizationCard, row.status === "CHECKED_IN" || (canRegister && !actionGrid.childElementCount) ? null : controls);
+      const otherActions = row.status !== "CHECKED_IN" && (!canRegister || actionGrid.childElementCount) ? controls : null;
+      const left = h("div", { className: "stack reception-appointment-main" }, summaryCard, otherActions, reschedule, serviceCard, stateCard, row.status === "CHECKED_IN" ? backToAgenda : null);
+      const right = h("aside", { className: "stack reception-appointment-rail" }, patientCard, row.status === "CHECKED_IN" ? null : organizationCard);
       body.replaceChildren(...[statusSuccess, h("div", { className: "reception-appointment-layout" }, left, right)].filter(Boolean));
     } catch (error) { body.replaceChildren(serviceError(error, load)); }
   };

@@ -5,6 +5,7 @@ import fs from "node:fs";
 const patient = fs.readFileSync(new URL("../frontend/v2/js/patient-pages.mjs", import.meta.url), "utf8");
 const workflow = fs.readFileSync(new URL("../frontend/v2/js/workflow-pages.mjs", import.meta.url), "utf8");
 const app = fs.readFileSync(new URL("../frontend/v2/js/app.mjs", import.meta.url), "utf8");
+const shells = fs.readFileSync(new URL("../frontend/v2/js/shells.mjs", import.meta.url), "utf8");
 const css = fs.readFileSync(new URL("../frontend/v2/styles/pages.css", import.meta.url), "utf8");
 const icons = fs.readFileSync(new URL("../frontend/v2/js/icons.mjs", import.meta.url), "utf8");
 
@@ -20,14 +21,14 @@ test("F39 gives Patient Portal a dedicated patient-owned booking surface", () =>
   assert.match(patient, /Conferma/);
 });
 
-test("F39 home follows the CURRENT patient dashboard hierarchy without invented data", () => {
-  for (const token of ["patient-home-grid", "patient-book-cta", "Nuovi referti", "Notifiche", "Il tuo profilo"]) {
+test("Patient home prioritizes its next appointment and uses existing data sources", () => {
+  for (const token of ["Prossimo appuntamento", "Cerca e prenota una visita", "Ultimo referto"]) {
     assert.ok(patient.includes(token), `missing ${token}`);
   }
   assert.match(patient, /portal\.loadProfile\(\)/);
   assert.match(patient, /scheduling\.listAll\(\)/);
   assert.match(patient, /api\.listReports\(1\)/);
-  assert.match(patient, /api\.listNotifications/);
+  assert.match(shells, /isHome && store\.hasCapability\("notification\.read"\) \? notificationButton\(api/);
 });
 
 test("F39 appointment views preserve patient-only actions and server scheduling contracts", () => {

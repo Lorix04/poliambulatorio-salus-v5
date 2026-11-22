@@ -1064,3 +1064,191 @@ html:has(.patient-header--home) .notification-drawer h2 {
     margin-block-start: var(--space-3);
   }
 }
+
+/* Premium Nurse worklist and observation editor. */
+.nurse-main,
+.staff-shell--nurse .app-header,
+.nurse-review-dialog {
+  --font: Geist, ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font);
+}
+.nurse-main {
+  background: var(--salus-canvas);
+}
+.nurse-main :is(h1, h2, h3),
+.nurse-review-dialog h2 {
+  font-family: Manrope, var(--font);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.025em;
+  color: var(--salus-heading);
+}
+.nurse-main h1 {
+  font-size: clamp(1.6rem, 4vw, 2.3rem);
+}
+.nurse-main :is(.nurse-heading p, .nurse-person span, .nurse-field-note, .nurse-unit, .nurse-last-update,
+    .nurse-patient-banner__visit span, .nurse-caption) {
+  color: var(--salus-text-secondary);
+}
+.nurse-main :is(.nurse-card, .nurse-detail, .nurse-instructions) {
+  border-color: var(--salus-border);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+.nurse-main .nurse-person strong,
+.nurse-main .nurse-table {
+  color: var(--salus-heading);
+}
+.nurse-main .nurse-person strong {
+  font-weight: 650;
+}
+.nurse-main .nurse-patient-banner {
+  background: var(--salus-green-100);
+  border-color: var(--salus-border);
+  border-radius: var(--radius-md);
+}
+.nurse-main .nurse-pressure legend,
+.nurse-main .nurse-field {
+  color: var(--salus-text);
+}
+.nurse-main .nurse-field > label {
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.nurse-main .nurse-pressure > div {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: .65rem;
+}
+.nurse-main .nurse-vitals-form :is(input, select, textarea) {
+  min-block-size: 44px;
+  border-color: var(--salus-control-border);
+  border-radius: var(--radius-sm);
+  color: var(--salus-text);
+  font-size: 1rem;
+  scroll-margin-block: 4.5rem 1rem;
+}
+.nurse-main .nurse-unit {
+  font-size: .75rem;
+}
+.nurse-main .nurse-vitals-form [aria-invalid="true"] {
+  border-color: var(--salus-danger);
+}
+.nurse-main .nurse-field > .field__error {
+  color: var(--salus-danger-text);
+  font-size: .8125rem;
+  line-height: 1.4;
+}
+.nurse-main .nurse-vitals-form .error-summary a {
+  color: var(--salus-danger-text);
+}
+.nurse-main .nurse-button {
+  min-block-size: 44px;
+  border-radius: var(--radius-sm);
+  white-space: normal;
+}
+.nurse-main .nurse-button:not(.nurse-button--outline) {
+  border-color: var(--salus-primary);
+  background: var(--salus-primary);
+}
+.nurse-main .nurse-button:not(.nurse-button--outline):hover:not(:disabled) {
+  background: var(--salus-primary-strong);
+}
+.nurse-main .nurse-button--outline {
+  border-color: var(--salus-control-border);
+  color: var(--salus-primary-strong);
+}
+.nurse-main .nurse-status {
+  white-space: normal;
+}
+.nurse-main .nurse-back {
+  min-block-size: 44px;
+}
+.nurse-main .nurse-table tbody td {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 63.99rem) {
+  .staff-shell--nurse .app-header {
+    height: calc(3.75rem + env(safe-area-inset-top, 0px));
+    padding-block-start: env(safe-area-inset-top, 0px);
+    background: var(--salus-surface);
+    backdrop-filter: none;
+  }
+  .nurse-today-page .nurse-summary-layout:has(.nurse-pending .nurse-table) .nurse-next {
+    display: none;
+  }
+  .nurse-main .nurse-table-scroll {
+    border: 0;
+    overflow: visible;
+  }
+  .nurse-main .nurse-table {
+    display: block;
+    min-inline-size: 0;
+  }
+  .nurse-main .nurse-table thead {
+    display: block;
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .nurse-main .nurse-table tbody {
+    display: grid;
+    gap: var(--space-2);
+    inline-size: 100%;
+  }
+  .nurse-main .nurse-table tr {
+    display: grid;
+    grid-template-columns: 3rem minmax(0, 1fr) auto;
+    gap: .25rem .5rem;
+    align-items: start;
+    margin: 0;
+    padding: .65rem;
+    border: 1px solid var(--salus-border);
+    border-radius: var(--radius-md);
+  }
+  .nurse-main .nurse-table td[data-label] {
+    display: block;
+    min-inline-size: 0;
+    inline-size: auto;
+    border: 0;
+    padding: 0;
+  }
+  .nurse-main .nurse-table td::before {
+    content: none;
+  }
+  .nurse-main .nurse-table td[data-label="Ora"] {
+    grid-column: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .nurse-main .nurse-table td:is([data-label="Paziente"], [data-label="Attività"], [data-label="Area"]) {
+    grid-column: 2 / -1;
+  }
+  .nurse-main .nurse-table td[data-label="Area"] {
+    font-size: .82rem;
+    color: var(--salus-text-secondary);
+  }
+  .nurse-main .nurse-table td[data-label="Stato"] {
+    grid-column: 2;
+    align-self: center;
+  }
+  .nurse-main .nurse-table td[data-label="Azione"] {
+    grid-column: 3;
+  }
+  .nurse-main .nurse-table td[data-label="Azione"] .nurse-button {
+    padding-inline: .6rem;
+    inline-size: auto;
+  }
+  .nurse-main .nurse-table .nurse-avatar {
+    display: none;
+  }
+  .nurse-main .nurse-detail {
+    scroll-margin-block-start: 4.1rem;
+  }
+  .nurse-main .nurse-patient-banner {
+    overflow-wrap: anywhere;
+  }
+}

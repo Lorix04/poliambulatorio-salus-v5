@@ -1,15 +1,17 @@
 """Browser interactions and reproducible screen captures for Phase 5.3."""
 
 from datetime import datetime
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_macro_sprint import Rehearsal, button, data, prepare_encounter
+from browser_macro_sprint import Rehearsal, button, data, fill_observation, prepare_encounter
 from browser_mobile_ux_sprint1 import MEASURE
 from browser_patient_booking_search import apply_zoom, zoom_context
 from browser_patient_home_refinement import platform_fonts
@@ -147,6 +149,202 @@ def doctor_flow(run, chromium):
     print("DOCTOR_STALE_ETAG 412 and confirmed encounter on refresh", flush=True)
 
 
+def nurse_flow(run, chromium):
+    cfg = run.config
+    reference = datetime.fromisoformat(cfg["reference"])
+    reception = run.open("RECEPTION", fixed_time=reference)
+    doctor = run.open("DOCTOR", fixed_time=reference)
+    run.go(reception, "/app/reception/appointments/" + cfg["booked"])
+    button(reception, "Registra check-in").click()
+    checked = run.action(reception, "/check-in",
+                         lambda: button(reception.get_by_role("dialog"), "Registra check-in").click(), 200)
+    eid = checked["encounter"]["public_id"]
+    endpoint = "/encounters/" + eid
+    doctor_path = "/app/doctor" + endpoint
+    run.go(doctor, doctor_path)
+    encounter = data(run.get(doctor, endpoint))
+    panel = doctor.get_by_role("region", name="Attività infermieristiche")
+    panel.get_by_label("Infermiere").select_option(cfg["nurse"])
+    panel.get_by_label("Tipo di attività").select_option("VITAL_SIGNS")
+    run.action(doctor, "/participants", lambda: button(panel, "Assegna attività").click(), 201)
+    expect(panel).to_contain_text("Attività assegnata.")
+
+    day = datetime.fromisoformat(encounter["appointment"]["starts_at"])
+    signed = run.open("NURSE", fixed_time=day)
+    touch = run.browser.new_context(timezone_id="Europe/Rome", has_touch=True, locale="it-IT",
+                                    storage_state=signed.context.storage_state())
+    run.open_contexts.append(touch)
+    nurse = touch.new_page()
+    nurse.set_default_timeout(5500)
+    nurse.clock.set_fixed_time(day)
+    path = "/app/nurse" + endpoint
+    run.go(nurse, "/app/nurse/accesses")
+    expect(nurse.locator(".nurse-pending")).to_contain_text("Da eseguire")
+    run.action(doctor, "/start", lambda: button(doctor, "Avvia accesso").click(), 200)
+    expect(doctor.locator(".doctor-safety__state")).to_contain_text("IN CORSO")
+    if sys.argv[1] == "nurse-partial":
+        run.go(nurse, path + "/observations")
+        expect(nurse.locator("#nurse-systolic")).to_be_enabled()
+        expect(nurse.locator("#nurse-diastolic")).to_be_disabled()
+        nurse.locator("#nurse-systolic").fill("120")
+        button(nurse, "Salva rilevazioni").click()
+        expect(nurse.locator(".nurse-message")).to_contain_text("Un parametro non è disponibile")
+        assert not any(row.get("value_numeric") is not None and Decimal(str(row["value_numeric"])) == 120
+                       for row in data(run.get(nurse, f"/patients/{encounter['patient']['public_id']}/dossier"))["observations"])
+        return
+    fixtures = (
+        ("nurse-oggi", "/app/nurse/today", ".nurse-pending .nurse-button"),
+        ("nurse-accessi", "/app/nurse/accesses", ".nurse-pending .nurse-button"),
+        ("nurse-attivita", "/app/nurse/activities", ".nurse-pending .nurse-button"),
+        ("nurse-dettaglio", path, ".nurse-patient-banner"),
+        ("nurse-parametri", path + "/observations", "#nurse-systolic"),
+    )
+    for surface, route, target in fixtures:
+        run.go(nurse, route)
+        expect(nurse.locator(target).first).to_be_visible()
+        if "/encounters/" in route:
+            expect(nurse.locator("#nurse-systolic")).to_be_enabled()
+        for width, height in SIZES:
+            nurse.set_viewport_size({"width": width, "height": height})
+            layout = capture(nurse, surface, width, target)
+            assert layout["document"] <= width + 1, (surface, width, layout)
+    nurse.set_viewport_size({"width": 390, "height": 844})
+    run.go(nurse, "/app/nurse/today")
+    expect(nurse.locator(".nurse-pending")).to_contain_text("In corso")
+    expect(nurse.locator(".nurse-completed")).to_contain_text("Nessun accesso completato")
+    assert any(font.startswith("Manrope") for font in platform_fonts(nurse, ".nurse-heading h1"))
+    assert any(font.startswith("Geist") for font in platform_fonts(nurse, ".nurse-pending .nurse-person strong"))
+    activity = nurse.locator(".nurse-pending").get_by_role("button", name="Apri attività di Alba Esempio Venturi di Vallelunga")
+    nurse.route("**/api/v2" + endpoint, lambda route: route.abort(), times=1)
+    activity.press("Enter")
+    expect(nurse.locator(".nurse-selection .service-error")).to_be_focused()
+    button(nurse.locator(".nurse-selection"), "Riprova").click()
+    expect(nurse.locator(".nurse-selection .nurse-detail")).to_be_focused()
+    expect(nurse.locator(".nurse-selection .nurse-patient-banner")).to_contain_text("Alba Esempio Venturi di Vallelunga")
+    run.go(nurse, path + "/observations")
+    with zoom_context(chromium) as (context, worker):
+        context.add_cookies(nurse.context.cookies())
+        zoomed = context.pages[0]
+        run.go(zoomed, path + "/observations")
+        apply_zoom(worker, zoomed, 2)
+        field = zoomed.get_by_role("spinbutton", name="Frequenza cardiaca", exact=True)
+        expect(field).to_be_enabled()
+        field.focus()
+        expect(field).to_have_accessible_description("bpm")
+        assert field.evaluate("""el => {
+            const r = el.getBoundingClientRect();
+            return el === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+                && document.documentElement.scrollWidth <= innerWidth + 1;
+        }""")
+        print("NURSE_ZOOM 200% with focused field, unit and reflow", flush=True)
+    save = button(nurse, "Salva rilevazioni")
+    expect(save).to_be_enabled()
+    systolic = nurse.locator("#nurse-systolic")
+    diastolic = nurse.locator("#nurse-diastolic")
+    systolic.fill("120")
+    save.click()
+    feedback = nurse.get_by_text("Per registrare la pressione inserisci entrambi i valori, sistolica e diastolica.", exact=True)
+    expect(feedback).to_be_visible()
+    if root := os.environ.get("SALUS_CLINICAL_EVIDENCE"):
+        nurse.screenshot(path=Path(root) / "nurse-errore-390.png", animations="disabled")
+    expect(diastolic).to_have_attribute("aria-invalid", "true")
+    expect(diastolic).to_have_accessible_description("mmHg Per registrare la pressione inserisci entrambi i valori, sistolica e diastolica.")
+    nurse.get_by_role("link", name="Diastolica:", exact=False).click()
+    expect(diastolic).to_be_focused()
+    diastolic.fill("130")
+    save.click()
+    expect(systolic).to_have_attribute("aria-invalid", "true")
+    expect(nurse.locator("#nurse-systolic-error")).to_contain_text("maggiore")
+    systolic.fill("")
+    diastolic.fill("")
+    heart = nurse.get_by_role("spinbutton", name="Frequenza cardiaca", exact=True)
+    expect(heart).to_have_accessible_description("bpm")
+    heart.fill("351")
+    save.click()
+    expect(heart).to_have_attribute("aria-invalid", "true")
+    expect(nurse.locator("#nurse-heart-error")).to_be_visible()
+    nurse.set_viewport_size({"width": 390, "height": 460})
+    nurse.get_by_role("link", name="Frequenza cardiaca:", exact=False).press("Enter")
+    expect(heart).to_be_focused()
+    expect(heart).to_be_in_viewport()
+    assert heart.evaluate("""el => {
+        const r = el.getBoundingClientRect();
+        return el === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    }""")
+    fill_observation(nurse, "125")
+    reset = button(nurse, "Annulla")
+    reset.click()
+    expect(nurse.locator("#nurse-extra-code")).to_have_value("")
+    expect(nurse.locator("#nurse-extra-value")).to_be_disabled()
+    expect(heart).to_have_value("")
+    expect(nurse.locator(".error-summary")).to_have_count(0)
+    heart.fill("81")
+    nurse.set_viewport_size({"width": 390, "height": 844})
+    save.tap()
+    review = nurse.get_by_role("dialog", name="Controlla le rilevazioni")
+    expect(review).to_contain_text("Alba Esempio Venturi di Vallelunga")
+    expect(review).to_contain_text("81 bpm")
+    expect(button(review, "Torna ai campi")).to_be_focused()
+    if root := os.environ.get("SALUS_CLINICAL_EVIDENCE"):
+        nurse.screenshot(path=Path(root) / "nurse-revisione-390.png", animations="disabled")
+    check_axe(nurse, "nurse-review-390")
+    nurse.keyboard.press("Escape")
+    expect(save).to_be_focused()
+    expect(heart).to_have_value("81")
+    save.tap()
+    obs_endpoint = endpoint + "/observations"
+    saved = run.action(nurse, obs_endpoint, lambda: button(review, "Conferma registrazione").tap(), 201)
+    expect(nurse.locator(".nurse-message")).to_contain_text("rilevazione salvata")
+    nurse.reload()
+    expect(nurse.locator(".nurse-recent")).to_contain_text(re.compile(r"81(?:\.0+)? bpm"))
+    patient_id = encounter["patient"]["public_id"]
+    dossier = f"/patients/{patient_id}/dossier"
+    run.go(doctor, doctor_path + "/observations")
+    expect(doctor.locator(".doctor-table").get_by_role("cell", name="81", exact=False)).to_be_visible()
+    assert any(row["public_id"] == saved["public_id"] for row in data(run.get(doctor, dossier))["observations"])
+
+    fill_observation(nurse, "127")
+    upstream = []
+    def lose_response(route):
+        upstream.append(route.fetch().status)
+        route.abort("internetdisconnected")
+    nurse.route("**/api/v2" + obs_endpoint, lose_response, times=1)
+    save.tap()
+    button(review, "Conferma registrazione").tap()
+    expect(nurse.locator(".nurse-message")).to_contain_text("Esito non confermato")
+    expect(save).to_be_disabled()
+    assert upstream == [201]
+    button(nurse, "Rileggi le rilevazioni").click()
+    expect(nurse.locator(".nurse-recent")).to_contain_text("127")
+    assert sum(row.get("value_numeric") is not None and Decimal(str(row["value_numeric"])) == 127
+               for row in data(run.get(doctor, dossier))["observations"]) == 1
+
+    for account, role in (("MANAGED", "NURSE"), ("NURSE_SITE_B", "NURSE"), ("FOREIGN_DOCTOR", "DOCTOR")):
+        other = run.open(account, role=role, fixed_time=reference)
+        assert run.get(other, endpoint).status == 404
+    run.go(doctor, doctor_path)
+    button(panel, "Termina attività").click()
+    revoke = doctor.get_by_role("dialog")
+    with doctor.expect_response(lambda response: urlsplit(response.url).path.endswith("/end")) as ended:
+        button(revoke, "Termina attività").click()
+    assert ended.value.status == 200 and ended.value.request.headers["if-match"]
+    fill_observation(nurse, "128")
+    save.tap()
+    run.action(nurse, obs_endpoint, lambda: button(review, "Conferma registrazione").tap(), 404)
+    expect(nurse.locator(".nurse-message")).to_contain_text("Registrazione rifiutata")
+    assert run.get(nurse, endpoint).status == 404
+    nurse.reload()
+    expect(save).to_have_count(0)
+    auditor = run.open("AUDITOR", fixed_time=reference)
+    for target, events in ((cfg["booked"], {"PATIENT_CHECKED_IN"}), (eid, {
+        "ENCOUNTER_STARTED", "ENCOUNTER_PARTICIPANT_ASSIGNED", "ENCOUNTER_PARTICIPANT_ENDED",
+    }), (saved["public_id"], {"OBSERVATION_CREATED"})):
+        audit = run.get(auditor, "/audit-events", params={"target_public_id": target})
+        assert audit.ok and events <= {entry["event_code"] for entry in audit.json()["items"]}
+    print("CLINICAL_PASS check-in, assignment, observation, lost response 201/one row, revoke 404, site/organization and audit", flush=True)
+
+
 if __name__ == "__main__":
     with sync_playwright() as playwright, playwright.chromium.launch() as browser:
-        doctor_flow(Rehearsal(browser, json.load(sys.stdin)), playwright.chromium)
+        {"doctor": doctor_flow, "nurse": nurse_flow, "nurse-partial": nurse_flow}[sys.argv[1]](
+            Rehearsal(browser, json.load(sys.stdin)), playwright.chromium)

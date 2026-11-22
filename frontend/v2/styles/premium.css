@@ -849,3 +849,218 @@ html:has(.patient-header--home) .notification-drawer h2 {
   border-top: 0;
   padding-top: 0;
 }
+
+/* Premium typography and surfaces for the Doctor workflows. */
+:is(.doctor-today-page, .doctor-encounter-page, .doctor-main:has(.doctor-report-page)),
+.staff-shell--doctor:has(:is(.doctor-today-page, .doctor-encounter-page, .doctor-report-page)) .app-header {
+  --font: Geist, ui-sans-serif, system-ui, sans-serif;
+  --font-display: Manrope, var(--font);
+  font-family: var(--font);
+}
+:is(.doctor-today-page, .doctor-encounter-page, .doctor-report-page) :is(h1, h2, h3) {
+  font-family: Manrope, var(--font);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.025em;
+}
+:is(.doctor-today-page, .doctor-encounter-page, .doctor-report-page) h1 {
+  font-size: clamp(1.6rem, 4vw, 2.3rem);
+}
+:is(.doctor-today-page, .doctor-encounter-page, .doctor-report-page) .doctor-card {
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+.doctor-today-page .doctor-worklist-table :is(.doctor-person-cell, .doctor-service-cell) {
+  overflow-wrap: anywhere;
+}
+.doctor-encounter-page .doctor-safety {
+  border-radius: var(--radius-lg);
+  background: var(--salus-green-100);
+}
+.doctor-encounter-page .doctor-allergy-alert {
+  margin-block: var(--space-2);
+  border-radius: var(--radius-md);
+}
+.doctor-encounter-page .doctor-assignment-jump {
+  display: inline-flex;
+  min-height: 44px;
+  margin-block: 0 var(--space-3);
+}
+.doctor-encounter-page .doctor-encounter-action-feedback:empty {
+  display: none;
+}
+.doctor-encounter-page .doctor-complete-action {
+  margin-block-start: var(--space-2);
+}
+.doctor-encounter-page .doctor-tab[aria-current="page"] {
+  font-weight: 650;
+}
+
+@media (max-width: 63.99rem) {
+  .staff-shell--doctor:has(:is(.doctor-today-page, .doctor-encounter-page, .doctor-report-page)) .app-header {
+    height: calc(3.75rem + env(safe-area-inset-top, 0px));
+    padding-block-start: env(safe-area-inset-top, 0px);
+    background: var(--salus-surface);
+    backdrop-filter: none;
+  }
+  .doctor-today-page .doctor-table-wrap {
+    border: 0;
+    overflow: visible;
+  }
+  .doctor-today-page .doctor-worklist-table {
+    display: block;
+  }
+  .doctor-today-page .doctor-worklist-table thead {
+    position: absolute;
+    display: block;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .doctor-today-page .doctor-worklist-table tbody {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .doctor-today-page .doctor-worklist-table tbody tr {
+    display: grid;
+    grid-template-columns: 3.1rem minmax(0, 1fr) auto;
+    gap: .3rem .55rem;
+    align-items: start;
+    margin: 0;
+    padding: .7rem;
+    border: 1px solid var(--salus-border);
+    border-radius: var(--radius-md);
+    background: var(--salus-surface);
+  }
+  .doctor-today-page .doctor-worklist-table td[data-label] {
+    display: block;
+    inline-size: auto;
+    min-inline-size: 0;
+    padding: 0;
+    border: 0;
+  }
+  .doctor-today-page .doctor-worklist-table td::before {
+    content: none;
+  }
+  .doctor-today-page .doctor-worklist-table td[data-label="Orario"] {
+    grid-column: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .doctor-today-page .doctor-worklist-table td:is([data-label="Paziente"], [data-label="Prestazione e sede"]) {
+    grid-column: 2 / -1;
+  }
+  .doctor-today-page .doctor-worklist-table td[data-label="Stato"] {
+    grid-column: 2;
+    align-self: center;
+  }
+  .doctor-today-page .doctor-worklist-table td[data-label="Azione"] {
+    grid-column: 3;
+  }
+  .doctor-today-page .doctor-worklist-table td[data-label="Azione"] .button {
+    inline-size: auto;
+    min-inline-size: 4rem;
+    min-block-size: 44px;
+  }
+  .doctor-today-page .doctor-worklist-table :is(.doctor-avatar, .doctor-service-cell > .icon) {
+    display: none;
+  }
+  .doctor-today-page .doctor-worklist-table .doctor-service-cell {
+    display: block;
+  }
+  .doctor-today-page .doctor-worklist-table .badge {
+    white-space: normal;
+  }
+  .doctor-encounter-page .doctor-safety {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  }
+  .doctor-encounter-page .doctor-safety > div {
+    padding: .6rem .7rem;
+    min-height: 0;
+    overflow-wrap: anywhere;
+  }
+  .doctor-encounter-page .doctor-safety__patient {
+    grid-column: 1;
+    grid-row: 1;
+    gap: .45rem;
+  }
+  .doctor-encounter-page .doctor-safety__patient strong {
+    font-size: clamp(1rem, 3vw, 1.2rem);
+    line-height: 1.2;
+  }
+  .doctor-encounter-page .doctor-safety__patient .doctor-avatar {
+    display: none;
+  }
+  .doctor-encounter-page .doctor-safety__visit {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    gap: .45rem;
+  }
+  .doctor-encounter-page .doctor-safety__visit > .icon {
+    inline-size: 1.35rem;
+    block-size: 1.35rem;
+  }
+  .doctor-encounter-page .doctor-safety__visit > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .15rem .55rem;
+  }
+  .doctor-encounter-page .doctor-safety .doctor-safety__state {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    max-inline-size: 8rem;
+    padding: .35rem .55rem !important;
+    margin: .35rem .55rem .35rem 0;
+    font-size: .72rem;
+  }
+  .doctor-encounter-page .doctor-allergy-alert {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: .35rem .55rem;
+    padding: .6rem .75rem;
+    overflow-wrap: anywhere;
+  }
+  .doctor-encounter-page .doctor-allergy-alert > .icon {
+    inline-size: 1.2rem;
+    block-size: 1.2rem;
+  }
+  .doctor-encounter-page .doctor-allergy-alert p {
+    grid-column: 2;
+    font-size: .875rem;
+  }
+  .doctor-encounter-page .doctor-tabs.doctor-tabs--compact {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .4rem;
+    overflow: visible;
+    border: 0;
+  }
+  .doctor-encounter-page .doctor-tabs--compact .doctor-tab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-block-size: 44px;
+    min-inline-size: 0;
+    padding: .35rem .45rem;
+    border: 1px solid var(--salus-control-border);
+    border-radius: var(--radius-sm);
+    background: var(--salus-surface);
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
+  .doctor-encounter-page .doctor-tabs--compact .doctor-tab[aria-current="page"] {
+    border-color: var(--salus-primary);
+    background: var(--salus-green-100);
+    color: var(--salus-primary-strong);
+    box-shadow: inset 0 -2px var(--salus-primary);
+  }
+  .doctor-encounter-page .doctor-tabs-hint {
+    display: none;
+  }
+  .doctor-encounter-page .doctor-mobile-completion:not(:empty) {
+    margin-block-start: var(--space-3);
+  }
+}

@@ -63,19 +63,22 @@ function doctorTabs(encounter, active) {
 
 function doctorWorklistRow(row) {
   const age = ageOf(row.patient.date_of_birth);
-  return h("tr", {},
-    h("td", { dataset: { label: "Orario" } }, h("strong", { text: timeOf(row.appointment.starts_at) })),
-    h("td", { dataset: { label: "Paziente" } }, h("div", { className: "doctor-person-cell" }, h("span", { className: "doctor-avatar", text: initials(row.patient.display_name) }), h("div", {}, h("strong", { text: row.patient.display_name }), h("span", { text: `${doctorDate(row.patient.date_of_birth, { dateStyle: "short" })}${age !== null ? ` · ${age} anni` : ""}` })))),
-    h("td", { dataset: { label: "Prestazione / Area" } }, h("div", { className: "doctor-service-cell" }, icon(row.appointment.service_name?.toLowerCase().includes("cardio") ? "heart-pulse" : "activity"), h("div", {}, h("strong", { text: row.appointment.service_name }), h("span", { text: row.appointment.service_name?.toLowerCase().includes("cardio") ? "Cardiologia" : "Controllo" })))),
-    h("td", { dataset: { label: "Stato" } }, statusBadge(row.status)),
-    h("td", { dataset: { label: "Azione" } }, link(`/app/doctor/encounters/${row.public_id}`, "Apri", null, row.status === "PLANNED" ? "button" : "button button--secondary"))
+  const person = row.patient.display_name;
+  const open = link(`/app/doctor/encounters/${row.public_id}`, "Apri", null, "button button--secondary");
+  open.setAttribute("aria-label", `Apri accesso di ${person}`);
+  return h("tr", { role: "row" },
+    h("td", { role: "cell", dataset: { label: "Orario" } }, h("strong", { text: timeOf(row.appointment.starts_at) })),
+    h("td", { role: "cell", dataset: { label: "Paziente" } }, h("div", { className: "doctor-person-cell" }, h("span", { className: "doctor-avatar", "aria-hidden": "true", text: initials(person) }), h("div", {}, h("strong", { text: person }), h("span", { text: `${doctorDate(row.patient.date_of_birth, { dateStyle: "short" })}${age !== null ? ` · ${age} anni` : ""}` })))),
+    h("td", { role: "cell", dataset: { label: "Prestazione e sede" } }, h("div", { className: "doctor-service-cell" }, icon("activity"), h("div", {}, h("strong", { text: row.appointment.service_name }), h("span", { text: row.location?.name || "Sede non disponibile" })))),
+    h("td", { role: "cell", dataset: { label: "Stato" } }, statusBadge(row.status)),
+    h("td", { role: "cell", dataset: { label: "Azione" } }, open)
   );
 }
 
 function doctorWorklistTable(rows) {
-  return h("div", { className: "doctor-table-wrap" }, h("table", { className: "doctor-table doctor-worklist-table" },
-    h("thead", {}, h("tr", {}, ...["Orario", "Paziente", "Prestazione / Area", "Stato", "Azione"].map((label) => h("th", { scope: "col", text: label })))),
-    h("tbody", {}, ...rows.map(doctorWorklistRow))
+  return h("div", { className: "doctor-table-wrap" }, h("table", { className: "doctor-table doctor-worklist-table", role: "table" },
+    h("thead", { role: "rowgroup" }, h("tr", { role: "row" }, ...["Orario", "Paziente", "Prestazione e sede", "Stato", "Azione"].map((label) => h("th", { scope: "col", role: "columnheader", text: label })))),
+    h("tbody", { role: "rowgroup" }, ...rows.map(doctorWorklistRow))
   ));
 }
 
@@ -159,7 +162,7 @@ function doctorSummary({ encounter, dossier, report }) {
   const latest = (dossier.observations || []).slice(0, 2);
   const problems = (dossier.problems || []).filter((row) => row.status === "ACTIVE");
 
-  const left = h("div", { className: "doctor-content-stack" }, doctorAllergyWarning(dossier));
+  const left = h("div", { className: "doctor-content-stack" });
 
   left.append(h("section", { className: "card doctor-card doctor-reason" },
     h("div", { className: "doctor-card__header" },
@@ -362,7 +365,7 @@ function doctorNewReportDraft({ api, encounter, setLeaveGuard = () => {}, naviga
 
 export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuard = () => {}, navigate = (path) => location.assign(path), signal }) {
   const node = main("doctor-encounter-page"); const body = loadingState("Caricamento contesto clinico…"); node.append(body);
-  const mobileQuery = window.matchMedia("(max-width:47.99rem)");
+  const mobileQuery = window.matchMedia("(max-width:63.99rem)");
   let placeCompactContent = () => {};
   mobileQuery.addEventListener("change", () => placeCompactContent(), { signal });
   const load = async () => {
@@ -371,7 +374,44 @@ export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuar
       const dossier = await api.getDossier(encounter.patient.public_id);
       const reportsResult = await api.listReports(1, 25, encounter.public_id); const report = reportsResult.payload.items?.[0] || null;
       const tabs = doctorTabs(encounter, section);
-      const top = h("div", { className: "doctor-encounter-top" }, doctorSafetyBanner(encounter), h("div", { className: "doctor-encounter-toolbar" }, backLink("/app/doctor/today", "Oggi"), encounter.status === "IN_PROGRESS" ? h("button", { className: "button", type: "button", onClick: async (event) => { const button = event.currentTarget; setBusy(button, true); try { await api.completeEncounter(encounter.public_id, etag); await load(); } catch { body.prepend(alertBox("Completamento non riuscito.", "danger")); } finally { setBusy(button, false); } } }, icon("circle-check-big"), h("span", { text: "Completa accesso" })) : encounter.status === "PLANNED" ? h("button", { className: "button", type: "button", onClick: async (event) => { const button=event.currentTarget; setBusy(button,true); try { await api.startEncounter(encounter.public_id,etag); await load(); } catch { body.prepend(alertBox("Avvio non riuscito.","danger")); } finally { setBusy(button,false); } } }, h("span", { text:"Avvia accesso" })) : null), tabs);
+      const isCompletable = encounter.status === "IN_PROGRESS";
+      const actionFeedback = h("div", { className: "doctor-encounter-action-feedback" });
+      // Keep encounter mutations outside report editors and their unsaved drafts.
+      const canChangeEncounter = section === "summary" && (isCompletable || encounter.status === "PLANNED");
+      const action = canChangeEncounter ? h("button", {
+        className: `button${isCompletable ? " button--secondary doctor-complete-action" : ""}`, type: "button",
+        onClick: async ({ currentTarget }) => {
+          setBusy(currentTarget, true);
+          actionFeedback.replaceChildren();
+          let stale = false;
+          try {
+            if (isCompletable) await api.completeEncounter(encounter.public_id, etag);
+            else await api.startEncounter(encounter.public_id, etag);
+            await load();
+            const safety = node.querySelector(".doctor-safety");
+            if (safety) {
+              safety.tabIndex = -1;
+              safety.focus();
+            }
+          } catch (error) {
+            stale = error?.status === 412;
+            const message = stale ? "L’accesso è stato aggiornato in un’altra sessione."
+              : isCompletable ? "Completamento non riuscito." : "Avvio non riuscito.";
+            const notice = alertBox(message, "danger");
+            if (stale) notice.lastElementChild.append(h("p", { text: "Ricarica la pagina per vedere lo stato corrente." }));
+            notice.tabIndex = -1;
+            actionFeedback.append(notice);
+            notice.focus();
+          } finally {
+            setBusy(currentTarget, false);
+            currentTarget.disabled = stale;
+          }
+        },
+      }, isCompletable ? icon("circle-check-big") : null,
+      h("span", { text: isCompletable ? "Completa accesso" : "Avvia accesso" })) : null;
+      const allergy = doctorAllergyWarning(dossier);
+      const toolbar = h("div", { className: "doctor-encounter-toolbar" }, backLink("/app/doctor/today", "Oggi"), action);
+      const top = h("div", { className: "doctor-encounter-top" }, doctorSafetyBanner(encounter), allergy, toolbar, tabs);
       let content;
       if (section === "observations") content = doctorObservations({ api, encounter, dossier, reload: load });
       else if (section === "conditions") content = doctorConditions({ api, encounter, dossier, reload: load });
@@ -401,13 +441,7 @@ export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuar
               } }, icon("activity"), "Attività infermieristiche", icon("arrow-right")));
           }
         }
-      // Relocate the ORIGINAL warning and action across breakpoints. This keeps
-      // one accessible instance and retains every attached API handler.
-      const allergy = section === "summary" ? content.querySelector(".doctor-allergy-alert") : doctorAllergyWarning(dossier);
-      const warningHost = allergy?.parentNode;
       const mobileCompletion = h("div", { className: "doctor-mobile-completion" });
-      const toolbar = top.querySelector(".doctor-encounter-toolbar");
-      const completion = toolbar?.querySelector("button");
       const nav = tabs.querySelector("nav");
       body.replaceChildren(top, content, mobileCompletion);
       placeCompactContent = () => {
@@ -420,15 +454,10 @@ export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuar
           nav.tabIndex = 0;
           nav.setAttribute("aria-describedby", "doctor-tabs-hint");
         }
-        if (allergy) {
-          allergy.classList.toggle("doctor-mobile-allergy", mobile);
-          if (mobile) top.insertBefore(allergy, toolbar);
-          else if (warningHost) warningHost.prepend(allergy);
-          else allergy.remove();
-        }
-        if (completion) {
-          if (mobile) mobileCompletion.append(completion);
-          else toolbar.append(completion);
+        allergy?.classList.toggle("doctor-mobile-allergy", mobile);
+        if (action) {
+          if (mobile && isCompletable) mobileCompletion.append(action, actionFeedback);
+          else toolbar.append(action, actionFeedback);
         }
       };
       placeCompactContent();

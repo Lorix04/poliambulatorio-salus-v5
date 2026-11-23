@@ -210,7 +210,7 @@ export function governanceOrganization({api}){
   const locations=pagedList((page)=>api.governanceLocations(page),['Sede','Indirizzo','Stato','Azioni'],r=>[rowIdentity('building',r.name,(r.code||r.name).slice(0,2).toUpperCase()),r.address,statusBadge(r.status),rowAction('Apri',(e)=>locationDetail('Dettaglio sede', [['building','Sede',r.name],['file-text','Codice',r.code],['map-pin','Indirizzo',r.address],['shield-check','Stato',statusBadge(r.status)]],e.currentTarget))],{hideSinglePageFooter:true});
   const rooms=pagedList((page)=>api.governanceRooms(page),['Stanza','Tipo','Sede','Stato','Azioni'],r=>[rowIdentity(r.room_type==='CARDIOLOGY'?'heart-pulse':r.room_type==='DERMATOLOGY'?'shield-check':'door-open',r.name),nameOf(roomNames,r.room_type),r.location_name,statusBadge(r.status),rowAction('Apri',(e)=>locationDetail('Dettaglio stanza', [['door-open','Stanza',r.name],['file-text','Codice',r.code],['file-text','Tipo',nameOf(roomNames,r.room_type)],['building','Sede',r.location_name],['users','Capienza',r.capacity],['shield-check','Stato',statusBadge(r.status)]],e.currentTarget))],{hideSinglePageFooter:true});
   node.append(overview,mk('div','gov-grid gov-grid--side',
-    card('',sectionHeading('building','Sedi','Sedi visibili con la tua assegnazione.'),locations),
+    card('',sectionHeading('building','Sedi','Elenco delle sedi operative del poliambulatorio nel tuo perimetro autorizzato.'),locations),
     mk('aside','gov-info gov-info--organization',mk('span','gov-info__badge',icon('info')),mk('div','gov-info__copy',
       h('strong',{text:'Governance organizzativa'}),
       h('p',{text:'Questa sezione permette di consultare i dati organizzativi e di configurazione del poliambulatorio, inclusi sedi, stanze, prestazioni e personale.'}),

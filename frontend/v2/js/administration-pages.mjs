@@ -1,4 +1,4 @@
-import { alertBox, backLink, confirmationDialog, dataTable, emptyState, formatDate, h, loadingState, pagination, serviceError, setBusy, statusBadge, summaryList, validationSummary } from './components.mjs';
+import { alertBox, backLink, confirmationDialog, dataTable, emptyState, formatDate, h, loadingState, pagination, serviceError, setBusy, staleDataAlert, statusBadge, summaryList, validationSummary } from './components.mjs';
 import { icon } from './icons.mjs';
 
 const root = (name) => h('main', { className: `page-main administration-main administration-main--${name}`, id:'main-content', tabindex:'-1' });
@@ -14,7 +14,7 @@ const avatar=(row,large=false)=>h('span',{className:`admin-avatar${large?' admin
 const date=(value)=>value?formatDate(value,{day:'numeric',month:'long',year:'numeric'}):'Non disponibile';
 const shortDate=(value)=>value?formatDate(value,{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'Non disponibile';
 const countFooter=(total,page,hasNext,change)=>h('footer',{className:'admin-table-footer'},h('span',{text:`${total} ${total===1?'utente':'utenti'}`}),h('nav',{'aria-label':'Paginazione utenti'},button('Precedente',()=>change(page-1),'admin-pager', 'chevron-left'),h('span',{className:'admin-page-current','aria-current':'page',text:String(page)}),button('Successiva',()=>change(page+1),'admin-pager','chevron-right')));
-function textFilter(id,name,label,place){return h('label',{className:'field admin-search-field'},h('span',{className:'admin-visually-hidden',text:label}),h('span',{className:'admin-search-control'},icon('search'),h('input',{id,name,placeholder:place,'aria-label':label})));}
+function textFilter(id,name,label,place){return h('label',{className:'field admin-search-field'},h('span',{text:label}),h('span',{className:'admin-search-control'},icon('search'),h('input',{id,name,placeholder:place})));}
 function selectFilter(id,name,label,values){return h('label',{className:'field'},h('span',{text:label}),h('select',{id,name},h('option',{value:'',text:'Tutti'}),...values.map(x=>h('option',{value:x.value,text:x.label}))));}
 const statusOptions=['ACTIVE','INVITED','LOCKED','SUSPENDED','DISABLED'].map(x=>({value:x,label:({ACTIVE:'Attivo',INVITED:'Invitato',LOCKED:'Bloccato',SUSPENDED:'Sospeso',DISABLED:'Disabilitato'})[x]}));
 function roleChoices(rows){return rows.filter(Boolean).map(row=>({value:row.code||row.role_code,label:row.display_name||row.role_name||row.code||row.role_code}));}
@@ -23,7 +23,12 @@ export function administrationUsers({api}) {
  const node=root('users');const newAccount=link('/administration/users/new','Nuovo account','button admin-primary-link');newAccount.prepend(icon('plus'));
  node.append(heading('Utenti','Gestisci gli account, i ruoli assegnati e lo stato di accesso al sistema.',newAccount));
  node.append(h('section',{className:'admin-info-banner'},h('span',{className:'admin-symbol'},icon('info')),h('div',{},h('h2',{text:'Area di amministrazione'}),h('p',{text:'Questa sezione è riservata alla gestione tecnica di account, ruoli e sessioni.'}),h('p',{text:'Non consente l’accesso a dati clinici o informazioni dei pazienti.'}))));
- const form=h('form',{className:'admin-filters',noValidate:true},textFilter('admin-user-search','q','Cerca per nome o e-mail','Cerca per nome o e-mail'),selectFilter('admin-user-status','status','Stato',statusOptions),selectFilter('admin-user-role','role_code','Ruolo',[]),button('Azzera filtri',()=>{form.reset();page=1;load();},'admin-clear-filters'));
+ const form=h('form',{className:'admin-filters',noValidate:true},
+  textFilter('admin-user-search','q','Cerca per nome o e-mail','Nome o e-mail'),
+  selectFilter('admin-user-status','status','Stato',statusOptions),
+  selectFilter('admin-user-role','role_code','Ruolo',[]),
+  h('div',{className:'admin-filter-actions'},h('button',{type:'submit',className:'button',text:'Cerca'}),
+   button('Azzera filtri',()=>{form.reset();page=1;load();},'admin-clear-filters')));
  const card=h('section',{className:'admin-card admin-users-card'},form);const body=h('div',{className:'admin-list-content'},loadingState());card.append(body);node.append(card);
  let page=1,roleRows=[],lastRequest=0;const formData=()=>Object.fromEntries([...new FormData(form)].filter(([,v])=>Boolean(v)));
  async function load(){const req=++lastRequest;body.replaceChildren(loadingState());try{const response=await api.listAdminUsers({...formData(),page,page_size:10});if(req!==lastRequest)return;const payload=response.payload;const rows=payload.items||[];body.replaceChildren(rows.length?table([
@@ -43,11 +48,23 @@ export function administrationUsers({api}) {
  load();return node;
 }
 
-function statusControl(api,id,row,etag,load){
- return h('section',{className:'admin-card admin-security'},h('div',{className:'admin-section-head'},h('span',{className:'admin-symbol'},icon('shield')),h('div',{},h('h2',{text:'Sicurezza account'}),h('p',{text:'Queste azioni influenzano l’accesso dell’utente al sistema.'}))),h('div',{className:'admin-security-actions'},h('p',{className:'admin-warning'},icon('triangle-alert'),h('span',{text:'La sospensione interrompe temporaneamente l’accesso. La disabilitazione rende l’account inutilizzabile. La riattivazione non è prevista da questa interfaccia.'})),...
- ({ACTIVE:[{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],SUSPENDED:[{status:'ACTIVE',label:'Riattiva account'},{status:'DISABLED',label:'Disabilita account'}],LOCKED:[{status:'ACTIVE',label:'Riattiva account'},{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],INVITED:[{status:'DISABLED',label:'Disabilita account'}],DISABLED:[]}[row.status]||[]).map(({status,label})=>button(label,()=>confirmationDialog({title:`${label}?`,message:'Confermando l’operazione, le sessioni saranno revocate quando previsto dal sistema.',danger:status!=='ACTIVE',onConfirm:async()=>{await api.changeAdminUserStatus(id,{status,reason_code:'ADMIN_REQUEST'},etag);await load();}}),`button ${status==='DISABLED'?'admin-danger-outline':'admin-warning-outline'}`))));
+function accountContext(row) {
+ return [
+  ['Account',row.email],
+  ['Organizzazione',row.assignment?.organization || 'Nessuna organizzazione specifica'],
+  ['Sede',row.assignment?.location || 'Nessuna sede specifica'],
+  ['Ruolo',row.assignment?.role_name || 'Non assegnato']
+ ];
 }
-function sessionBlock(api,id,activeCount,loadParent){
+function statusControl(api,id,row,etag,load){
+ return h('section',{className:'admin-card admin-security'},h('div',{className:'admin-section-head'},h('span',{className:'admin-symbol'},icon('shield')),h('div',{},h('h2',{text:'Sicurezza account'}),h('p',{text:'Queste azioni influenzano l’accesso dell’utente al sistema.'}))),h('div',{className:'admin-security-actions'},h('p',{className:'admin-warning'},icon('triangle-alert'),h('span',{text:'La sospensione interrompe temporaneamente l’accesso. La disabilitazione rende l’account inutilizzabile. Le azioni disponibili dipendono dallo stato corrente.'})),...
+ ({ACTIVE:[{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],SUSPENDED:[{status:'ACTIVE',label:'Riattiva account'},{status:'DISABLED',label:'Disabilita account'}],LOCKED:[{status:'ACTIVE',label:'Riattiva account'},{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],INVITED:[{status:'DISABLED',label:'Disabilita account'}],DISABLED:[]}[row.status]||[]).map(({status,label})=>button(label,()=>confirmationDialog({
+  title:`${label}?`,message:'Confermando l’operazione, le sessioni saranno revocate quando previsto dal sistema.',
+  contextRows:[...accountContext(row),['Nuovo stato',badge(status).textContent]],
+  danger:status!=='ACTIVE',onConfirm:async()=>{await api.changeAdminUserStatus(id,{status,reason_code:'ADMIN_REQUEST'},etag);await load();}
+ }),`button ${status==='DISABLED'?'admin-danger-outline':'admin-warning-outline'}`))));
+}
+function sessionBlock(api,id,row,loadParent){
  const panel=section('Sessioni attive','clock','Sessioni attualmente attive per questo account.');const body=h('div',{},loadingState());panel.append(body);let page=1;
  async function load(){body.replaceChildren(loadingState());try{const response=await api.listAdminUserSessions(id,page);const p=response.payload;body.replaceChildren(p.items?.length?table([
  {label:'Dispositivo / Browser',render:()=>h('span',{className:'admin-muted',text:'Non disponibile dall’API'})},
@@ -56,7 +73,11 @@ function sessionBlock(api,id,activeCount,loadParent){
  {label:'Ruolo attivo',render:()=>h('span',{className:'admin-muted',text:'Non esposto dall’API'})}
  ],p.items,'admin-sessions-table'):emptyState('Nessuna sessione','Non risultano sessioni attive.'));
  if(p.links?.next||page>1)body.append(pagination({page,hasNext:!!p.links?.next,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}}));
- if(activeCount>0)body.append(h('div',{className:'admin-session-actions'},button('Revoca tutte le sessioni',()=>confirmationDialog({title:'Revocare tutte le sessioni?',message:'Le sessioni dell’account saranno revocate e sarà necessario eseguire di nuovo l’accesso.',confirmLabel:'Revoca tutte',danger:true,onConfirm:async()=>{await api.revokeAdminUserSessions(id);await loadParent();}}),'button admin-danger-outline')));
+ if(row.active_session_count>0)body.append(h('div',{className:'admin-session-actions'},button('Revoca tutte le sessioni',()=>confirmationDialog({
+  title:'Revocare tutte le sessioni?',message:'Le sessioni dell’account saranno revocate e sarà necessario eseguire di nuovo l’accesso.',
+  contextRows:accountContext(row),confirmLabel:'Revoca tutte',danger:true,
+  onConfirm:async()=>{await api.revokeAdminUserSessions(id);await loadParent();}
+ }),'button admin-danger-outline')));
  }catch(err){body.replaceChildren(serviceError(err,load));}}
  load();return panel;
 }
@@ -65,12 +86,26 @@ export function administrationUserDetail({api,id}){
  async function load(){body.replaceChildren(loadingState());try{const result=await api.getAdminUser(id);const row=result.payload.data;const etag=result.headers?.get('ETag');const assignment=row.assignment;
  const intro=h('header',{className:'admin-detail-heading'},backLink('/administration/users','Utenti'),h('div',{className:'admin-detail-title'},h('h1',{text:row.display_name||row.email}),badge(row.status)),h('p',{className:'page-intro',text:'Dettagli dell’account e gestione di ruoli, sessioni e sicurezza.'}));
  const personal=section('Informazioni account','users',null,[h('div',{className:'admin-user-summary'},h('div',{className:'admin-profile'},avatar(row,true),h('div',{},h('strong',{text:row.display_name||row.email}),h('p',{text:row.email}),row.employee_code?h('small',{text:`Codice: ${row.employee_code}`}):null)),h('div',{className:'admin-summary-piece'},icon('calendar-days'),h('div',{},h('span',{text:'Creato il'}),h('strong',{text:date(row.created_at)}))),h('div',{className:'admin-summary-piece'},icon('user-round'),h('div',{},h('span',{text:'Stato account'}),badge(row.status))))]);
- const rolePanel=section('Ruoli assegnati','users','Ruoli e sedi a cui l’utente ha accesso nel sistema.',[h('div',{className:'admin-role-toolbar'},link(`/administration/users/${id}/assignment`,'Cambia assegnazione','button admin-primary-link')),table([{label:'Ruolo',render:()=>assignment?.role_name||'Non assegnato'},{label:'Sede',render:()=>assignment?.location||assignment?.organization||'Globale'},{label:'Stato',render:()=>badge(row.status)},{label:'Azioni',render:()=>link(`/administration/users/${id}/assignment`,'Cambia assegnazione','button button--secondary admin-open')}],[row],'admin-role-table')]);
- body.replaceChildren(intro,personal,rolePanel,sessionBlock(api,id,row.active_session_count,load),statusControl(api,id,row,etag,load));
+ const rolePanel=section('Ruoli assegnati','users','Perimetro dell’assegnazione corrente.',[h('div',{className:'admin-role-toolbar'},link(`/administration/users/${id}/assignment`,'Cambia assegnazione','button admin-primary-link')),table([{label:'Organizzazione',render:()=>assignment?.organization||'Nessuna specifica'},{label:'Sede',render:()=>assignment?.location||'Nessuna specifica'},{label:'Ruolo',render:()=>assignment?.role_name||'Non assegnato'},{label:'Stato',render:()=>badge(row.status)}],[row],'admin-role-table')]);
+ body.replaceChildren(intro,personal,rolePanel,sessionBlock(api,id,row,load),statusControl(api,id,row,etag,load));
  }catch(error){body.replaceChildren(serviceError(error,load));}}
  load();return node;
 }
-function populate(select,rows,getValue,getLabel){select.replaceChildren(h('option',{value:'',text:'Seleziona'}),...rows.map(row=>h('option',{value:getValue(row),text:getLabel(row)})));}
+function populate(select,rows,getValue,getLabel,placeholder='Seleziona'){select.replaceChildren(h('option',{value:'',text:placeholder}),...rows.map(row=>h('option',{value:getValue(row),text:getLabel(row)})));}
+function populateScope(organization, location, options, onChange = () => {}) {
+ populate(organization,options.organizations,row=>row.public_id,row=>row.name);
+ organization.disabled=options.organizations.length===0;
+ function updateLocations() {
+  const rows=options.locations.filter(row=>row.organization_public_id===organization.value);
+  location.disabled=rows.length===0;
+  const placeholder=!organization.value?'Seleziona prima l’organizzazione':rows.length?'Nessuna sede specifica':'Nessuna sede disponibile';
+  populate(location,rows,row=>row.public_id,row=>row.name,placeholder);
+  onChange();
+ }
+ organization.onchange=updateLocations;
+ updateLocations();
+}
+const selectedLabel = (select, fallback) => select.value ? select.selectedOptions[0]?.textContent || fallback : fallback;
 const inputField=(title,id,name,type='text',required=true)=>h('label',{className:'field'},h('span',{text:title}),h('input',{id,name,type,required,autocomplete:name==='email'?'email':undefined}));
 const selectField=(title,id,name,required=false)=>h('label',{className:'field'},h('span',{text:title}),h('select',{id,name,required},h('option',{value:'',text:'Caricamento…'})));
 export function administrationNewAccount({api,navigate}){
@@ -81,15 +116,30 @@ export function administrationNewAccount({api,navigate}){
  const scope=section('Ambito organizzativo','building','Definisci l’ambito operativo dell’utente.',[selectField('Organizzazione','staff-organization','organization_public_id',true),selectField('Sede','staff-location','location_public_id')]);
  const submit=h('button',{className:'button admin-submit',type:'submit',text:'Crea account'});
  const activation=section('Attivazione account','mail','L’utente riceverà un invito per attivare il proprio account.',[alertBox('L’utente riceverà un invito per attivare l’account e impostare la propria password. L’amministratore non sceglie la password.'),h('div',{className:'admin-form-actions'},link('/administration/users','Annulla','button button--secondary'),submit)]);
- form.append(personal,roleArea,scope,activation);
+ roleArea.classList.add('admin-stage-role');
+ scope.classList.add('admin-stage-scope');
+ const optionsStatus=h('div',{className:'admin-options-status'});
+ form.append(optionsStatus,scope,roleArea,personal,activation);
  const hints=section('Informazioni utili','info',null,[h('div',{className:'admin-hints'},...[
  ['user-round','Ogni account ha un solo ruolo operativo assegnato.'],['lock','L’utente non sceglie e non può modificare il proprio ruolo.'],['users','Assegna solo i privilegi necessari alla funzione lavorativa.']].map(([ic,txt])=>h('div',{className:'admin-hint'},icon(ic),h('p',{text:txt}))),h('p',{text:'La gestione dei ruoli e degli accessi contribuisce alla sicurezza del sistema e alla protezione dei dati.'}))]);
  const success=h('section',{className:'admin-card admin-created',hidden:true,role:'status'},h('div',{className:'admin-success-title'},icon('circle-check-big'),h('h2',{text:'Account creato'})),h('p',{className:'admin-success-text'}),h('a',{className:'button admin-primary-link admin-open-created','data-route':true,href:'#',text:'Apri account'}));
  const side=h('aside',{className:'admin-new-side'},hints,success);
  node.append(h('div',{className:'admin-new-grid'},h('div',{},top,form),side));
- const role=form.querySelector('#staff-role'),org=form.querySelector('#staff-organization'),loc=form.querySelector('#staff-location');let choices;
- api.getProvisioningOptions().then(data=>{choices=data;populate(role,data.roles,row=>row.code,row=>row.display_name);populate(org,data.organizations,row=>row.public_id,row=>row.name);populate(loc,[],row=>row.public_id,row=>row.name);}).catch(err=>form.prepend(serviceError(err)));
- org.onchange=()=>{if(choices)populate(loc,choices.locations.filter(row=>row.organization_public_id===org.value),row=>row.public_id,row=>row.name)};
+ const role=form.querySelector('#staff-role'),org=form.querySelector('#staff-organization'),loc=form.querySelector('#staff-location');
+ async function loadOptions() {
+  role.disabled=org.disabled=loc.disabled=submit.disabled=true;
+  optionsStatus.replaceChildren(loadingState('Caricamento delle opzioni account…'));
+  try {
+   const options=await api.getProvisioningOptions();
+   optionsStatus.replaceChildren();
+   populate(role,options.roles,row=>row.code,row=>row.display_name);
+   populateScope(org,loc,options);
+   role.disabled=options.roles.length===0;
+   submit.disabled=org.disabled||role.disabled;
+   if(submit.disabled)optionsStatus.append(alertBox('Non ci sono organizzazioni o ruoli disponibili per creare un account.','warning'));
+  }catch(error){optionsStatus.replaceChildren(serviceError(error,loadOptions));}
+ }
+ loadOptions();
  form.onsubmit=async e=>{e.preventDefault();if(submit.disabled)return;if(validationSummary(form))return;const values=Object.fromEntries(new FormData(form));if(!values.location_public_id)values.location_public_id=null;
  setBusy(submit,true);form.querySelector('.service-error')?.remove();form.querySelector('.admin-form-error')?.remove();
  try{const result=await api.provisionStaffAccount(values);const id=result.public_id;const name=[values.first_name,values.last_name].join(' ');const note=success.querySelector('.admin-success-text');note.textContent=result.delivery_succeeded===false?`Account ${name} creato. L’invio dell’invito non è riuscito: verifica la consegna prima di procedere.`:`Account ${name} creato. Invito di attivazione predisposto.`;success.querySelector('a').href=`/administration/users/${id}`;success.hidden=false;setBusy(submit,false);submit.textContent='Account creato';submit.disabled=true;success.scrollIntoView({block:'nearest'});
@@ -115,39 +165,50 @@ export function administrationAssignment({api, id, navigate}) {
       const org = orgField.querySelector('select');
       const loc = locationField.querySelector('select');
       const submit = h('button', {type:'submit', className:'button', text:'Conferma riassegnazione'});
-      const form = h('form', {className:'admin-card admin-assignment-form'},
+      const current = h('section', {className:'admin-assignment-context','aria-labelledby':'admin-current-assignment'},
+        h('h2', {id:'admin-current-assignment',text:'Assegnazione attuale'}), summaryList(accountContext(user)));
+      const destination = h('div', {className:'admin-assignment-preview','aria-live':'polite'});
+      const target = h('section', {className:'admin-assignment-context','aria-labelledby':'admin-new-assignment'},
+        h('h2', {id:'admin-new-assignment',text:'Nuova assegnazione'}), destination);
+      const feedback = h('div', {className:'admin-assignment-feedback'});
+      const form = h('form', {className:'admin-card admin-assignment-form',noValidate:true},
         h('h1', {text:'Cambia assegnazione'}),
+        current,
         alertBox('Un account ha un solo ruolo operativo corrente. Modificarlo revoca tutte le sessioni.', 'warning'),
-        h('p', {text:`Account: ${user.display_name || user.email}`}),
-        roleField, orgField, locationField,
-        inputField('Motivo', 'assignment-reason', 'reason_code'), submit);
+        h('div', {className:'admin-assignment-fields'}, orgField, locationField, roleField,
+          inputField('Motivo', 'assignment-reason', 'reason_code')),
+        target, feedback, h('div',{className:'admin-assignment-actions'},submit));
       populate(role, options.roles, row => row.code, row => row.display_name);
-      populate(org, options.organizations, row => row.public_id, row => row.name);
-      function updateLocations() {
-        const rows = options.locations.filter(row => row.organization_public_id === org.value);
-        loc.disabled = rows.length === 0;
-        if (loc.disabled) {
-          loc.replaceChildren(h('option', {value:'', text:org.value
-            ? 'Nessuna sede disponibile'
-            : 'Seleziona prima l’organizzazione'}));
-        } else {
-          populate(loc, rows, row => row.public_id, row => row.name);
-        }
+      function updateDestination() {
+        destination.replaceChildren(summaryList([
+          ['Account',user.email],
+          ['Organizzazione',selectedLabel(org,'Da selezionare')],
+          ['Sede',selectedLabel(loc,org.value?'Nessuna sede specifica':'Da selezionare dopo l’organizzazione')],
+          ['Ruolo',selectedLabel(role,'Da selezionare')]
+        ]));
       }
-      org.onchange = updateLocations;
-      updateLocations();
+      populateScope(org, loc, options, updateDestination);
+      loc.onchange = role.onchange = updateDestination;
+      role.disabled = options.roles.length===0;
+      submit.disabled = org.disabled || role.disabled;
+      if (submit.disabled) feedback.append(alertBox('Non ci sono organizzazioni o ruoli disponibili per riassegnare l’account.','warning'));
       form.onsubmit = async event => {
         event.preventDefault();
+        if (submit.disabled) return;
         if (validationSummary(form)) return;
+        feedback.replaceChildren();
         setBusy(submit, true);
         const values = Object.fromEntries(new FormData(form));
         if (!values.location_public_id) values.location_public_id = null;
         try {
           await api.reassignAdminUser(id, values, etag);
           navigate(`/administration/users/${id}`, {replace:true});
-        } catch {
-          form.prepend(alertBox('Riassegnazione non completata.', 'danger'));
+        } catch (error) {
+          feedback.replaceChildren(error.status===412
+            ? staleDataAlert(load)
+            : alertBox('Riassegnazione non completata. Verifica lo stato prima di riprovare.', 'danger'));
           setBusy(submit, false);
+          if (error.status===412) submit.disabled=true;
         }
       };
       body.replaceChildren(form);

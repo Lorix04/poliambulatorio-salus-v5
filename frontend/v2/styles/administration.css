@@ -156,3 +156,96 @@
  .administration-main--new .admin-new-form>.admin-card:nth-child(2)>.field,
  .administration-main--new .admin-new-form>.admin-card:nth-child(3)>.field{display:grid;grid-template-columns:1fr}
 }
+
+/* Premium typography and scope review are limited to Administration. */
+.administration-shell,
+.administration-main,
+body:has(.administration-shell) .state-dialog {
+  --font: Geist, ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font);
+}
+.administration-main :is(h1,h2),
+body:has(.administration-shell) .state-dialog h2 {
+  font-family: Manrope, var(--font);
+  font-weight: 700;
+}
+.administration-main h1 { font-size: clamp(1.65rem,4vw,2.35rem); line-height: 1.18; overflow-wrap: anywhere; }
+.administration-main .admin-card,
+.administration-main .admin-info-banner { border-radius: var(--radius-lg); box-shadow: none; }
+.administration-main .admin-info-banner {
+  min-height: 0;
+  padding: .8rem 1rem;
+  margin-block-end: 1rem;
+  align-items: start;
+}
+.administration-main .admin-info-banner h2 { margin-block-end: .15rem; }
+.administration-main .admin-filters { gap: .85rem; margin-block-end: 1.25rem; }
+.administration-main .admin-filter-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.administration-main--users .admin-filters input { min-width: 0; }
+.administration-main .admin-options-status:empty,
+.administration-main .admin-assignment-feedback:empty { display: none; }
+.administration-main .admin-assignment-form { max-width: 54rem; gap: .85rem; }
+.administration-main .admin-assignment-form h1 { margin-block: 0; }
+.administration-main .admin-assignment-context {
+  border: 1px solid var(--salus-border);
+  border-radius: var(--radius-md);
+  background: var(--salus-admin-soft);
+  padding: .75rem .9rem;
+}
+.administration-main .admin-assignment-context h2 {
+  font-size: 1.05rem;
+  margin: 0 0 .3rem;
+}
+.administration-main .admin-assignment-context .summary-list { grid-template-columns: minmax(6.65rem,.7fr) minmax(0,2fr); gap: 0 .55rem; }
+.administration-main .admin-assignment-context .summary-list :is(dt,dd) {
+  padding: .23rem 0;
+  border: 0;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.administration-main .admin-assignment-context .summary-list dt { font-weight: var(--font-weight-semibold); }
+.administration-main .admin-assignment-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .85rem; }
+.administration-main .admin-assignment-fields .field { min-width: 0; }
+.administration-main .admin-assignment-actions { display: flex; justify-content: end; }
+.administration-main :is(.admin-assignment-form,.admin-new-form) select:disabled {
+  color: var(--salus-admin-muted);
+  background: var(--salus-admin-canvas);
+}
+body:has(.administration-shell) .state-dialog {
+  max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+}
+body:has(.administration-shell) .state-dialog__summary dd { overflow-wrap: anywhere; }
+
+@media (min-width:64rem) {
+  .administration-main--new .admin-new-form > :is(.admin-stage-scope,.admin-stage-role) > .field {
+    display: grid;
+    grid-template-columns: minmax(9rem,12rem) minmax(0,1fr);
+    align-items: center;
+    gap: .8rem;
+  }
+}
+@media (max-width:63.99rem) {
+  .administration-shell { --header-height: 3.75rem; }
+  .administration-shell .app-header {
+    height: calc(var(--header-height) + env(safe-area-inset-top,0px));
+    padding-block-start: env(safe-area-inset-top,0px);
+    padding-inline: .8rem;
+    gap: .55rem;
+    backdrop-filter: none;
+  }
+  .administration-main { padding-block-start: .9rem; }
+  .administration-main :is(.button,.admin-clear-filters,.field select,.field input) { min-block-size: 44px; }
+  .administration-main--users .admin-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .administration-main--users :is(.admin-search-field,.admin-filter-actions) { grid-column: 1 / -1; }
+  .administration-main .admin-filter-actions { justify-content: flex-start; }
+  .administration-main .admin-primary-link { min-inline-size: 0; }
+  .administration-main .admin-user-table td { grid-template-columns: minmax(5rem,29%) minmax(0,1fr); }
+}
+@media (max-width:35rem) {
+  .administration-main .admin-assignment-fields { grid-template-columns: 1fr; }
+  .administration-main .admin-assignment-actions .button { width: 100%; }
+  .administration-main .admin-info-banner { grid-template-columns: 2rem minmax(0,1fr); gap: .65rem; }
+  .administration-main .admin-info-banner .admin-symbol { width: 2rem; height: 2rem; }
+  .administration-main .admin-info-banner p { font-size: .86rem; }
+}

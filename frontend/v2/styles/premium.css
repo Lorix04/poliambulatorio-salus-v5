@@ -1325,3 +1325,37 @@ html:has(.patient-header--home) .notification-drawer h2 {
     min-height: 44px;
   }
 }
+.clinical-patient-context {
+  display: none;
+}
+
+@media (max-width: 63.99rem) {
+  .clinical-patient-context {
+    position: sticky;
+    top: calc(3.75rem + env(safe-area-inset-top, 0px));
+    z-index: var(--z-clinical-context);
+    align-self: start;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .15rem .7rem;
+    padding: .45rem .6rem;
+    margin-block: .4rem;
+    border: 1px solid var(--salus-border);
+    border-radius: var(--radius-md);
+    background: var(--salus-surface);
+    color: var(--salus-heading);
+    line-height: 1.25;
+    font-size: .825rem;
+    overflow-wrap: anywhere;
+  }
+  .clinical-patient-context strong {
+    font-weight: 650;
+  }
+  .clinical-patient-context__warning {
+    color: var(--salus-danger-text);
+    background: var(--salus-danger-surface);
+    border-radius: var(--radius-sm);
+    padding-inline: .25rem;
+  }
+}

@@ -3,6 +3,7 @@ import { alertBox, backLink, emptyState, formatDate, h, loadingState, serviceErr
 import { collectAllPages } from "./pagination-state.mjs";
 import { reportEditState } from "./report-edit-state.mjs";
 import { nurseAssignmentPanel } from "./doctor-nurse-assignments.mjs";
+import { clinicalPatientContext } from "./clinical-patient-context.mjs";
 
 const main = (className) => h("main", { className: `page-main doctor-main ${className}`, id: "main-content", tabindex: "-1" });
 const link = (href, label, iconName = null, className = "button button--secondary") => h("a", { className, href, "data-route": true }, iconName ? icon(iconName) : null, h("span", { text: label }));
@@ -364,7 +365,7 @@ function doctorNewReportDraft({ api, encounter, setLeaveGuard = () => {}, naviga
 }
 
 export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuard = () => {}, navigate = (path) => location.assign(path), signal }) {
-  const node = main("doctor-encounter-page"); const body = loadingState("Caricamento contesto clinico…"); node.append(body);
+  const node = main("doctor-encounter-page"); const body = h("div", {}, loadingState("Caricamento contesto clinico…")); node.append(body);
   const mobileQuery = window.matchMedia("(max-width:63.99rem)");
   let placeCompactContent = () => {};
   mobileQuery.addEventListener("change", () => placeCompactContent(), { signal });
@@ -443,7 +444,7 @@ export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuar
         }
       const mobileCompletion = h("div", { className: "doctor-mobile-completion" });
       const nav = tabs.querySelector("nav");
-      body.replaceChildren(top, content, mobileCompletion);
+      body.replaceChildren(top, clinicalPatientContext(encounter.patient, Boolean(allergy)), content, mobileCompletion);
       placeCompactContent = () => {
         const mobile = mobileQuery.matches;
         nav.classList.toggle("doctor-tabs--compact", mobile);
@@ -646,8 +647,34 @@ function doctorAmendReport({ api, report, encounter, etag, setLeaveGuard, naviga
   );
 }
 export function doctorReportDetailPage({ api, id, amendment = false, setLeaveGuard = () => {}, navigate = (path) => location.assign(path) }) {
-  const node=main("doctor-report-detail-page"); const body=loadingState("Caricamento referto…"); node.append(body); let currentEdit=false;
-  const load=async()=>{ if(currentEdit) return; try { const result=await api.getReport(id); const report=result.payload.data; const encounterResult=await api.getEncounter(report.encounter_public_id); const encounter=encounterResult.payload.data; const etag=result.headers.get("ETag"); const view=amendment?doctorAmendReport({api,report,encounter,etag,setLeaveGuard,navigate}):report.status==="DRAFT"?doctorDraftReport({api,report,encounter,etag,setLeaveGuard,reload:load}):doctorFinalReport({api,report,encounter,reload:load}); body.replaceChildren(doctorSafetyBanner(encounter,{reportFinalized:["FINAL","AMENDED"].includes(report.status)}),view); } catch(error){ body.replaceChildren(serviceError(error,load)); } };
+  const node = main("doctor-report-detail-page");
+  const body = h("div", {}, loadingState("Caricamento referto…"));
+  node.append(body);
+  const load = async () => {
+    try {
+      const result = await api.getReport(id);
+      const report = result.payload.data;
+      const encounter = (await api.getEncounter(report.encounter_public_id)).payload.data;
+      const etag = result.headers.get("ETag");
+      const editing = amendment || report.status === "DRAFT";
+      const warning = editing
+        ? doctorAllergyWarning(await api.getDossier(encounter.patient.public_id))
+        : null;
+      const view = amendment
+        ? doctorAmendReport({ api, report, encounter, etag, setLeaveGuard, navigate })
+        : report.status === "DRAFT"
+          ? doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload: load })
+          : doctorFinalReport({ api, report, encounter, reload: load });
+      body.replaceChildren(
+        doctorSafetyBanner(encounter, { reportFinalized: ["FINAL", "AMENDED"].includes(report.status) }),
+        ...(warning ? [warning] : []),
+        clinicalPatientContext(encounter.patient, Boolean(warning)),
+        view
+      );
+    } catch (error) {
+      body.replaceChildren(serviceError(error, load));
+    }
+  };
   load(); return node;
 }
 

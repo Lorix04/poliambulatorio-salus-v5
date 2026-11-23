@@ -3,6 +3,7 @@
 import { icon } from "./icons.mjs";
 import { alertBox, backLink, emptyState, formatDate, h, loadingState, mountDialog, serviceError, setBusy, summaryList, validationSummary } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
+import { clinicalPatientContext } from "./clinical-patient-context.mjs";
 
 const root = (extra = "") => h("main", { className: `page-main nurse-main ${extra}`, id: "main-content", tabindex: "-1" });
 const dayKey = (value) => value ? new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value)) : "";
@@ -346,6 +347,7 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onSaved, on
       nursePerson(encounter, true),
       h("div", { className: "nurse-patient-banner__visit" }, icon("heart-pulse"), h("div", {}, h("strong", { text: encounter.appointment.service_name }), h("span", { text: `${dateLabel(encounter.appointment.starts_at)} · ${timeLabel(encounter.appointment.starts_at)}` }), h("span", { text: areaLabel(encounter) }))),
       h("div", { className: "nurse-patient-banner__status" }, nurseStatus(encounter))),
+    clinicalPatientContext(encounter.patient),
     h("div", { className: "nurse-detail__content" },
       h("div", { className: "nurse-clinical-column" }),
       h("aside", { className: "nurse-instructions" }, icon("file-text"), h("div", {},

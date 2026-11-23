@@ -387,3 +387,153 @@
 @media (max-width: 47.99rem) {
   .gov-audit-actions { justify-content: flex-start; }
 }
+
+/* Auditor: results and export precede the filter controls on every viewport. */
+.gov-audit,
+.gov-audit-dialog {
+  color: var(--salus-text);
+  font-family: Geist, system-ui, sans-serif;
+}
+.gov-audit .page-header h1,
+.gov-audit h2,
+.gov-audit-dialog :is(h2, h3) {
+  color: var(--salus-heading);
+  font-family: Manrope, Geist, system-ui, sans-serif;
+}
+.gov-audit .page-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, .6fr);
+  align-items: start;
+  gap: var(--space-3);
+  min-height: 0;
+  padding-inline-end: 0;
+  margin-block-end: var(--space-4);
+}
+.gov-audit .page-header > .cluster:empty {
+  display: none;
+}
+.gov-audit .page-header > .gov-scope-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.gov-audit .page-intro,
+.gov-audit .gov-audit-context p,
+.gov-audit .gov-audit-result-status {
+  color: var(--salus-text-secondary);
+}
+.gov-audit .page-header .gov-audit-context {
+  position: static;
+  min-height: 0;
+  width: auto;
+  padding: .65rem .8rem;
+  gap: .6rem;
+  background: var(--salus-green-100);
+  border-color: var(--salus-border);
+  border-radius: var(--radius-md);
+}
+.gov-audit .gov-audit-context strong {
+  color: var(--salus-heading);
+  margin-block-end: .12rem;
+}
+.gov-audit .gov-info.gov-audit-context > .icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex-basis: 1.2rem;
+  color: var(--salus-green-700);
+}
+.gov-audit .gov-audit-top {
+  gap: var(--space-3);
+}
+.gov-audit .gov-audit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .55rem 1rem;
+  padding: .75rem .9rem;
+  background: var(--salus-surface);
+  border: 1px solid var(--salus-border);
+  border-radius: var(--radius-md);
+}
+.gov-audit .gov-audit-results-label {
+  min-width: 0;
+}
+.gov-audit .gov-audit-results-label h2 {
+  margin: 0;
+  font-size: 1.12rem;
+  scroll-margin-block-start: calc(var(--header-height, 4rem) + .75rem);
+}
+.gov-audit .gov-audit-result-status {
+  margin: .2rem 0 0;
+  font-size: .88rem;
+}
+.gov-audit :is(.gov-audit-filters, .gov-audit-results) {
+  border-color: var(--salus-border);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+.gov-audit .gov-audit-filters {
+  padding: .25rem;
+}
+.gov-audit .gov-audit-filters > summary {
+  color: var(--salus-heading);
+}
+.gov-audit .gov-audit-filter-status {
+  color: var(--salus-text-secondary);
+}
+.gov-audit .gov-audit-filter-request {
+  display: inline-block;
+  max-inline-size: min(100%, 28ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+.gov-audit :is(.gov-field input, .gov-field select, .gov-page-arrow, .gov-reset, .gov-mini-button),
+.gov-audit-dialog :is(.gov-field input, .gov-dialog__close) {
+  min-height: 44px;
+}
+.gov-audit .gov-page-arrow {
+  min-width: 44px;
+}
+.gov-audit .gov-result-head__actions {
+  gap: var(--space-3);
+  padding-block-start: var(--space-3);
+}
+.gov-audit .gov-card .data-table :is(th, td) {
+  color: var(--salus-text);
+}
+.gov-audit-dialog .gov-export-summary {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 63.99rem) {
+  .gov-audit .page-header {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .6rem;
+  }
+}
+@media (max-width: 47.99rem) {
+  .gov-audit .gov-audit-results {
+    padding: .65rem;
+  }
+  .gov-audit .gov-audit-results .data-table--responsive td {
+    display: grid;
+    grid-template-columns: minmax(4.5rem, .65fr) minmax(0, 1fr);
+    gap: .35rem;
+    padding: .35rem 0;
+    color: var(--salus-text);
+  }
+  .gov-audit .gov-audit-results .data-table--responsive td::before {
+    margin: 0;
+    color: var(--salus-text-secondary);
+  }
+  .gov-audit .gov-audit-results .data-table--responsive td[data-label='Evento'] {
+    font-weight: 650;
+  }
+  .gov-audit .gov-audit-results .data-table--responsive td[data-label='Azioni'] .button {
+    justify-self: start;
+  }
+  .gov-audit-dialog :is(.gov-dialog__head, .gov-dialog__content) {
+    padding: .85rem 1rem;
+  }
+}

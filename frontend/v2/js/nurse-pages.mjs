@@ -212,6 +212,11 @@ function clinicalObservationEditor(api, encounter, dossier, target, onSaved, onR
   const showValidation = () => {
     const summary = validationSummary(form);
     for (const error of form.querySelectorAll(".nurse-input-wrap > .field__error")) error.parentElement.after(error);
+    for (const field of [form.elements.systolic, form.elements.diastolic]) {
+      if (!field.validity.customError) continue;
+      const link = summary?.querySelector(`a[href="#${field.id}"]`);
+      if (link) link.textContent = `${field.labels[0].textContent}: controlla il valore`;
+    }
     return summary;
   };
   const feedback = (message, tone) => {

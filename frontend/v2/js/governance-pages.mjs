@@ -155,7 +155,7 @@ export function auditorRegistry({api}, {exportMode=false}={}){
 export function auditorExports(ctx){return auditorRegistry(ctx,{exportMode:true})}
 
 export function governanceOrganization({api}){
-  const node=main('Organizzazione','Gestisci le informazioni organizzative del poliambulatorio, incluse sedi, stanze, staff e servizi.');node.classList.add('gov-organization');
+  const node=main('Organizzazione','Dati dell’organizzazione, sedi e stanze nel tuo perimetro.');node.classList.add('gov-organization','gov-manager-page');
   const overview=card('',loadingState());overview.classList.add('gov-organization-hero');
   api.governanceOrganization().then(o=>{if(!overview.isConnected)return;overview.replaceChildren(mk('div','gov-org-hero__identity',mk('span','gov-org-icon',icon('building')),mk('div','gov-org-hero__description',mk('div','gov-org-hero__title',h('h2',{text:o?.name||'Organizzazione'}),statusBadge(o?.status)),h('p',{text:'Struttura sanitaria e organizzativa del poliambulatorio'})),dl([['Codice organizzazione',o?.code],['Stato',statusBadge(o?.status)]])));}).catch(e=>overview.replaceChildren(serviceError(e)));
   // Read-only details open in a dialog: the former unattached panel made “Apri” ineffective.
@@ -163,7 +163,7 @@ export function governanceOrganization({api}){
   const locations=pagedList((page)=>api.governanceLocations(page),['Sede','Indirizzo','Stato','Azioni'],r=>[rowIdentity('building',r.name,(r.code||r.name).slice(0,2).toUpperCase()),r.address,statusBadge(r.status),rowAction('Apri',(e)=>locationDetail('Dettaglio sede', [['building','Sede',r.name],['file-text','Codice',r.code],['map-pin','Indirizzo',r.address],['shield-check','Stato',statusBadge(r.status)]],e.currentTarget))],{hideSinglePageFooter:true});
   const rooms=pagedList((page)=>api.governanceRooms(page),['Stanza','Tipo','Sede','Stato','Azioni'],r=>[rowIdentity(r.room_type==='CARDIOLOGY'?'heart-pulse':r.room_type==='DERMATOLOGY'?'shield-check':'door-open',r.name),nameOf(roomNames,r.room_type),r.location_name,statusBadge(r.status),rowAction('Apri',(e)=>locationDetail('Dettaglio stanza', [['door-open','Stanza',r.name],['file-text','Codice',r.code],['file-text','Tipo',nameOf(roomNames,r.room_type)],['building','Sede',r.location_name],['users','Capienza',r.capacity],['shield-check','Stato',statusBadge(r.status)]],e.currentTarget))],{hideSinglePageFooter:true});
   node.append(overview,mk('div','gov-grid gov-grid--side',
-    card('',sectionHeading('building','Sedi','Elenco delle sedi operative del poliambulatorio.'),locations),
+    card('',sectionHeading('building','Sedi','Sedi visibili con la tua assegnazione.'),locations),
     mk('aside','gov-info gov-info--organization',mk('span','gov-info__badge',icon('info')),mk('div','gov-info__copy',
       h('strong',{text:'Governance organizzativa'}),
       h('p',{text:'Questa sezione permette di consultare i dati organizzativi e di configurazione del poliambulatorio, inclusi sedi, stanze, prestazioni e personale.'}),
@@ -175,7 +175,7 @@ export function governanceOrganization({api}){
 // Lists rely on server-side pagination; rows are not filtered across pages.
 function pagedList(load,labels,cells,options){return promisePage(load,(items)=>emptyOrTable(labels.map((label,i)=>({label,render:row=>{const content=cells(row)[i];return content instanceof Node?content:visible(content)}})),items),options);}
 export function governanceServices({api}){
-  const node=main('Prestazioni','Consulta specialità e prestazioni disponibili nel poliambulatorio.');node.classList.add('gov-services');
+  const node=main('Prestazioni','Catalogo dell’organizzazione. Cerca una prestazione per consultarne durata e tariffa.');node.classList.add('gov-services','gov-manager-page');
   const detail=detailPanel('Dettaglio prestazione','Seleziona una prestazione per visualizzarne i dati.');
   let selectedService=null;function showService(r){selectedService=r.code;detail.replaceChildren(detailHeading('Dettaglio prestazione','file-text'),h('h3',{className:'gov-detail-lead',text:r.name}),statusBadge(r.status),richDetail([['clock','Durata standard',`${r.duration_minutes} minuti`],['file-text','Tariffa corrente',r.price_amount!=null?new Intl.NumberFormat('it-IT',{style:'currency',currency:r.price_currency||'EUR'}).format(Number(r.price_amount)):'Non definita'],['heart-pulse','Specialità',r.specialty],['file-text','Codice',r.code],['shield-check','Stato',statusBadge(r.status)]]));}
   const results=mk('div','gov-service-results',loadingState());const search=input('search','Cerca prestazione…');const specialty=select('specialty',anyOpt);const status=select('status',[...anyOpt,['ACTIVE','Attive'],['INACTIVE','Inattive']]);
@@ -197,7 +197,7 @@ export function governanceServices({api}){
   };
   const render=()=>{
     const list=current;
-    results.replaceChildren(emptyOrTable([{label:'Prestazione',key:'name'},{label:'Specialità',key:'specialty'},{label:'Durata',render:r=>`${r.duration_minutes} min`},{label:'Tariffa',render:r=>r.price_amount?new Intl.NumberFormat('it-IT',{style:'currency',currency:r.price_currency||'EUR'}).format(Number(r.price_amount)):'Non definita'},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>showService(r))}],list),mk('div','gov-list-footer',notice(`${total} ${total === 1 ? "prestazione corrispondente" : "prestazioni corrispondenti"} · ricerca sull’intero perimetro autorizzato.`),govPager({page,hasNext,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}})));
+    results.replaceChildren(emptyOrTable([{label:'Prestazione',key:'name'},{label:'Specialità',key:'specialty'},{label:'Durata',render:r=>`${r.duration_minutes} min`},{label:'Tariffa',render:r=>r.price_amount?new Intl.NumberFormat('it-IT',{style:'currency',currency:r.price_currency||'EUR'}).format(Number(r.price_amount)):'Non definita'},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>{showService(r);const heading=detail.querySelector('h2');heading.tabIndex=-1;heading.focus();})}],list),mk('div','gov-list-footer',notice(`${total} ${total === 1 ? "prestazione corrispondente" : "prestazioni corrispondenti"} · ricerca sull’intero perimetro autorizzato.`),govPager({page,hasNext,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}})));
     if(list.length&&!list.some(r=>r.code===selectedService))showService(list[0]);
   };
   const newSearch=()=>{page=1;++serial;results.replaceChildren(loadingState());clearTimeout(searchTimer);searchTimer=setTimeout(load,160);};
@@ -208,9 +208,9 @@ export function governanceServices({api}){
   queueMicrotask(()=>load());return node;
 }
 export function governancePractitioners({api}){
- const node=main('Professionisti','Consulta assegnazioni, qualifiche e abilitazioni professionali.');node.classList.add('gov-practitioners');
+ const node=main('Professionisti','Consulta assegnazioni, qualifiche e abilitazioni professionali.');node.classList.add('gov-practitioners','gov-manager-page');
  const search=input('search','Cerca professionista…'),specialty=select('specialty',anyOpt),location=select('location',anyOpt),credential=select('credential',[...anyOpt,['VALID','Valida'],['EXPIRED','Scaduta'],['PENDING','In verifica']]);
- const filters=mk('div','gov-filter-panel',field('Ricerca',search),mk('div','gov-filter-grid gov-filter-grid--three',field('Specialità',specialty),field('Sede',location),field('Credenziale',credential)));
+ const filters=mk('div','gov-filter-panel',field('Ricerca',search),mk('div','gov-filter-grid gov-filter-grid--three',field('Specialità',specialty),field('Sede',location),field('Credenziale',credential)),notice('La sede filtra le assegnazioni nella pagina corrente.'));
  const detail=detailPanel('Dettaglio professionista','Seleziona un professionista per visualizzare abilitazioni e scadenze.');const root=mk('div','gov-practitioner-list',loadingState());let page=1,current=[],hasNext=false;
  function show(r){
   const c=(r.credentials||[])[0];
@@ -302,7 +302,7 @@ function careCommandDialog({title, content, trigger, submitLabel, cancelFirst = 
 
 export function governanceCareRelationships({api, store}){
   const node = main('Relazioni assistenziali', 'Consulta e gestisci le relazioni assistenziali nel tuo ambito.');
-  node.classList.add('gov-relationships');
+  node.classList.add('gov-relationships','gov-manager-page');
   const canManage = store.hasCapability('care_relationship.manage');
   const search = input('search', 'Cerca paziente o professionista…');
   const type = select('type', [...anyOpt, ['LONGITUDINAL','Longitudinale'], ['FOLLOW_UP','Follow-up']]);
@@ -354,7 +354,7 @@ export function governanceCareRelationships({api, store}){
       && (!practitioner.value || row.practitioner?.public_id === practitioner.value));
     root.replaceChildren(emptyOrTable([
       {label:'Paziente',render:row=>row.patient?.display_name}, {label:'Professionista',render:row=>row.practitioner?.display_name},
-      {label:'Tipo relazione',render:row=>nameOf(scopeNames,row.scope)}, {label:'Valida dal',render:row=>careDate(row.valid_from)},
+      {label:'Tipo relazione',render:row=>nameOf(scopeNames,row.scope)}, {label:'Ambito',render:siteLabel}, {label:'Valida dal',render:row=>careDate(row.valid_from)},
       {label:'Valida fino al',render:row=>careDate(row.valid_until)}, {label:'Stato',render:row=>statusBadge(row.status)},
       {label:'Azioni',render:row=>rowAction('Apri',()=>{show(row);focusDetail();})},
     ], rows), mk('div','gov-list-footer', notice('Ricerca e filtri sulla pagina corrente.'),
@@ -469,6 +469,7 @@ export function governanceCareRelationships({api, store}){
 // F43 auxiliary navigation surfaces: each uses existing read-only projections.
 export function governanceOverview({api}){
  const node=main('Panoramica','Quadro sintetico delle risorse organizzative disponibili nel perimetro autorizzato.');
+ node.classList.add('gov-manager-page');
  const grid=mk('div','gov-grid gov-overview-grid');node.append(grid);
  const sections=[['Sedi',()=>api.governanceLocations(1)],['Stanze',()=>api.governanceRooms(1)],['Prestazioni',()=>api.governanceServices(1)],['Professionisti',()=>api.governancePractitioners(1)]];
  for(const [title,load] of sections){const value=card(title,loadingState());grid.append(value);load().then(r=>{if(!value.isConnected)return;const count=r.payload?.total;value.replaceChildren(h('h2',{text:title}),h('strong',{className:'gov-overview-count',text:Number.isFinite(count)?String(count):'—'}),notice('Elementi presenti nel perimetro consentito.'));}).catch(e=>value.replaceChildren(h('h2',{text:title}),serviceError(e)));}

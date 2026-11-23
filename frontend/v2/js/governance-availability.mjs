@@ -173,6 +173,22 @@ function formFor(kind, api, catalogs, state) {
       required: true, maxlength: 500, rows: 3, autocomplete: "off" });
     grid.append(field("Motivo", reason));
   }
+  const siteControl = form.elements.location_public_id ?? form.elements.room_public_id;
+  const scopeValue = h("span", { id: controlId(kind, "scope") });
+  const scopeNote = h("div", { className: "gov-availability-write-scope" },
+    h("strong", { text: "Sede di salvataggio" }), scopeValue);
+  function showScope() {
+    const sites = kind === "block" ? catalogs.rooms : catalogs.sites;
+    const resource = sites.find(row => row.public_id === siteControl.value);
+    const site = kind === "block" ? resource?.location_name : resource?.name;
+    scopeValue.textContent = site || (kind === "block"
+      ? "Scegli una stanza per identificare la sede."
+      : "Scegli la sede a cui applicare la regola.");
+  }
+  siteControl.setAttribute("aria-describedby", scopeValue.id);
+  siteControl.addEventListener("change", showScope);
+  showScope();
+  form.prepend(scopeNote);
   const review = h("button", { type: "submit", className: "button", text: "Verifica e continua" });
   form.append(h("div", { className: "cluster" }, review));
   form.addEventListener("input", (event) => {
@@ -227,13 +243,14 @@ function formFor(kind, api, catalogs, state) {
       payload: initial, rows, command: api[operation.command], trigger: review, signal: state.signal,
       onSuccess(receipt) {
         form.reset();
+        showScope();
         startOffset?.sync();
         endOffset?.sync();
         state.drafts.delete(kind);
         const notice = alertBox(`Registrazione salvata. ${operation.label}. Riferimento ${receipt.public_id}.`, "success");
         notice.removeAttribute("role");
         state.receipt.replaceChildren(notice);
-        state.inventory.showCreated(kind);
+        state.inventory.showCreated(kind, initial.location_public_id);
       },
     });
   });
@@ -241,13 +258,21 @@ function formFor(kind, api, catalogs, state) {
 }
 
 export function governanceAvailability({ api, session, signal, setLeaveGuard }) {
-  const main = h("main", { className: "page-main governance-main gov-availability", id: "main-content", tabindex: "-1" },
+  const main = h("main", { className: "page-main governance-main gov-manager-page gov-availability", id: "main-content", tabindex: "-1" },
     pageHeader("Disponibilità professionisti", "Registra orari ricorrenti, eccezioni e indisponibilità nel fuso Europe/Rome."));
   if (!session?.capabilities?.includes("organization.manage")) {
     main.append(serviceError({ status: 403 }));
     return main;
   }
   const inventory = createAvailabilityRuleList({ api, signal });
+  const inventoryHeading = inventory.root.querySelector("h2");
+  main.querySelector(".page-header .cluster").append(h("a", {
+    className: "button button--secondary", href: `#${inventoryHeading.id}`, text: "Vai alle regole configurate",
+    onClick(event) {
+      event.preventDefault();
+      inventoryHeading.focus();
+    },
+  }));
   const state = { drafts: new Set(), receipt: h("div", { className: "gov-availability-receipt",
     role: "status", "aria-atomic": "true" }), signal, inventory };
   const body = h("div", { className: "gov-availability-layout" });
@@ -282,6 +307,9 @@ export function governanceAvailability({ api, session, signal, setLeaveGuard }) 
       choice.addEventListener("change", changeForm);
       changeForm();
       const editor = h("section", { className: "card gov-card" }, h("h2", { text: "Registra una regola" }),
+        h("p", { className: "gov-manager-scope",
+          text: sites.length > 1 ? "Puoi registrare regole nelle sedi attive della tua organizzazione. Scegli la sede per ogni regola."
+            : "Puoi registrare regole nelle risorse attive del tuo perimetro autorizzato." }),
         h("div", { className: "gov-availability-form" }, field("Operazione", choice), activeForm));
       const info = h("aside", { className: "card gov-card gov-availability-info" },
         h("h2", { text: "Effetto sulle prenotazioni" }),

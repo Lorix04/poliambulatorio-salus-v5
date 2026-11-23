@@ -1252,3 +1252,76 @@ html:has(.patient-header--home) .notification-drawer h2 {
     overflow-wrap: anywhere;
   }
 }
+
+/* Keep the premium treatment local to Health Manager surfaces. */
+.gov-manager-page,
+.staff-shell:has(.gov-manager-page) .app-header {
+  --font: Geist, ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font);
+}
+.gov-manager-page :is(h1, h2, h3) {
+  font-family: Manrope, var(--font);
+  color: var(--salus-heading);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.025em;
+}
+.gov-manager-page .page-header h1 {
+  font-size: clamp(1.6rem, 4vw, 2.35rem);
+}
+.gov-manager-page :is(.gov-card, .gov-detail, .gov-info) {
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+.gov-manager-page :is(.gov-field input, .gov-field select, .gov-field textarea, .gov-page-arrow, .gov-mini-button) {
+  min-block-size: 44px;
+}
+.gov-manager-page :is(.gov-detail, .gov-card, .gov-field) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.gov-manager-page .gov-detail h2:focus-visible,
+.gov-manager-page #availability-rules-heading {
+  scroll-margin-block-start: 4.5rem;
+}
+.gov-manager-page .gov-manager-scope {
+  margin-block: .35rem .85rem;
+  color: var(--salus-text-secondary);
+  font-size: .875rem;
+}
+.gov-manager-page .gov-availability-write-scope {
+  display: grid;
+  gap: .25rem;
+  border-inline-start: .2rem solid var(--salus-primary);
+  border-radius: var(--radius-sm);
+  padding: .65rem .8rem;
+  background: var(--salus-green-100);
+  color: var(--salus-primary-strong);
+}
+
+@media (max-width: 63.99rem) {
+  .staff-shell:has(.gov-manager-page) .app-header {
+    height: calc(3.75rem + env(safe-area-inset-top, 0px));
+    padding-block-start: env(safe-area-inset-top, 0px);
+    background: var(--salus-surface);
+    backdrop-filter: none;
+  }
+  .gov-manager-page :is(.gov-grid, .gov-column, .gov-availability-layout, .gov-availability-form) {
+    gap: var(--space-3);
+  }
+}
+@media (max-width: 47.99rem) {
+  .gov-manager-page :is(.gov-card, .gov-detail) {
+    padding: .8rem;
+  }
+  .gov-manager-page :is(.gov-service-filters, .gov-filter-grid--three) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gov-manager-page .data-table [data-label="Azioni"] .button {
+    width: 100%;
+  }
+  .gov-manager-page .gov-availability-form button[type="submit"] {
+    width: 100%;
+    min-height: 44px;
+  }
+}

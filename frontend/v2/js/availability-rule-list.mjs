@@ -42,7 +42,8 @@ export function createAvailabilityRuleList({ api, signal }) {
   const announcement = h("p", { role: "status", "aria-atomic": "true", className: "muted" });
   const results = h("div");
   const root = h("section", { className: "card gov-card gov-rule-inventory", "aria-labelledby": "availability-rules-heading" },
-    h("h2", { id: "availability-rules-heading", text: "Regole configurate" }),
+    h("h2", { id: "availability-rules-heading", tabindex: "-1", text: "Regole configurate" }),
+    h("p", { className: "gov-manager-scope", text: "Questi filtri riguardano l’elenco. La sede di salvataggio si sceglie nell’editor." }),
     h("div", { className: "gov-availability-fields" }, filter("Tipologia di regola", kind), filter("Sede delle regole", site)),
     heading, announcement, results);
   let generation = 0;
@@ -97,9 +98,9 @@ export function createAvailabilityRuleList({ api, signal }) {
         ...locations.map((row) => option(row.public_id, row.name)));
       if (locations.some((row) => row.public_id === selected)) site.value = selected;
     },
-    showCreated(type) {
+    showCreated(type, locationId) {
       kind.value = type;
-      site.value = "";
+      site.value = [...site.options].some(option => option.value === locationId) ? locationId : "";
       return load();
     },
   };

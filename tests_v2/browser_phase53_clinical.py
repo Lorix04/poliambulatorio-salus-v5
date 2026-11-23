@@ -117,6 +117,13 @@ def doctor_flow(run, chromium):
     button(unsaved, "Resta qui").click()
     expect(leave).to_be_focused()
     expect(draft).to_have_value("Nota sintetica non salvata.")
+    doctor.set_viewport_size({"width": 390, "height": 460})
+    draft.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+    draft.focus()
+    doctor_identity = doctor.locator(".doctor-safety__patient strong").evaluate(MEASURE)
+    print("CLINICAL_IDENTITY_DOCTOR_EDIT " + json.dumps(doctor_identity), flush=True)
+    if root := os.environ.get("SALUS_PHASE54_CLINICAL_REVIEW"):
+        doctor.screenshot(path=Path(root) / "doctor-identita-compilazione.png", animations="disabled")
     with zoom_context(chromium) as (context, worker):
         context.add_cookies(doctor.context.cookies())
         zoomed = context.pages[0]
@@ -267,10 +274,21 @@ def nurse_flow(run, chromium):
     nurse.get_by_role("link", name="Frequenza cardiaca:", exact=False).press("Enter")
     expect(heart).to_be_focused()
     expect(heart).to_be_in_viewport()
+    nurse_identity = nurse.locator(".nurse-patient-banner .nurse-person strong").evaluate(MEASURE)
+    print("CLINICAL_IDENTITY_NURSE_EDIT " + json.dumps(nurse_identity), flush=True)
+    if root := os.environ.get("SALUS_PHASE54_CLINICAL_REVIEW"):
+        nurse.screenshot(path=Path(root) / "nurse-identita-compilazione.png", animations="disabled")
     assert heart.evaluate("""el => {
         const r = el.getBoundingClientRect();
         return el === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
     }""")
+    nurse.set_viewport_size({"width": 390, "height": 844})
+    heart.fill("")
+    systolic.fill("120")
+    save.click()
+    expect(nurse.locator("#nurse-diastolic-error")).to_contain_text("sistolica e diastolica")
+    expect(nurse.locator(".error-summary")).not_to_contain_text("servono entrambi i valori")
+    expect(nurse.locator(".error-summary")).not_to_contain_text("inserisci entrambi i valori")
     fill_observation(nurse, "125")
     reset = button(nurse, "Annulla")
     reset.click()

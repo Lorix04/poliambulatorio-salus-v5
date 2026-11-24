@@ -1,6 +1,6 @@
 import { icon } from "./icons.mjs";
-import { alertBox, backLink, emptyState, formatDate, h, loadingState, serviceError, setBusy, statusBadge, validationSummary } from "./components.mjs";
-import { collectAllPages } from "./pagination-state.mjs";
+import { alertBox, backLink, emptyState, formatDate, h, loadingState, pagination, serviceError, setBusy, statusBadge, validationSummary } from "./components.mjs";
+import { collectAllPages, normalizePage } from "./pagination-state.mjs";
 import { reportEditState } from "./report-edit-state.mjs";
 import { nurseAssignmentPanel } from "./doctor-nurse-assignments.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
@@ -95,7 +95,7 @@ export function doctorTodayPage({ api, todayOnly = true }) {
     body.replaceChildren(loadingState("Caricamento attività di oggi…"));
     try {
       // Encounters are the primary worklist. An unavailable reports service must not hide it.
-      const [encountersOutcome, reportsOutcome] = await Promise.allSettled([collectAllPages((page, size) => api.listEncounters(page, size)), api.listReports(1)]);
+      const [encountersOutcome, reportsOutcome] = await Promise.allSettled([collectAllPages((page, size) => api.listEncounters(page, size)), api.listReports(1, 3, null, "DRAFT")]);
       if (encountersOutcome.status === "rejected") throw encountersOutcome.reason;
       const rows = encountersOutcome.value.items
         .filter((row) => Number.isFinite(Date.parse(row.appointment?.starts_at)))
@@ -112,6 +112,7 @@ export function doctorTodayPage({ api, todayOnly = true }) {
       if (reportsOutcome.status === "rejected") draftsCard.append(serviceError(reportsOutcome.reason, load));
       else if (drafts.length) for (const row of drafts.slice(0, 3)) draftsCard.append(h("div", { className: "doctor-draft-row" }, icon("file-text"), h("div", {}, h("strong", { text: "Paziente assegnato" }), h("span", { text: reportLabel(row.report_type) }), h("small", { text: `Creato ${doctorDate(row.created_at, { dateStyle: "short", timeStyle: "short" })}` })), link(`/app/doctor/reports/${row.public_id}`, "Apri")));
       else draftsCard.append(h("p", { className: "muted", text: "Nessuna bozza aperta." }));
+      if (drafts.length) draftsCard.append(link("/app/doctor/reports?status=DRAFT", "Vedi tutte le bozze"));
       const next = todayRows.find((row) => row.status === "PLANNED" && Date.parse(row.appointment.starts_at) >= now.getTime());
       const nextCard = h("section", { className: "card doctor-card doctor-next" }, h("h2", { text: "Prossimo accesso" }));
       if (next) nextCard.append(h("div", { className: "doctor-next__panel" }, h("strong", { className: "doctor-next__time", text: timeOf(next.appointment.starts_at) }), h("div", { className: "doctor-person-cell" }, h("span", { className: "doctor-avatar", text: initials(next.patient.display_name) }), h("div", {}, h("strong", { text: next.patient.display_name }), h("span", { text: doctorDate(next.patient.date_of_birth, { dateStyle: "short" }) }))), h("span", {}, icon("heart-pulse"), next.appointment.service_name), h("span", {}, icon("map-pin"), next.location?.name || "Sede"), link(`/app/doctor/encounters/${next.public_id}`, "Apri", null, "button")));
@@ -252,11 +253,49 @@ function doctorSummary({ encounter, dossier, report }) {
     h("aside", { className: "doctor-side-stack" }, details, reportCard)
   );
 }
+function mountClinicalCatalog({ form, loadCodes, categories, id }) {
+  const select = form.elements.clinical_code_public_id;
+  const submit = form.querySelector('[type="submit"]');
+  const feedback = h("div", { id, className: "stack", tabindex: "-1", "aria-live": "polite" });
+  select.setAttribute("aria-describedby", id);
+  select.closest("label").after(feedback);
+  const load = async () => {
+    select.disabled = true;
+    submit.disabled = true;
+    feedback.replaceChildren(h("p", { className: "muted", text: "Caricamento catalogo clinico…" }));
+    try {
+      const result = await loadCodes();
+      const choices = result.items.filter(item => categories.includes(item.category));
+      select.replaceChildren(h("option", { value: "", text: "Seleziona" }),
+        ...choices.map(item => h("option", { value: item.public_id, text: item.display })));
+      if (!choices.length) {
+        feedback.replaceChildren(alertBox("Il catalogo non contiene voci per questo modulo.", "warning"));
+        return;
+      }
+      select.disabled = false;
+      submit.disabled = false;
+      feedback.replaceChildren();
+    } catch {
+      const retry = h("button", { type: "button", className: "button button--secondary", text: "Riprova catalogo",
+        onClick: async () => {
+          feedback.focus();
+          await load();
+          if (document.activeElement === feedback && !select.disabled) select.focus();
+        },
+      });
+      feedback.replaceChildren(alertBox("Catalogo clinico non disponibile.", "danger"), retry);
+    }
+  };
+  load();
+  return () => (select.disabled ? feedback : select).focus();
+}
+
 function doctorObservationForm(api, encounter, reload) {
   const form = h("form", { className: "card doctor-card doctor-observation-form", id: "doctor-observation-form" }, h("h2", { text: "Registra parametro" }), h("label", { className: "field" }, "Parametro", h("select", { name: "clinical_code_public_id", required: true }, h("option", { value: "", text: "Seleziona un parametro" }))), h("label", { className: "field" }, "Valore", h("input", { name: "value_numeric", type: "number", step: "any", required: true })), h("label", { className: "field" }, "Unità di misura", h("input", { name: "unit_code", maxlength: "64", placeholder: "mmHg, bpm, %…" })), h("div", { className: "doctor-form-actions" }, h("button", { className: "button", type: "submit", text: "Registra" }), h("button", { className: "button button--secondary", type: "reset", text: "Annulla" })), h("p", { className: "doctor-form-note" }, icon("info"), "Il parametro verrà associato all’accesso clinico corrente."));
   const select = form.elements.clinical_code_public_id;
-  collectAllPages((page, size) => api.listClinicalCodes(page, size)).then((result) => { for (const code of result.items.filter((item) => ["OBSERVATION", "VITAL"].includes(item.category))) select.append(h("option", { value: code.public_id, text: code.display })); }).catch(() => form.prepend(alertBox("Catalogo dei parametri non disponibile.", "warning")));
-  form.onsubmit = async (event) => { event.preventDefault(); if (validationSummary(form)) return; const button = form.querySelector('[type="submit"]'); setBusy(button, true); try { await api.createObservation(encounter.public_id, { clinical_code_public_id: select.value, value_type: "QUANTITY", value_numeric: Number(form.elements.value_numeric.value), unit_code: form.elements.unit_code.value || null, status: "FINAL" }); form.reset(); await reload(); } catch { form.prepend(alertBox("Registrazione non completata. Verifica lo stato dell’accesso.", "danger")); } finally { setBusy(button, false); } };
+  mountClinicalCatalog({ form, loadCodes: () => collectAllPages((page, size) => api.listClinicalCodes(page, size)),
+    categories: ["OBSERVATION", "VITAL"], id: "doctor-observation-catalog" });
+  form.onsubmit = async (event) => { event.preventDefault(); if (select.disabled || validationSummary(form)) return; const button = form.querySelector('[type="submit"]'); setBusy(button, true); try { await api.createObservation(encounter.public_id, { clinical_code_public_id: select.value, value_type: "QUANTITY", value_numeric: Number(form.elements.value_numeric.value), unit_code: form.elements.unit_code.value || null, status: "FINAL" }); form.reset(); await reload(); } catch { form.prepend(alertBox("Registrazione non completata. Verifica lo stato dell’accesso.", "danger")); } finally { setBusy(button, false); } };
   return form;
 }
 
@@ -302,25 +341,28 @@ function doctorObservations({ api, encounter, dossier, reload }) {
     h("div", { className: "doctor-two-column" }, history, editor)
   );
 }
-function doctorAssertionForm(api, encounter, kind, reload) {
+function doctorAssertionForm(api, encounter, kind, reload, loadCodes) {
   const cfg = { allergies:["Aggiungi allergia","ALLERGY"], problems:["Aggiungi problema","PROBLEM"], medications:["Aggiungi farmaco","MEDICATION"] }[kind];
   const form = h("form", { className: "doctor-inline-form", hidden: true }, h("label", { className: "field" }, "Voce clinica", h("select", { name: "clinical_code_public_id", required: true }, h("option", { value: "", text: "Seleziona" }))), kind === "allergies" ? h("label", { className: "field" }, "Dichiarazione", h("select", { name: "assertion" }, h("option", { value: "PRESENT", text: "Presente" }), h("option", { value: "KNOWN_ABSENT", text: "Assenza nota" }), h("option", { value: "UNKNOWN", text: "Non noto" }))) : null, h("label", { className: "field" }, kind === "medications" ? "Dosaggio dichiarato" : "Nota", h("textarea", { name: "note", maxlength: "4000" })), h("div", { className: "doctor-form-actions" }, h("button", { className: "button", type: "submit", text: "Registra" }), h("button", { className: "button button--secondary", type: "button", text: "Annulla", onClick: () => { form.hidden = true; } })));
   const select = form.elements.clinical_code_public_id;
-  collectAllPages((page, size) => api.listClinicalCodes(page, size)).then((result) => { for (const code of result.items.filter((item) => item.category === cfg[1])) select.append(h("option", { value: code.public_id, text: code.display })); });
-  form.onsubmit = async (event) => { event.preventDefault(); if (validationSummary(form)) return; const button = form.querySelector('[type="submit"]'); setBusy(button, true); try { let payload; if (kind === "allergies") payload = { clinical_code_public_id: select.value || null, assertion: form.elements.assertion.value, clinical_status: "ACTIVE", note: form.elements.note.value || null }; else if (kind === "medications") payload = { clinical_code_public_id: select.value, status: "ACTIVE", dosage_text: form.elements.note.value || null }; else payload = { clinical_code_public_id: select.value, status: "ACTIVE", note: form.elements.note.value || null }; await api.createClinicalAssertion(encounter.public_id, kind, payload); await reload(); } catch { form.prepend(alertBox("Registrazione non completata.", "danger")); } finally { setBusy(button, false); } };
-  form.dataset.label = cfg[0]; return form;
+  const focusCatalog = mountClinicalCatalog({ form, loadCodes, categories: [cfg[1]], id: "doctor-" + kind + "-catalog" });
+  form.onsubmit = async (event) => { event.preventDefault(); if (select.disabled || validationSummary(form)) return; const button = form.querySelector('[type="submit"]'); setBusy(button, true); try { let payload; if (kind === "allergies") payload = { clinical_code_public_id: select.value || null, assertion: form.elements.assertion.value, clinical_status: "ACTIVE", note: form.elements.note.value || null }; else if (kind === "medications") payload = { clinical_code_public_id: select.value, status: "ACTIVE", dosage_text: form.elements.note.value || null }; else payload = { clinical_code_public_id: select.value, status: "ACTIVE", note: form.elements.note.value || null }; await api.createClinicalAssertion(encounter.public_id, kind, payload); await reload(); } catch { form.prepend(alertBox("Registrazione non completata.", "danger")); } finally { setBusy(button, false); } };
+  return { form, focusCatalog, label: cfg[0] };
 }
 
-function conditionSection({ api, encounter, title, kind, rows, columns, reload, iconName, danger = false }) {
-  const form = doctorAssertionForm(api, encounter, kind, reload);
-  const action = encounter.status === "IN_PROGRESS" ? h("button", { className: "button button--secondary", type: "button", onClick: () => { form.hidden = !form.hidden; if (!form.hidden) form.querySelector("select")?.focus(); } }, icon("plus"), h("span", { text: form.dataset.label })) : null;
+function conditionSection({ api, encounter, title, kind, rows, columns, reload, loadCodes, iconName, danger = false }) {
+  const { form, focusCatalog, label } = doctorAssertionForm(api, encounter, kind, reload, loadCodes);
+  const action = encounter.status === "IN_PROGRESS" ? h("button", { className: "button button--secondary", type: "button", onClick: () => { form.hidden = !form.hidden; if (!form.hidden) focusCatalog(); } }, icon("plus"), h("span", { text: label })) : null;
   const table = h("div", { className: "doctor-table-wrap" }, h("table", { className: "doctor-table" }, h("thead", {}, h("tr", {}, ...columns.map((col) => h("th", { scope: "col", text: col.label })))), h("tbody", {}, ...rows.map((row) => h("tr", {}, ...columns.map((col) => h("td", {}, col.render(row))))))));
   return h("section", { className: "card doctor-card doctor-condition-card" }, h("div", { className: "doctor-card__header" }, h("h2", { className: danger ? "doctor-heading--danger" : "" }, icon(iconName), title), action), rows.length ? table : h("p", { className: "muted", text: "Nessuna informazione registrata." }), form);
 }
 
 function doctorConditions({ api, encounter, dossier, reload }) {
+  let catalog;
+  const loadCodes = () => catalog ??= collectAllPages((page, size) => api.listClinicalCodes(page, size))
+    .catch(error => { catalog = null; throw error; });
   const colsBase = [{ label:"Voce", render:(row)=>h("strong", { text: row.display || (row.assertion === "KNOWN_ABSENT" ? "Nessuna allergia nota" : "Informazione non specificata") }) }, { label:"Stato", render:(row)=>statusBadge(row.status) }, { label:"Data di documentazione", render:(row)=>h("span", { text: doctorDate(row.recorded_at, { dateStyle:"medium" }) }) }];
-  return h("div", { className: "doctor-section-page doctor-conditions-page" }, h("header", { className: "doctor-section-heading" }, h("div", {}, h("h1", { text: "Problemi e allergie" }), h("p", { text: "Consulta le informazioni cliniche rilevanti per la gestione della visita." }))), conditionSection({ api, encounter, title:"Allergie", kind:"allergies", rows:dossier.allergies || [], reload, iconName:"triangle-alert", danger:true, columns:[{label:"Allergene",render:colsBase[0].render},{label:"Stato",render:colsBase[1].render},{label:"Data di documentazione",render:colsBase[2].render}] }), conditionSection({ api, encounter, title:"Problemi attivi", kind:"problems", rows:dossier.problems || [], reload, iconName:"heart-pulse", columns:[{label:"Problema",render:colsBase[0].render},{label:"Stato",render:colsBase[1].render},{label:"Data di insorgenza",render:colsBase[2].render}] }), conditionSection({ api, encounter, title:"Farmaci dichiarati", kind:"medications", rows:dossier.medications || [], reload, iconName:"file-text", columns:[{label:"Farmaco",render:colsBase[0].render},{label:"Stato",render:colsBase[1].render},{label:"Data di dichiarazione",render:colsBase[2].render}] }), alertBox("Alcune informazioni sono in sola lettura in base al contesto assistenziale corrente.", "info"));
+  return h("div", { className: "doctor-section-page doctor-conditions-page" }, h("header", { className: "doctor-section-heading" }, h("div", {}, h("h1", { text: "Problemi e allergie" }), h("p", { text: "Consulta le informazioni cliniche rilevanti per la gestione della visita." }))), conditionSection({ api, encounter, title:"Allergie", kind:"allergies", rows:dossier.allergies || [], reload, loadCodes, iconName:"triangle-alert", danger:true, columns:[{label:"Allergene",render:colsBase[0].render},{label:"Stato",render:colsBase[1].render},{label:"Data di documentazione",render:colsBase[2].render}] }), conditionSection({ api, encounter, title:"Problemi attivi", kind:"problems", rows:dossier.problems || [], reload, loadCodes, iconName:"heart-pulse", columns:[{label:"Problema",render:colsBase[0].render},{label:"Stato",render:colsBase[1].render},{label:"Data di insorgenza",render:colsBase[2].render}] }), conditionSection({ api, encounter, title:"Farmaci dichiarati", kind:"medications", rows:dossier.medications || [], reload, loadCodes, iconName:"file-text", columns:[{label:"Farmaco",render:colsBase[0].render},{label:"Stato",render:colsBase[1].render},{label:"Data di dichiarazione",render:colsBase[2].render}] }), alertBox("Alcune informazioni sono in sola lettura in base al contesto assistenziale corrente.", "info"));
 }
 
 function doctorNewReportDraft({ api, encounter, setLeaveGuard = () => {}, navigate = (path) => location.assign(path) }) {
@@ -683,36 +725,43 @@ export function doctorReportsPage({ api }) {
   const body = loadingState("Caricamento referti…");
   node.append(body);
 
-  const load = async () => {
+  const status = h("select", { id: "doctor-report-status" },
+    h("option", { value: "", text: "Tutti i referti" }),
+    h("option", { value: "DRAFT", text: "Bozze" }));
+  status.value = new URLSearchParams(location.search).get("status") === "DRAFT" ? "DRAFT" : "";
+  const filters = h("label", { className: "field", for: "doctor-report-status" }, "Stato", status);
+  node.prepend(h("header", { className: "doctor-page-heading" },
+    h("div", {}, h("h1", { text: "Referti" }), h("p", { text: "Bozze e versioni finalizzate degli accessi autorizzati." })), filters));
+  let generation = 0;
+  const load = async (page = 1) => {
+    const current = ++generation;
+    body.replaceChildren(loadingState());
     try {
-      const result = await api.listReports(1);
-      const rows = result.payload.items || [];
-      const header = h("header", { className: "doctor-page-heading" },
-        h("div", {},
-          h("h1", { text: "Referti" }),
-          h("p", { text: "Bozze e versioni finalizzate degli accessi autorizzati." })
-        )
-      );
+      const result = await api.listReports(page, 25, null, status.value || null);
+      if (current !== generation) return;
+      const data = normalizePage(result.payload, page);
       const section = h("section", { className: "card doctor-card" });
-      if (rows.length) {
-        section.append(h("div", { className: "doctor-report-list" }, ...rows.map((row) =>
+      section.append(h("p", { text: data.total === 1 ? "1 referto" : data.total + " referti" }));
+      if (data.items.length) {
+        section.append(h("div", { className: "doctor-report-list" }, ...data.items.map((row) =>
           h("article", { className: "doctor-report-list-row" },
-            h("div", {},
-              h("strong", { text: reportLabel(row.report_type) }),
-              h("span", { text: doctorDate(row.created_at, { dateStyle: "medium", timeStyle: "short" }) })
-            ),
+            h("div", {}, h("strong", { text: reportLabel(row.report_type) }),
+              h("span", { text: doctorDate(row.created_at, { dateStyle: "medium", timeStyle: "short" }) })),
             statusBadge(row.status),
-            link(`/app/doctor/reports/${row.public_id}`, "Apri")
+            link("/app/doctor/reports/" + row.public_id, "Apri")
           )
         )));
       } else {
-        section.append(emptyState("Nessun referto", "Non risultano referti visibili."));
+        section.append(emptyState(status.value ? "Nessuna bozza" : "Nessun referto", "Nessun risultato per questo filtro."));
       }
-      body.replaceChildren(header, section);
+      section.append(pagination({ page: data.page, hasNext: data.hasNext,
+        onPrevious: () => load(data.page - 1), onNext: () => load(data.page + 1) }));
+      body.replaceChildren(section);
     } catch (error) {
-      body.replaceChildren(serviceError(error, load));
+      if (current === generation) body.replaceChildren(serviceError(error, () => load(page)));
     }
   };
+  status.onchange = () => load();
   load();
   return node;
 }

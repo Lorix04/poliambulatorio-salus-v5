@@ -1,7 +1,7 @@
 """Real PostgreSQL report races, immutable history and private byte storage."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 import tempfile
@@ -322,3 +322,29 @@ def test_report_api_etag_patient_visibility_and_document_headers(identity_databa
             link=db.scalar(select(PatientAccountLink).where(PatientAccountLink.user_id==user_id));link.status="REVOKED";link.revoked_at=NOW
         assert patient.get(path).status_code==404
         assert patient.get(f"/api/v2/documents/{doc_id}/content").status_code==404
+
+def test_report_draft_queue_filters_before_pagination(identity_database):
+    _, doctor, service, draft = setup_report(identity_database)
+    with identity_database.begin() as db:
+        for index in range(1, 28):
+            timestamp = draft.created_at + timedelta(minutes=index)
+            report = Report(organization_id=draft.organization_id, encounter_id=draft.encounter_id,
+                            patient_id=draft.patient_id, author_practitioner_id=draft.author_practitioner_id,
+                            report_type=draft.report_type, sequence=index + 1, status="FINAL",
+                            created_at=timestamp, updated_at=timestamp)
+            db.add(report)
+            db.flush()
+            version = ReportVersion(report_id=report.id, version_no=1, status="FINAL", body="Referto sintetico",
+                                    author_practitioner_id=report.author_practitioner_id,
+                                    agent_user_id=doctor.user_id, agent_role="DOCTOR", activity="FINALIZE",
+                                    occurred_at=timestamp, recorded_at=timestamp, finalized_at=timestamp)
+            db.add(version)
+            db.flush()
+            report.current_version_id = version.id
+    with identity_database() as db:
+        recent, total = service.list(db, doctor, page_size=25)
+        assert total == 28 and all(row["status"] == "FINAL" for row in recent)
+        rows, total = service.list(db, doctor, page_size=1, status="DRAFT")
+        assert total == 1 and [row["public_id"] for row in rows] == [str(draft.public_id)]
+    with identity_database() as db, pytest.raises(ResourceNotFoundError):
+        service.list(db, replace(doctor, organization_id=999999), page_size=1, status="DRAFT")

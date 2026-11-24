@@ -154,7 +154,7 @@ asincrona.
 
 | Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit | Status/errori |
 |---|---|---|---|---|
-| `GET /reports` | Patient own released/Doctor relationship | page, page_size, optional encounter_public_id → metadata page | encounter filter is applied to the already authorized query; no body | 200; 403 |
+| `GET /reports` | Patient own released/Doctor relationship | page, page_size, optional encounter_public_id and status → metadata page | encounter filter is applied to the already authorized query; no body | 200; 403 |
 | `POST /encounters/{id}/reports` | Doctor relationship `report.manage` | type,body → DRAFT | active/completed encounter; audit | 201; 409 |
 | `PATCH /reports/{id}/draft` | author/qualified Doctor | body + If-Match → DRAFT | current DRAFT only; version++/audit | 200; 409 REPORT_ALREADY_FINAL |
 | `POST /reports/{id}/finalize` | author/qualified Doctor | If-Match → FINAL version | validation; immutable version/audit/outbox | 200; 409/422 |

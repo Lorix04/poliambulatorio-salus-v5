@@ -111,7 +111,7 @@ class ReportService:
             self._audit(db, principal, "REPORT_READ", row, request_id)
         return result
 
-    def list(self, db, principal, *, page=1, page_size=25, encounter_public_id=None):
+    def list(self, db, principal, *, page=1, page_size=25, encounter_public_id=None, status=None):
         # A bounded page is selected from a resource-authorized query; no bodies.
         from app.v2.clinical.models import Encounter
         if not principal.has("report.read"):
@@ -129,6 +129,8 @@ class ReportService:
                 query = query.join(Encounter, Encounter.id == Report.encounter_id).where(
                     Encounter.public_id == encounter_public_id
                 )
+            if status is not None:
+                query = query.where(Report.status == status)
             total = db.scalar(select(func.count()).select_from(query.subquery()))
             rows = list(db.scalars(query.order_by(Report.created_at.desc(), Report.public_id).offset((page-1)*page_size).limit(page_size)))
             return [{**self.summary(row), "encounter_public_id": str(db.get(Encounter, row.encounter_id).public_id)} for row in rows], total

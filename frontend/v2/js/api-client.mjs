@@ -60,7 +60,7 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
       method: "POST", authenticated: true, unwrap: false,
       extraHeaders: { "If-Match": etag },
     }),
-    listReports: (page = 1, pageSize = 25, encounterPublicId = null) => request(`/api/v2/reports?${query({ page, page_size: pageSize, encounter_public_id: encounterPublicId })}`, { unwrap: false }),
+    listReports: (page = 1, pageSize = 25, encounterPublicId = null, status = null) => request(`/api/v2/reports?${query({ page, page_size: pageSize, encounter_public_id: encounterPublicId, status })}`, { unwrap: false }),
     getReport: (id) => request(`/api/v2/reports/${id}`, { unwrap: false }),
     createReport: (encounter, body) => request(`/api/v2/encounters/${encounter}/reports`, { method:"POST", body, authenticated:true, unwrap:false }),
     changeReport: (id, action, body, etag) => request(`/api/v2/reports/${id}/${action}`, { method:action === "draft" ? "PATCH" : "POST", body, authenticated:true, unwrap:false, extraHeaders:{"If-Match":etag} }),

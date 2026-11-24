@@ -34,7 +34,7 @@ test("F40 Fidelity patient surfaces retain real semantics while adopting the moc
 
 test("F40 Fidelity booking collapses completed steps into a summary and exposes a truthful review", () => {
   const booking = body(workflow, "receptionBook", "receptionAppointment");
-  for (const token of ["reception-booking-summary", "Orario selezionato", "Prima di confermare", "Nota amministrativa (opzionale)", "Non disponibile nel contratto API corrente"]) {
+  for (const token of ["reception-booking-summary", "Orario selezionato", "Prima di confermare"]) {
     assert.ok(booking.includes(token), `booking fidelity missing ${token}`);
   }
   assert.match(booking, /setStep\(patientSelect\.value \? 2 : 1\)/);

@@ -1,3 +1,4 @@
+import { formatClinicalDecimal } from "./clinical-values.mjs";
 import { icon } from "./icons.mjs";
 import { alertBox, backLink, emptyState, formatDate, h, loadingState, pagination, serviceError, setBusy, statusBadge, validationSummary } from "./components.mjs";
 import { collectAllPages, normalizePage } from "./pagination-state.mjs";
@@ -9,7 +10,7 @@ const main = (className) => h("main", { className: `page-main doctor-main ${clas
 const link = (href, label, iconName = null, className = "button button--secondary") => h("a", { className, href, "data-route": true }, iconName ? icon(iconName) : null, h("span", { text: label }));
 const doctorDate = (value, options = { dateStyle: "medium" }) => formatDate(value, { timeZone: "Europe/Rome", ...options });
 const timeOf = (value) => doctorDate(value, { timeStyle: "short" });
-const valueOf = (row) => row.value_numeric ?? row.value_text ?? (row.value_boolean === null || row.value_boolean === undefined ? "Non disponibile" : row.value_boolean ? "Sì" : "No");
+const valueOf = (row) => formatClinicalDecimal(row.value_numeric) ?? row.value_text ?? (row.value_boolean === null || row.value_boolean === undefined ? "Non disponibile" : row.value_boolean ? "Sì" : "No");
 const ageOf = (dob) => {
   if (!dob) return null;
   const born = new Date(dob); if (Number.isNaN(born.valueOf())) return null;

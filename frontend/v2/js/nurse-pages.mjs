@@ -1,3 +1,4 @@
+import { formatClinicalDecimal } from "./clinical-values.mjs";
 // F42 — Nurse. Clinical actions use only encounter-scoped, authorized API projections.
 // No client-side activity-completion state is invented: completion refers to the encounter.
 import { icon } from "./icons.mjs";
@@ -372,7 +373,7 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onSaved, on
     starter.append(action); clinical.append(starter);
   } else clinical.append(h("section", { className: "nurse-card" }, h("h3", { text: "Accesso concluso" }), h("p", { className: "nurse-muted", text: "La registrazione di nuove rilevazioni non è disponibile su un accesso completato." })));
   const obs = (dossier.observations || []).filter((row) => row.status !== "ENTERED_IN_ERROR").slice(0, 5);
-  if (obs.length) clinical.append(h("section", { className: "nurse-card nurse-recent" }, h("h3", { text: "Ultime rilevazioni visibili" }), h("ul", {}, ...obs.map((row) => h("li", {}, h("strong", { text: row.display || row.code || "Parametro" }), h("span", { text: `${row.value_numeric ?? row.value_text ?? "—"} ${row.unit_code || ""}` }))))));
+  if (obs.length) clinical.append(h("section", { className: "nurse-card nurse-recent" }, h("h3", { text: "Ultime rilevazioni visibili" }), h("ul", {}, ...obs.map((row) => h("li", {}, h("strong", { text: row.display || row.code || "Parametro" }), h("span", { text: `${formatClinicalDecimal(row.value_numeric) ?? row.value_text ?? "—"} ${row.unit_code || ""}` }))))));
   return section;
 }
 

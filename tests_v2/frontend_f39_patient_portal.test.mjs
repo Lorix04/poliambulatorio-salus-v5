@@ -55,7 +55,7 @@ test("F39 privacy uses only the patient projections and does not expose staff id
   assert.match(workflow, /api\.getCurrentPrivacyNotice\(\)/);
   assert.match(workflow, /api\.listOwnConsents/);
   assert.match(workflow, /api\.listOwnAccessLog/);
-  assert.match(workflow, /informazioni minimizzate/);
+  assert.match(workflow, /Identità degli operatori e dettagli tecnici restano riservati/);
   assert.equal(workflow.includes("staff_email"), false);
   assert.equal(workflow.includes("actor_email"), false);
   assert.equal(workflow.includes("tel:+390000000000"), false);

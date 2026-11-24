@@ -19,10 +19,13 @@ function selectFilter(id,name,label,values){return h('label',{className:'field'}
 const statusOptions=['ACTIVE','INVITED','LOCKED','SUSPENDED','DISABLED'].map(x=>({value:x,label:({ACTIVE:'Attivo',INVITED:'Invitato',LOCKED:'Bloccato',SUSPENDED:'Sospeso',DISABLED:'Disabilitato'})[x]}));
 function roleChoices(rows){return rows.filter(Boolean).map(row=>({value:row.code||row.role_code,label:row.display_name||row.role_name||row.code||row.role_code}));}
 
-export function administrationUsers({api}) {
+export function administrationUsers({api, mode = "users"}) {
+ const sessions = mode === "sessions";
  const node=root('users');const newAccount=link('/administration/users/new','Nuovo account','button admin-primary-link');newAccount.prepend(icon('plus'));
- node.append(heading('Utenti','Gestisci gli account, i ruoli assegnati e lo stato di accesso al sistema.',newAccount));
- node.append(h('section',{className:'admin-info-banner'},h('span',{className:'admin-symbol'},icon('info')),h('div',{},h('h2',{text:'Area di amministrazione'}),h('p',{text:'Questa sezione è riservata alla gestione tecnica di account, ruoli e sessioni.'}),h('p',{text:'Non consente l’accesso a dati clinici o informazioni dei pazienti.'}))));
+ node.append(sessions
+   ? heading('Sessioni per account','Cerca un account e apri il dettaglio per consultare o revocare tutte le sue sessioni.')
+   : heading('Utenti','Gestisci gli account, i ruoli assegnati e lo stato di accesso al sistema.',newAccount));
+ if (!sessions) node.append(h('section',{className:'admin-info-banner'},h('span',{className:'admin-symbol'},icon('info')),h('div',{},h('h2',{text:'Area di amministrazione'}),h('p',{text:'Questa sezione è riservata alla gestione tecnica di account, ruoli e sessioni.'}),h('p',{text:'Non consente l’accesso a dati clinici o informazioni dei pazienti.'}))));
  const form=h('form',{className:'admin-filters',noValidate:true},
   textFilter('admin-user-search','q','Cerca per nome o e-mail','Nome o e-mail'),
   selectFilter('admin-user-status','status','Stato',statusOptions),
@@ -37,7 +40,10 @@ export function administrationUsers({api}) {
  {label:'Stato',render:row=>badge(row.status)},
  {label:'Ruoli',render:row=>h('span',{className:'admin-role-pill',text:row.assignment?.role_name||'Non assegnato'})},
  {label:'Ultimo accesso',render:row=>shortDate(row.last_access_at)},
- {label:'Azioni',render:row=>h('div',{className:'admin-actions'},actionLink(row.public_id))}
+ {label:'Azioni',render:row=>h('div',{className:'admin-actions'},sessions
+   ? h('a',{className:'button button--secondary admin-open',href:'/administration/users/'+row.public_id+'?view=sessions',
+       'data-route':true,'aria-label':'Gestisci sessioni di '+row.email,text:'Gestisci sessioni'})
+   : actionLink(row.public_id))}
  ],rows,'admin-user-table'):emptyState('Nessun account','Nessun utente corrisponde ai filtri.'));
  const nav=countFooter(Number(payload.total??rows.length),page,Boolean(payload.links?.next),(to)=>{if(to>0&&(to<page||Boolean(payload.links?.next))){page=to;load();}});
  const controls=nav.querySelectorAll('button');controls[0].disabled=page<=1;controls[1].disabled=!payload.links?.next;body.append(nav);
@@ -67,10 +73,8 @@ function statusControl(api,id,row,etag,load){
 function sessionBlock(api,id,row,loadParent){
  const panel=section('Sessioni attive','clock','Sessioni attualmente attive per questo account.');const body=h('div',{},loadingState());panel.append(body);let page=1;
  async function load(){body.replaceChildren(loadingState());try{const response=await api.listAdminUserSessions(id,page);const p=response.payload;body.replaceChildren(p.items?.length?table([
- {label:'Dispositivo / Browser',render:()=>h('span',{className:'admin-muted',text:'Non disponibile dall’API'})},
  {label:'Ultimo utilizzo',render:s=>shortDate(s.last_seen_at)},
- {label:'Scadenza',render:s=>shortDate(s.idle_expires_at)},
- {label:'Ruolo attivo',render:()=>h('span',{className:'admin-muted',text:'Non esposto dall’API'})}
+ {label:'Scadenza',render:s=>shortDate(s.idle_expires_at)}
  ],p.items,'admin-sessions-table'):emptyState('Nessuna sessione','Non risultano sessioni attive.'));
  if(p.links?.next||page>1)body.append(pagination({page,hasNext:!!p.links?.next,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}}));
  if(row.active_session_count>0)body.append(h('div',{className:'admin-session-actions'},button('Revoca tutte le sessioni',()=>confirmationDialog({
@@ -82,12 +86,20 @@ function sessionBlock(api,id,row,loadParent){
  load();return panel;
 }
 export function administrationUserDetail({api,id}){
+ let sessionHeadingFocused=false;
  const node=root('detail');const body=h('div',{className:'admin-detail-body'},loadingState());node.append(body);
  async function load(){body.replaceChildren(loadingState());try{const result=await api.getAdminUser(id);const row=result.payload.data;const etag=result.headers?.get('ETag');const assignment=row.assignment;
  const intro=h('header',{className:'admin-detail-heading'},backLink('/administration/users','Utenti'),h('div',{className:'admin-detail-title'},h('h1',{text:row.display_name||row.email}),badge(row.status)),h('p',{className:'page-intro',text:'Dettagli dell’account e gestione di ruoli, sessioni e sicurezza.'}));
  const personal=section('Informazioni account','users',null,[h('div',{className:'admin-user-summary'},h('div',{className:'admin-profile'},avatar(row,true),h('div',{},h('strong',{text:row.display_name||row.email}),h('p',{text:row.email}),row.employee_code?h('small',{text:`Codice: ${row.employee_code}`}):null)),h('div',{className:'admin-summary-piece'},icon('calendar-days'),h('div',{},h('span',{text:'Creato il'}),h('strong',{text:date(row.created_at)}))),h('div',{className:'admin-summary-piece'},icon('user-round'),h('div',{},h('span',{text:'Stato account'}),badge(row.status))))]);
  const rolePanel=section('Ruoli assegnati','users','Perimetro dell’assegnazione corrente.',[h('div',{className:'admin-role-toolbar'},link(`/administration/users/${id}/assignment`,'Cambia assegnazione','button admin-primary-link')),table([{label:'Organizzazione',render:()=>assignment?.organization||'Nessuna specifica'},{label:'Sede',render:()=>assignment?.location||'Nessuna specifica'},{label:'Ruolo',render:()=>assignment?.role_name||'Non assegnato'},{label:'Stato',render:()=>badge(row.status)}],[row],'admin-role-table')]);
- body.replaceChildren(intro,personal,rolePanel,sessionBlock(api,id,row,load),statusControl(api,id,row,etag,load));
+ const sessions = sessionBlock(api,id,row,load);
+ body.replaceChildren(intro,personal,rolePanel,sessions,statusControl(api,id,row,etag,load));
+ if (new URLSearchParams(location.search).get('view') === 'sessions' && !sessionHeadingFocused) {
+   sessionHeadingFocused=true;
+   const heading=sessions.querySelector('h2');
+   heading.tabIndex=-1;
+   heading.focus();
+ }
  }catch(error){body.replaceChildren(serviceError(error,load));}}
  load();return node;
 }
@@ -221,5 +233,7 @@ export function administrationAssignment({api, id, navigate}) {
   return node;
 }
 export function administrationRoles({api}){const node=root('roles');node.append(heading('Ruoli','Catalogo dei ruoli disponibili. Ogni account ha una sola assegnazione operativa corrente.'));const body=loadingState();node.append(body);api.listAdminRoles().then(r=>body.replaceWith(table([{label:'Ruolo',key:'display_name'},{label:'Codice',key:'code'}],r.payload.items))).catch(err=>body.replaceWith(serviceError(err)));return node;}
-export function administrationSessions(){const node=root('sessions');node.append(heading('Sessioni','La gestione delle sessioni è disponibile dal dettaglio di ogni account.'),alertBox('Il backend espone la revoca di tutte le sessioni di un account, non la revoca selettiva.'),link('/administration/users','Apri utenti'));return node;}
+export function administrationSessions({api}) {
+ return administrationUsers({api, mode: 'sessions'});
+}
 export function administrationSecurity(){const node=root('security');node.append(heading('Sicurezza','Area tecnica separata dalla gestione clinica.'),section('Controlli di sicurezza','shield',null,[summaryList([['Autorizzazioni','Verificate lato server'],['Ruolo corrente','Singola assegnazione'],['Riassegnazione','Revoca tutte le sessioni'],['Dati clinici','Non disponibili in Administration']])]));return node;}

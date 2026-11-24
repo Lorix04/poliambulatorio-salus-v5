@@ -32,10 +32,10 @@ test("F38 notification drawer uses real notification data and only supported act
   assert.match(shells, /markNotificationRead/);
   assert.match(shells, /text: "Segna come letta"/);
   assert.match(shells, /text: "Vedi tutte"/);
-  // F49: without a bulk API, the control must use individual conditional writes.
+  // Phase 7.2: drawer and page share the recipient-scoped endpoint.
   assert.match(shells, /Segna tutte come lette/);
-  assert.match(shells, /state: "UNREAD", page: 1, page_size: 100/);
-  assert.match(shells, /markNotificationRead\(item\.public_id/);
+  assert.match(shells, /state: "UNREAD", page: 1, page_size: 1/);
+  assert.match(shells, /await api\.markAllNotificationsRead\(\)/);
 });
 
 test("F38 shell landmarks include labelled navigation, main content and persistent footer", () => {

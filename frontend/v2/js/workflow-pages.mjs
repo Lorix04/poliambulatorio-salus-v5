@@ -719,7 +719,11 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
             ))
           )
         );
-        const preConfirm = h("aside", { className: "reception-review-side" }, h("section", { className: "reception-inline-info reception-inline-info--strong reception-before-confirm" }, icon("info"), h("div", {}, h("h2", { text: "Prima di confermare" }), h("p", { text: "Verifica con il paziente che data, orario e recapiti siano corretti." }))), h("label", { className: "field reception-admin-note", for: "booking-admin-note" }, h("span", {}, icon("file-text"), h("span", { text: "Nota amministrativa (opzionale)" })), h("textarea", { id: "booking-admin-note", rows: "4", maxlength: "500", disabled: true, placeholder: "Non disponibile nel contratto API corrente" }), h("small", { text: "Il campo è mostrato per coerenza visiva, ma non viene inviato finché il contratto backend non lo supporta." })));
+        const preConfirm = h("aside", { className: "reception-review-side" },
+          h("section", { className: "reception-inline-info reception-inline-info--strong reception-before-confirm" },
+            icon("info"), h("div", {},
+              h("h2", { text: "Prima di confermare" }),
+              h("p", { text: "Verifica con il paziente che data, orario e recapiti siano corretti." }))));
         const actions = h("div", { className: "reception-review-actions" }, h("button", { className: "button button--secondary", type: "button", id: "reception-review-back", text: "Indietro" }), h("button", { className: "button", type: "button", id: "reception-review-confirm" }, icon("calendar-check"), h("span", { text: "Conferma prenotazione" })));
         review.replaceChildren(h("div", { className: "reception-review-layout" }, summaryCard, preConfirm), actions);
         review.hidden = false; bookingLayout.hidden = true; slots.hidden = true; setStep(4); review.scrollIntoView({ block: "start" });

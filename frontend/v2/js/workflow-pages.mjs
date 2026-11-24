@@ -986,8 +986,10 @@ export function patientAppointment({ id, scheduling, api, store }) {
       card.append(controls);
       const help = h("aside", { className: "card patient-appointment-help" },
         h("h2", { text: "Serve aiuto?" }),
-        h("div", { className: "patient-appointment-help__body" }, h("span", { className: "patient-round-icon patient-round-icon--large", "aria-hidden": "true" }, icon("headset")), h("div", {}, h("strong", { text: "Contatta la segreteria" }), h("p", { text: "Per informazioni sull’appuntamento o per eventuali necessità, il nostro staff è a tua disposizione." }))),
-        h("button", { className: "button button--secondary patient-contact-button", type: "button", disabled: true, title: "Usa i contatti ufficiali forniti dal centro" }, icon("phone"), h("span", { text: "Contatta la segreteria" }))
+        h("div", { className: "patient-appointment-help__body" },
+          h("span", { className: "patient-round-icon patient-round-icon--large", "aria-hidden": "true" }, icon("headset")),
+          h("div", {}, h("strong", { text: "Segreteria del centro" }),
+            h("p", { text: "Per informazioni sull’appuntamento usa i recapiti ufficiali forniti dal centro." })))
       );
       body.replaceChildren(header, h("div", { className: "patient-appointment-detail-layout" }, card, help), reschedule);
     } catch (error) { body.replaceChildren(serviceError(error, load)); }
@@ -1063,43 +1065,88 @@ function privacyTable(columns, rows) {
 export function patientPrivacy({ api }) {
   const node = h("main", { className: "patient-main patient-privacy-page", id: "main-content", tabindex: "-1" });
   const backToProfile = h("a", { className: "patient-back-link patient-privacy-back-link", href: "/app/patient/profile", "data-route": true }, icon("arrow-left"), h("span", { text: "Profilo" }));
-  const top = h("div", { className: "patient-privacy-top" },
-    pageHeader("Privacy", "Gestisci le tue informazioni privacy, i consensi e consulta chi ha avuto accesso ai tuoi dati."),
-    h("aside", { className: "patient-privacy-callout" }, h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("user-round")), h("div", {}, h("strong", { text: "Vuoi aggiornare e-mail o telefono?" }), h("p", { text: "Puoi modificare i tuoi dati di contatto nella sezione Profilo." }), h("a", { className: "patient-inline-link", href: "/app/patient/profile", "data-route": true }, h("span", { text: "Vai al profilo" }), icon("arrow-right"))))
-  );
-  const body = h("div", { className: "stack patient-privacy" }, loadingState()); node.append(backToProfile, top, body);
-  Promise.all([api.getCurrentPrivacyNotice(), api.listOwnConsents(1, PAGE_SIZE), api.listOwnAccessLog(1, PAGE_SIZE)]).then(([notice, consentResult, accessResult]) => {
-    const consents = normalizePage(consentResult.payload, 1).items; const accesses = normalizePage(accessResult.payload, 1).items;
-    const noticeAction = notice ? h("button", { className: "button patient-privacy-notice__action", type: "button", onClick: (event) => {
-      const dialog = h("dialog", { className: "dialog patient-privacy-notice-dialog", "aria-label": "Informativa privacy" },
-        h("div", { className: "dialog__header" }, h("h2", { text: "Informativa privacy" }), h("button", { className: "icon-button", type: "button", "aria-label": "Chiudi", onClick: () => dialog.close() }, icon("x"))),
-        h("div", { className: "dialog__body" }, h("p", { text: notice.body || "Nessun contenuto disponibile." }))
-      );
-      mountDialog(dialog, event.currentTarget);
-    } }, icon("file-text"), h("span", { text: "Leggi informativa" })) : null;
-    const noticeCard = h("section", { className: "card patient-privacy-notice" },
-      h("h2", { text: "Informativa privacy" }),
-      h("div", { className: "patient-privacy-notice__content" },
+  const noticeCard = h("section", { className: "card patient-privacy-notice" }, h("h2", { text: "Informativa privacy" }));
+  const noticeBody = h("div", { className: "patient-privacy-notice__content" }, loadingState());
+  noticeCard.append(noticeBody);
+
+  async function loadNotice() {
+    try {
+      const notice = await api.getCurrentPrivacyNotice();
+      if (!notice) {
+        noticeBody.replaceChildren(h("p", { text: "Nessuna informativa pubblicata." }));
+        return;
+      }
+      const action = h("button", { className: "button patient-privacy-notice__action", type: "button", onClick: (event) => {
+        const dialog = h("dialog", { className: "dialog patient-privacy-notice-dialog", "aria-label": "Informativa privacy" },
+          h("div", { className: "dialog__header" }, h("h2", { text: "Informativa privacy" }), h("button", { className: "icon-button", type: "button", "aria-label": "Chiudi", onClick: () => dialog.close() }, icon("x"))),
+          h("div", { className: "dialog__body" }, h("p", { text: notice.body || "Nessun contenuto disponibile." })));
+        mountDialog(dialog, event.currentTarget);
+      } }, icon("file-text"), h("span", { text: "Leggi informativa" }));
+      noticeBody.replaceChildren(
         h("span", { className: "patient-round-icon patient-round-icon--large", "aria-hidden": "true" }, icon("file-text")),
-        h("div", { className: "patient-privacy-notice__summary" }, h("strong", { text: notice ? "Informativa attuale" : "Nessuna informativa pubblicata" }), notice?.version_code ? h("span", { className: "muted", text: `Versione ${notice.version_code}` }) : null, notice?.published_at ? h("span", { className: "muted", text: `Pubblicata il ${formatDate(notice.published_at)}` }) : null),
-        h("p", { className: "patient-privacy-notice__body", text: notice?.body || "Nessuna informativa pubblicata." }),
-        noticeAction
-      )
-    );
-    const consentRows = consents.map((row) => [
+        h("div", { className: "patient-privacy-notice__summary" }, h("strong", { text: "Informativa attuale" }),
+          h("span", { className: "muted", text: "Versione " + notice.version_code }),
+          notice.published_at ? h("span", { className: "muted", text: "Pubblicata il " + formatDate(notice.published_at) }) : null),
+        h("p", { className: "patient-privacy-notice__body", text: notice.body || "Nessun contenuto disponibile." }), action);
+    } catch (error) { noticeBody.replaceChildren(serviceError(error, loadNotice)); }
+  }
+
+  function history({ title, scope, label, loadPage, columns, renderRow }) {
+    const heading = h("h2", { tabindex: "-1", text: title });
+    const items = h("div", { "aria-live": "polite" }, loadingState());
+    const section = h("section", { className: "card patient-privacy-section" }, heading, h("p", { className: "muted", text: scope }), items);
+    let generation = 0;
+    const load = async (page = 1) => {
+      const current = ++generation;
+      items.setAttribute("aria-busy", "true");
+      try {
+        const result = await loadPage(page, PAGE_SIZE);
+        if (current !== generation) return;
+        const data = normalizePage(result.payload, page);
+        const go = (next) => {
+          heading.focus();
+          load(next);
+        };
+        const controls = pagination({ page: data.page, hasNext: data.hasNext,
+          onPrevious: () => go(data.page - 1), onNext: () => go(data.page + 1) });
+        controls.setAttribute("aria-label", label);
+        const count = h("p", { text: data.total === 1 ? "1 registrazione consultabile" : data.total + " registrazioni consultabili" });
+        const table = data.items.length ? privacyTable(columns, data.items.map(renderRow)) : emptyState("Nessuna registrazione", "Lo storico è vuoto.");
+        items.replaceChildren(count, controls, table);
+      } catch (error) {
+        if (current === generation) items.replaceChildren(serviceError(error, () => load(page)));
+      } finally {
+        if (current === generation) items.removeAttribute("aria-busy");
+      }
+    };
+    load();
+    return section;
+  }
+
+  const consents = history({
+    title: "I miei consensi", scope: "Decisioni registrate per il tuo profilo.", label: "Paginazione consensi",
+    loadPage: api.listOwnConsents, columns: ["Data", "Finalità", "Decisione", "Stato"],
+    renderRow: (row) => [
       formatDate(row.recorded_at, { dateStyle: "medium", timeZone: ROME_TZ }),
-      h("div", { className: "patient-privacy-purpose" }, h("strong", { text: row.purpose_label || `Informativa ${row.notice_version}` }), row.purpose_description ? h("small", { text: row.purpose_description }) : null),
-      row.decision === "GRANTED" ? h("span", { className: "patient-access-result" }, icon("circle-check-big"), h("span", { text: "Acconsento" })) : h("span", { className: "patient-access-result patient-access-result--muted" }, h("span", { className: "patient-minus", text: "−" }), h("span", { text: "Non acconsento" })),
-      h("span", { className: `patient-consent-state${row.decision === "GRANTED" ? " is-active" : ""}` }, h("span", { className: "patient-consent-state__dot" }), h("span", { text: row.decision === "GRANTED" ? "Attivo" : "Non attivo" }))
-    ]);
-    const accessRows = accesses.map((row) => {
+      h("div", { className: "patient-privacy-purpose" }, h("strong", { text: row.purpose_label || "Informativa " + row.notice_version }),
+        row.purpose_description ? h("small", { text: row.purpose_description }) : null),
+      h("span", { className: "patient-access-result", text: row.decision === "GRANTED" ? "Acconsento" : "Non acconsento" }),
+      h("span", { className: "patient-consent-state", text: row.decision === "GRANTED" ? "Attivo" : "Non attivo" }),
+    ],
+  });
+  const accesses = history({
+    title: "Accessi ai miei dati", scope: "Accessi consultabili per il tuo profilo. Identità degli operatori e dettagli tecnici restano riservati.",
+    label: "Paginazione accessi", loadPage: api.listOwnAccessLog, columns: ["Data", "Soggetto", "Finalità"],
+    renderRow: (row) => {
       const subject = row.actor_type === "DOCTOR" ? ["heart-pulse", "Medico"] : row.actor_type === "RECEPTION" ? ["building", "Reception"] : ["shield-check", "Accesso autorizzato"];
-      return [formatDate(row.occurred_at, { dateStyle: "long", timeZone: ROME_TZ }), h("span", { className: "patient-access-subject" }, icon(subject[0]), h("span", { text: subject[1] })), h("span", { text: row.purpose || "Consultazione dati assistenziali" })];
-    });
-    const consentCard = h("section", { className: "card patient-privacy-section" }, h("h2", { text: "I miei consensi" }), h("p", { className: "muted", text: "Puoi in qualsiasi momento consultare i consensi espressi e, quando previsto, modificarli." }), consents.length ? privacyTable(["Data", "Finalità", "Decisione", "Stato"], consentRows) : emptyState("Nessun consenso registrato", "Non risultano decisioni nello storico."));
-    const accessCard = h("section", { className: "card patient-privacy-section" }, h("h2", { text: "Accessi ai miei dati" }), h("p", { className: "muted", text: "Visualizzi solo le informazioni necessarie a capire quando e per quale finalità i tuoi dati sono stati consultati." }), accesses.length ? privacyTable(["Data", "Soggetto", "Finalità"], accessRows) : emptyState("Nessun accesso registrato", "Non risultano eventi da mostrare."), h("div", { className: "patient-help-note" }, icon("info"), h("p", { text: "L’elenco mostra gli accessi più recenti con informazioni minimizzate: non vengono esposte identità dello staff o dati tecnici sensibili." })));
-    body.replaceChildren(noticeCard, consentCard, accessCard);
-  }).catch((error) => body.replaceChildren(serviceError(error, () => location.reload())));
+      return [formatDate(row.occurred_at, { dateStyle: "long", timeZone: ROME_TZ }),
+        h("span", { className: "patient-access-subject" }, icon(subject[0]), h("span", { text: subject[1] })),
+        h("span", { text: row.purpose || "Consultazione dati assistenziali" })];
+    },
+  });
+  node.append(backToProfile, pageHeader("Privacy", "Consulta informativa, decisioni e accessi ai tuoi dati."),
+    h("div", { className: "stack patient-privacy" }, noticeCard, consents, accesses));
+  loadNotice();
   return node;
 }
 

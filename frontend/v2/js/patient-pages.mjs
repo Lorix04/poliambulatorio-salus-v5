@@ -608,12 +608,23 @@ export function patientBook({ api, scheduling, signal, navigate }) {
             dateTabs,
             h("div", { className: "patient-slot-list" })
           );
+          // Distinct rooms can produce the same visible time. Keep each slot ID and its capacity.
+          const alternatives = new Map();
+          const resourceKey = (slot) => JSON.stringify([slot.starts_at, slot.ends_at, slot.practitioner_public_id, slot.location_public_id, slot.healthcare_service_public_id]);
           for (const slot of items) {
+            const key = resourceKey(slot);
+            const group = alternatives.get(key) || [];
+            group.push(slot.slot_id);
+            alternatives.set(key, group);
+          }
+          for (const slot of items) {
+            const group = alternatives.get(resourceKey(slot));
+            const option = group.length > 1 ? "Opzione " + (group.indexOf(slot.slot_id) + 1) + " di " + group.length + " · stesso orario" : null;
             const practitioner = catalog.practitionerById.get(slot.practitioner_public_id); const location = catalog.locationById.get(slot.location_public_id);
             list.querySelector(".patient-slot-list").append(h("button", { className: "patient-slot-row", type: "button", onClick: () => { scheduling.selectSlot(slot); renderReview(slot); } },
               h("span", { className: "patient-slot-row__time" }, icon("clock"), h("strong", { text: formatDate(slot.starts_at, { timeStyle: "short", timeZone: ROME_TZ }) })),
               h("span", { className: "patient-slot-row__detail" }, icon("user-round"), h("span", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista disponibile" }), practitioner?.specialty ? h("small", { text: practitioner.specialty }) : null)),
-              h("span", { className: "patient-slot-row__detail" }, icon("map-pin"), h("span", {}, h("strong", { text: location?.name || "Sede selezionata" }), location?.address ? h("small", { text: location.address }) : null)),
+              h("span", { className: "patient-slot-row__detail" }, icon("map-pin"), h("span", {}, h("strong", { text: location?.name || "Sede selezionata" }), location?.address ? h("small", { text: location.address }) : null, option ? h("small", { text: option }) : null)),
               h("span", { className: "patient-slot-row__price" }, icon("euro"), h("span", {}, h("strong", { text: money(selectedService?.price_amount, selectedService?.price_currency) }), h("small", { text: "Tariffa" }))),
               h("span", { className: "button", text: "Seleziona" })
             ));

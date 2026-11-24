@@ -442,18 +442,30 @@ function receptionAgendaTable(rows, catalog, canCheckIn) {
 export function receptionPatients({ reception }) {
   const node = main("page-main reception-page reception-patients-page", "Pazienti", "Ricerca e gestione dei pazienti del Centro Salus.", [routeButton("/app/reception/patients/new", "Nuovo paziente")]);
   const form = h("form", { className: "card reception-patient-search", role: "search" },
-    h("label", { className: "field reception-search-field reception-search-field--wide", for: "patient-query" }, h("span", { text: "Cerca paziente" }), h("span", { className: "reception-search-input" }, icon("search"), h("input", { id: "patient-query", name: "q", type: "search", autocomplete: "off", placeholder: "Nome, codice fiscale o e-mail" }))),
-    h("label", { className: "field reception-patient-filter", for: "patient-status" }, "Stato", h("select", { id: "patient-status", name: "status" }, h("option", { value: "", text: "Tutti" }), h("option", { value: "ACTIVE", text: "Attivi" }), h("option", { value: "ARCHIVED", text: "Archiviati" }), h("option", { value: "DECEASED", text: "Non attivi" }))),
-    h("label", { className: "field reception-patient-filter", for: "portal-status" }, "Accesso portale", h("select", { id: "portal-status", name: "portal_status", disabled: true, title: "Il contratto lista pazienti non espone lo stato del collegamento al portale." }, h("option", { value: "", text: "Tutti" }))),
-    h("button", { className: "button button--quiet reception-patient-reset", type: "button", onClick: () => { form.reset(); load(1); } }, icon("rotate-ccw"), h("span", { text: "Azzera filtri" }))
+    h("label", { className: "field reception-search-field reception-search-field--wide", for: "patient-query" },
+      h("span", { text: "Cerca paziente" }),
+      h("span", { className: "reception-search-input" }, icon("search"),
+        h("input", { id: "patient-query", name: "q", type: "search", autocomplete: "off", maxlength: 160, placeholder: "Nome, codice fiscale, e-mail o telefono" }))),
+    h("label", { className: "field reception-patient-filter", for: "patient-status" }, "Stato",
+      h("select", { id: "patient-status", name: "status" },
+        ...[["", "Tutti"], ["ACTIVE", "Attivi"], ["DECEASED", "Non attivi"]].map(([value, text]) => h("option", { value, text })))),
+    h("label", { className: "field reception-patient-filter", for: "patient-sort" }, "Ordina per",
+      h("select", { id: "patient-sort", name: "sort" },
+        h("option", { value: "name", text: "Cognome (A-Z)" }), h("option", { value: "dob", text: "Data di nascita" }))),
+    h("div", { className: "cluster" }, h("button", { className: "button", type: "submit", text: "Cerca" }),
+      h("button", { className: "button button--quiet reception-patient-reset", type: "reset", text: "Azzera filtri" }))
   );
-  const results = h("section", { "aria-live": "polite" }); let generation = 0; let currentData = null;
-  const render = (data) => {
-    const status = form.elements.status.value;
-    const sort = results.querySelector("#patient-sort")?.value || "name";
-    let items = data.items.filter((row) => !status || row.status === status);
-    items = [...items].sort((a,b) => sort === "dob" ? String(a.date_of_birth || "").localeCompare(String(b.date_of_birth || "")) : `${a.last_name} ${a.first_name}`.localeCompare(`${b.last_name} ${b.first_name}`, "it"));
-    if (!items.length && data.page === 1) { results.replaceChildren(emptyState("Nessun paziente trovato", "Modifica la ricerca oppure registra un nuovo paziente.", routeButton("/app/reception/patients/new", "Nuovo paziente"))); return; }
+  const results = h("section", { "aria-live": "polite", tabindex: "-1", "aria-label": "Risultati della ricerca pazienti" });
+  let generation = 0;
+  const criteria = () => ({ q: form.elements.q.value.trim(), status: form.elements.status.value || undefined, sort: form.elements.sort.value });
+  const render = (data, filters) => {
+    const items = data.items;
+    if (!items.length) {
+      const title = filters.q ? "Nessun risultato per la ricerca" : filters.status ? "Nessun risultato per i filtri" : "Nessun paziente registrato";
+      const message = filters.q || filters.status ? "Modifica la ricerca o azzera i filtri." : "Quando registri un paziente, comparirà in questo elenco.";
+      results.replaceChildren(emptyState(title, message));
+      return;
+    }
     const table = h("table", { className: "reception-table reception-table--patients" }, h("thead", {}, h("tr", {}, ...["Paziente", "Data di nascita", "Codice fiscale", "Contatto", "Stato", "Azioni"].map((label) => h("th", { scope: "col", text: label })))), h("tbody"));
     for (const row of items) table.tBodies[0].append(h("tr", {},
       h("td", { "data-label": "Paziente" }, h("div", { className: "reception-person reception-person--compact" }, h("span", { className: "reception-avatar", text: `${row.first_name?.[0] || ""}${row.last_name?.[0] || ""}`.toUpperCase() }), h("span", { className: "reception-person__copy" }, h("strong", { text: `${row.first_name} ${row.last_name}` })))),
@@ -463,25 +475,33 @@ export function receptionPatients({ reception }) {
       h("td", { "data-label": "Stato" }, statusBadge(row.status || "ACTIVE")),
       h("td", { "data-label": "Azioni" }, h("a", { className: "button button--secondary button--compact", href: `/app/reception/patients/${row.public_id}`, "data-route": true, text: "Apri" }))
     ));
-    const sortSelect = h("select", { id: "patient-sort", "aria-label": "Ordina pazienti", onChange: () => render(currentData) }, h("option", { value: "name", text: "Cognome (A-Z)" }), h("option", { value: "dob", text: "Data di nascita" }));
-    results.replaceChildren(
-      h("section", { className: "card reception-patient-results" },
-        h("div", { className: "reception-patient-results__toolbar" }, h("strong", { text: `${data.total ?? data.items.length} risultati` }), h("label", { className: "reception-sort-control" }, h("span", { text: "Ordina per" }), sortSelect)),
-        h("div", { className: "reception-table-wrap" }, table),
-        pageControls(data, load)
-      ),
-      h("section", { className: "reception-tip reception-tip--floating" }, icon("lightbulb"), h("div", {}, h("strong", { text: "Suggerimento" }), h("p", { text: "Usa nome, codice fiscale o e-mail per trovare rapidamente un paziente." })), h("button", { className: "icon-button reception-tip__close", type: "button", "aria-label": "Chiudi suggerimento", onClick: (event) => event.currentTarget.closest(".reception-tip")?.remove() }, icon("x")))
-    );
+    results.replaceChildren(h("section", { className: "card reception-patient-results" },
+      h("div", { className: "reception-patient-results__toolbar" }, h("strong", { text: data.total === 1 ? "1 risultato" : data.total + " risultati" })),
+      h("div", { className: "reception-table-wrap" }, table),
+      pageControls(data, (page) => {
+        results.focus();
+        load(page, filters);
+      })
+    ));
   };
-  const load = async (page = 1) => {
-    const current = ++generation; results.replaceChildren(loadingState("Ricerca pazienti…"));
-    try { currentData = await reception.patientPage(form.elements.q.value, page, PAGE_SIZE); if (current !== generation) return; render(currentData); }
-    catch (error) { if (current === generation) results.replaceChildren(serviceError(error, () => load(page))); }
+  const load = async (page = 1, filters = criteria()) => {
+    const current = ++generation;
+    results.replaceChildren(loadingState("Ricerca pazienti…"));
+    try {
+      const data = await reception.patientPage(filters.q, page, PAGE_SIZE, { status: filters.status, sort: filters.sort });
+      if (current === generation) render(data, filters);
+    } catch (error) {
+      if (current === generation) results.replaceChildren(serviceError(error, () => load(page, filters)));
+    }
   };
-  form.onsubmit = (event) => { event.preventDefault(); load(1); };
-  form.elements.status.addEventListener("change", () => currentData && render(currentData));
-  form.elements.q.addEventListener("search", () => load(1));
-  node.append(form, results); load(); return node;
+  form.onsubmit = (event) => { event.preventDefault(); load(); };
+  form.onreset = () => queueMicrotask(() => load());
+  form.elements.status.addEventListener("change", () => load());
+  form.elements.sort.addEventListener("change", () => load());
+  form.elements.q.addEventListener("search", () => load());
+  node.append(form, results);
+  load();
+  return node;
 }
 
 export function appointmentActions(row, { actor, canManage = true, canCheckIn = true, now = Date.now() }) {

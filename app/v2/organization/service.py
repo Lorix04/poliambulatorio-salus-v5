@@ -283,30 +283,31 @@ class OrganizationService:
         page: int,
         page_size: int,
         query: str | None = None,
+        *,
+        status: str | None = None,
+        sort: str = "name",
     ):
         statement = select(Patient).where(
             Patient.organization_id == principal.organization_id,
             Patient.status != "ARCHIVED",
         )
-        if query and (needle := query.strip()):
-            pattern = f"%{needle}%"
-            fiscal = "".join(needle.split()).upper()
-            statement = statement.where(
-                or_(
-                    Patient.first_name.ilike(pattern),
-                    Patient.last_name.ilike(pattern),
-                    Patient.email.ilike(pattern),
-                    Patient.phone.ilike(pattern),
-                    Patient.normalized_fiscal_code.ilike(f"%{fiscal}%"),
-                )
-            )
-        return OrganizationService._page(
-            db,
-            statement,
-            (Patient.last_name, Patient.first_name, Patient.public_id),
-            page,
-            page_size,
-        )
+        if status is not None:
+            statement = statement.where(Patient.status == status)
+        if query and (needle := " ".join(query.split())):
+            name = func.regexp_replace(func.concat(Patient.first_name, " ", Patient.last_name), r"\s+", " ", "g")
+            reversed_name = func.regexp_replace(func.concat(Patient.last_name, " ", Patient.first_name), r"\s+", " ", "g")
+            statement = statement.where(or_(
+                Patient.first_name.icontains(needle, autoescape=True),
+                Patient.last_name.icontains(needle, autoescape=True),
+                name.icontains(needle, autoescape=True),
+                reversed_name.icontains(needle, autoescape=True),
+                Patient.email.icontains(needle, autoescape=True),
+                Patient.phone.icontains(needle, autoescape=True),
+                Patient.normalized_fiscal_code.contains(needle.replace(" ", "").upper(), autoescape=True),
+            ))
+        name_order = (Patient.last_name, Patient.first_name, Patient.public_id)
+        order = (Patient.date_of_birth, *name_order) if sort == "dob" else name_order
+        return OrganizationService._page(db, statement, order, page, page_size)
 
     def read_patient(
         self,

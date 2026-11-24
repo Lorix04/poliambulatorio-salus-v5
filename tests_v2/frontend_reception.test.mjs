@@ -31,3 +31,14 @@ test("reception daily agenda uses an explicit local business date", async () => 
   await controller.todayAppointments("2026-08-31");
   assert.deepEqual(query, { local_date: "2026-08-31", page: 1, page_size: 100 });
 });
+
+
+test("reception forwards filters and ordering for each server page", async () => {
+  let params;
+  const controller = createReceptionController({ api: {
+    listPatients: async (values) => { params = values; return { payload: { items: [], page: 2, total: 6 } }; },
+  }});
+  const page = await controller.patientPage("Alba Collaudo", 2, 25, { status: "DECEASED", sort: "dob" });
+  assert.deepEqual(params, { q: "Alba Collaudo", page: 2, page_size: 25, status: "DECEASED", sort: "dob" });
+  assert.equal(page.total, 6);
+});

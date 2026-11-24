@@ -10,8 +10,8 @@ export function createReceptionController({ api }) {
     async searchPatients(query = "") {
       return (await this.patientPage(query, 1)).items;
     },
-    async patientPage(query = "", page = 1, pageSize = 25) {
-      const result = await api.listPatients({ q: query || undefined, page, page_size: pageSize });
+    async patientPage(query = "", page = 1, pageSize = 25, { status, sort } = {}) {
+      const result = await api.listPatients({ q: query || undefined, page, page_size: pageSize, status, sort });
       return normalizePage(result.payload, page);
     },
     async allPatients(query = "") {

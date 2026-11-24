@@ -90,7 +90,7 @@ richiedono rispettivamente `organization.manage`, `catalog.manage` o
 
 | Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit | Status/errori |
 |---|---|---|---|---|
-| `GET /api/v2/patients` | Reception `patient.read.demographics` in F4 | page → demographic summaries | Organization-scoped query | 200; 403 |
+| `GET /api/v2/patients` | Reception `patient.read.demographics` in F4 | q/status/sort/page → demographic summaries | Filter and stable order before pagination within the current organization, archives excluded | 200; 403,422 |
 | `POST /api/v2/patients` | Reception `patient.create` | demographics → Patient | unique identity + audit same tx; ConsentRecord resta F8 | 201; 409,422 |
 | `GET /api/v2/patients/{id}` | Reception scope in F4 | — → demographic DTO | Organization predicate; sensitive read audit | 200; 404 masked |
 | `PATCH /api/v2/patients/{id}` | Reception `patient.update` | contact fields + `If-Match` → Patient | optimistic version + audit; ETag response | 200; 412 PRECONDITION_FAILED; 428 PRECONDITION_REQUIRED |

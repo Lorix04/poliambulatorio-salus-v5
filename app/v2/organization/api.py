@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -314,9 +315,19 @@ def list_practitioners(request: Request, pagination: PageParams = Depends(), db:
 
 
 @router.get("/patients")
-def list_patients(request: Request, pagination: PageParams = Depends(), q: str | None = Query(default=None, max_length=160), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)) -> dict[str, object]:
+def list_patients(
+    request: Request,
+    pagination: PageParams = Depends(),
+    q: str | None = Query(default=None, max_length=160),
+    status: Literal["ACTIVE", "DECEASED"] | None = None,
+    sort: Literal["name", "dob"] = "name",
+    db: DbSession = Depends(_db),
+    authenticated: AuthenticatedSession = Depends(authenticated_session),
+) -> dict[str, object]:
     principal = _require(request, db, authenticated, "patient.read.demographics")
-    rows, total = _service(request).list_patients(db, principal, pagination.page, pagination.page_size, q)
+    rows, total = _service(request).list_patients(
+        db, principal, pagination.page, pagination.page_size, q, status=status, sort=sort,
+    )
     return _list(request, [_patient_data(row) for row in rows], pagination.page, pagination.page_size, total)
 
 

@@ -2443,3 +2443,14 @@
     grid-column: 2;
   }
 }
+
+/* Keep patient criteria outside the live result region so the focused control survives. */
+.reception-patient-search { grid-template-columns: minmax(12rem, 1fr) minmax(6rem, auto) minmax(8rem, auto) auto; }
+@media (max-width: 1199px) {
+  .reception-patient-search { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reception-patient-search .reception-search-field,
+  .reception-patient-search > .cluster { grid-column: 1 / -1; }
+}
+@media (max-width: 767px) {
+  .reception-patient-search .cluster .button { width: auto; }
+}

@@ -28,6 +28,8 @@ def _principal(request, db, authenticated):
 def listing(
     request: Request,
     state: Literal["UNREAD", "READ", "ARCHIVED"] | None = None,
+    q: str | None = Query(None, max_length=160),
+    sort: Literal["asc", "desc"] = "desc",
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     db: Session = Depends(_db),
@@ -35,9 +37,20 @@ def listing(
 ):
     principal = _principal(request, db, authenticated)
     rows, total = request.app.state.notification_service.list(
-        db, principal, state=state, page=page, page_size=page_size
+        db, principal, state=state, q=q, sort=sort, page=page, page_size=page_size
     )
     return page_response(request, rows, page=page, page_size=page_size, total=total)
+
+
+@router.post("/read-all")
+def mark_all_read(
+    request: Request,
+    db: Session = Depends(_db),
+    authenticated: AuthenticatedSession = Depends(authenticated_mutation),
+):
+    principal = _principal(request, db, authenticated)
+    updated = request.app.state.notification_service.mark_all_read(db, principal)
+    return {"data": {"updated": updated}}
 
 
 @router.post("/{public_id}/read")

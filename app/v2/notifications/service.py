@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, update
 
 from app.v2.identity.errors import ForbiddenError, PreconditionFailedError, ResourceNotFoundError
 from app.v2.notifications.models import Notification
@@ -12,22 +12,42 @@ class NotificationService:
     def __init__(self, clock):
         self.clock = clock
 
-    def list(self, db, principal, *, state=None, page=1, page_size=25):
+    def list(self, db, principal, *, state=None, q=None, sort="desc", page=1, page_size=25):
         if not principal.has("notification.read"):
             raise ForbiddenError()
         with db.begin():
             query = select(Notification).where(Notification.recipient_user_id == principal.user_id)
             if state is not None:
                 query = query.where(Notification.state == state)
+            if q and (needle := q.strip()):
+                query = query.where(or_(
+                    Notification.title.icontains(needle, autoescape=True),
+                    Notification.message.icontains(needle, autoescape=True),
+                ))
+            order = Notification.created_at.asc() if sort == "asc" else Notification.created_at.desc()
             total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
             rows = list(
                 db.scalars(
-                    query.order_by(Notification.created_at.desc(), Notification.public_id)
+                    query.order_by(order, Notification.public_id)
                     .offset((page - 1) * page_size)
                     .limit(page_size)
                 )
             )
         return [self.output(row) for row in rows], total
+
+    def mark_all_read(self, db, principal):
+        if not principal.has("notification.read"):
+            raise ForbiddenError()
+        # One statement, recipient-scoped and atomic. Rows delivered after its snapshot
+        # remain unread. A retry never changes the version of an already read row.
+        with db.begin():
+            result = db.execute(
+                update(Notification).where(
+                    Notification.recipient_user_id == principal.user_id,
+                    Notification.state == "UNREAD",
+                ).values(state="READ", read_at=self.clock.now(), version=Notification.version + 1)
+            )
+            return result.rowcount
 
     def mark_read(self, db, principal, *, public_id, expected_version):
         if not principal.has("notification.read"):

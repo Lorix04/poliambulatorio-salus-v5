@@ -51,7 +51,7 @@ test("F40 agenda and patient list use rich administrative tables and real filter
   assert.match(agenda, /row\.status === status/);
 
   const patients = functionBody(workflow, "receptionPatients", "receptionBook");
-  for (const token of ["Nome, codice fiscale o e-mail", "Data di nascita", "Codice fiscale", "Contatto", "Nuovo paziente"]) {
+  for (const token of ["Nome, codice fiscale, e-mail o telefono", "Data di nascita", "Codice fiscale", "Contatto", "Nuovo paziente"]) {
     assert.ok(patients.includes(token), `patients missing ${token}`);
   }
 });
@@ -94,13 +94,13 @@ test("F40 appointment detail exposes only capability/state-aware administrative 
   assert.equal(appointment.includes("Appuntamento spostato"), false, "do not fabricate history that is not in the DTO");
 });
 
-test("F40 Reception notifications use the existing list/read contract without inventing bulk-read", () => {
+test("F40 Reception notifications uses paginated listing and the recipient-scoped bulk-read", () => {
   const notifications = functionBody(workflow, "notificationsPage");
   assert.match(notifications, /role_code === "RECEPTION"/);
   assert.match(notifications, /api\.listNotifications/);
   assert.match(notifications, /api\.markNotificationRead/);
   assert.match(notifications, /reception-notification-tabs/);
-  assert.equal(notifications.includes("markAllNotificationsRead"), false);
+  assert.ok(notifications.includes("api.markAllNotificationsRead"));
 });
 
 test("F40 visual layer covers Reception surfaces and responsive collapse without literal colors", () => {

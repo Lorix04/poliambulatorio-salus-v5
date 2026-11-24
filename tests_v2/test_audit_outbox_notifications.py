@@ -381,3 +381,47 @@ def test_audit_and_notification_api_authorization(identity_database, runtime_set
         assert patient.status_code == 200
         assert client.get("/api/v2/audit-events").status_code == 403
         assert client.get("/api/v2/notifications").status_code == 200
+
+def test_notifications_search_and_read_all_cover_the_entire_scoped_inbox(identity_database, runtime_settings):
+    own_email = "inbox.phase72@example.com"
+    owner = create_user(identity_database, email=own_email, roles=("PATIENT",))
+    other = create_user(identity_database, email="other.phase72@example.com", roles=("PATIENT",))
+
+    def add_notification(db, recipient, index, state="UNREAD"):
+        db.add(Notification(
+            recipient_user_id=recipient, source_event_public_id=uuid4(),
+            notification_type="REPORT_FINALIZED", title=f"Audit notifica {index:03}",
+            message="Messaggio sintetico", resource_type="Report", resource_public_id=uuid4(),
+            state=state, version=1, created_at=NOW + timedelta(seconds=index),
+            read_at=NOW if state == "READ" else None,
+        ))
+
+    with identity_database.begin() as db:
+        for index in range(1, 116):
+            add_notification(db, owner, index, "READ" if index % 5 == 0 else "UNREAD")
+        add_notification(db, other, 1)
+    with TestClient(identity_app(runtime_settings)) as client:
+        signed_in = login(client, email=own_email, account_context="PATIENT")
+        assert signed_in.status_code == 200
+        headers = {**ORIGIN, "X-CSRF-Token": signed_in.json()["data"]["csrf_token"]}
+        result = client.get("/api/v2/notifications", params={"q": "notifica 001", "state": "UNREAD"})
+        assert result.status_code == 200
+        items = result.json()
+        assert items["total"] == 1
+        assert items["items"][0]["title"] == "Audit notifica 001"
+        result = client.get("/api/v2/notifications", params={"sort": "asc", "page_size": 1})
+        assert result.json()["items"][0]["title"] == "Audit notifica 001"
+        assert client.post("/api/v2/notifications/read-all", headers=ORIGIN).status_code == 403
+        marked = client.post("/api/v2/notifications/read-all", headers=headers)
+        assert marked.status_code == 200
+        assert marked.json()["data"]["updated"] == 92
+        assert client.post("/api/v2/notifications/read-all", headers=headers).json()["data"]["updated"] == 0
+        with identity_database.begin() as db:
+            add_notification(db, owner, 116)
+        unread = client.get("/api/v2/notifications?state=UNREAD").json()
+        assert unread["total"] == 1 and unread["items"][0]["title"] == "Audit notifica 116"
+    with identity_database() as db:
+        assert db.scalar(select(Notification.state).where(Notification.recipient_user_id == other)) == "UNREAD"
+        versions = db.scalars(select(Notification.version).where(
+            Notification.recipient_user_id == owner, Notification.state == "READ")).all()
+        assert versions.count(2) == 92 and versions.count(1) == 23

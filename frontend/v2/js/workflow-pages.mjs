@@ -4,6 +4,7 @@ import {
 } from "./components.mjs";
 import { collectAllPages, normalizePage } from "./pagination-state.mjs";
 import { icon } from "./icons.mjs";
+import { NOTIFICATIONS_CHANGED } from "./audit-notifications.mjs";
 import { appointmentFacts, iconFacts, patientCatalog, reportServiceLabel, reportTitle } from "./patient-pages.mjs";
 import { patientAppointmentError } from "./scheduling-appointments.mjs";
 
@@ -1102,76 +1103,157 @@ export function patientPrivacy({ api }) {
   return node;
 }
 
-export function notificationsPage({ api, session }) {
+export function notificationsPage({ api, session, signal }) {
   const isReception = session?.active_role?.role_code === "RECEPTION";
-  const node = main(isReception ? "page-main reception-page reception-notifications-page" : "page-main", "Notifiche", isReception ? "Rimani aggiornato sulle attività del poliambulatorio." : "Comunicazioni del tuo account.");
-  const body = h("section", { className: isReception ? "reception-notifications-body" : "stack" }, loadingState()); node.append(body);
-  let activeFilter = "all"; let searchQuery = ""; let sortOrder = "desc";
-  const load = async (page = 1) => {
-    body.replaceChildren(loadingState());
-    try {
-      const result = await api.listNotifications({ page, page_size: PAGE_SIZE }); const data = normalizePage(result.payload, page);
-      if (!data.items.length && data.page === 1) { body.replaceChildren(emptyState("Nessuna notifica", "Non ci sono nuove comunicazioni.")); return; }
-      if (!isReception) {
+  const node = main(isReception ? "page-main reception-page reception-notifications-page" : "page-main", "Notifiche", "Comunicazioni del tuo account.");
+  const body = h("section", { className: "stack", "aria-live": "polite" }, loadingState());
+  if (!isReception) {
+    const load = async (page = 1) => {
+      try {
+        const { payload } = await api.listNotifications({ page, page_size: PAGE_SIZE });
+        const data = normalizePage(payload, page);
         const list = h("div", { className: "notification-list" });
-        for (const row of data.items) { const article = h("article", { className: `notification-item${row.state === "UNREAD" ? " notification-item--unread" : ""}` }, h("div", { className: "cluster cluster--between" }, h("strong", { text: row.title }), statusBadge(row.state)), h("p", { text: row.message })); if (row.state === "UNREAD") article.append(h("button", { className: "button button--quiet", type: "button", text: "Segna come letta", onClick: async () => { await api.markNotificationRead(row.public_id, `"notification:${row.public_id}:${row.version}"`); await load(page); } })); list.append(article); }
-        body.replaceChildren(list, pageControls(data, load)); return;
-      }
-      const search = h("label", { className: "reception-notification-search" }, icon("search"), h("input", { type: "search", placeholder: "Cerca nelle notifiche…", value: searchQuery, onInput: (event) => { searchQuery = event.currentTarget.value; render(); } }));
-      const markAll = h("button", { className: "button button--secondary reception-notification-mark-all", type: "button" }, icon("check"), h("span", { text: "Segna tutte come lette" }));
-      const headerActions = node.querySelector(".page-header>.cluster");
-      headerActions?.replaceChildren(search, markAll);
-      const order = h("label", { className: "reception-notification-order" }, h("span", { text: "Ordina per" }), h("select", { onChange: (event) => { sortOrder = event.currentTarget.value; render(); } }, h("option", { value: "desc", text: "Più recenti" }), h("option", { value: "asc", text: "Meno recenti" })));
-      const tabs = h("div", { className: "reception-notification-tabs", role: "group", "aria-label": "Filtra notifiche" });
-      for (const [filter, label] of [["all", "Tutte"], ["unread", "Non lette"], ["read", "Lette"]]) tabs.append(h("button", { className: "reception-notification-tab", type: "button", "aria-pressed": String(activeFilter === filter), onClick: (event) => { activeFilter = filter; tabs.querySelectorAll(".reception-notification-tab").forEach((button) => button.setAttribute("aria-pressed", String(button === event.currentTarget))); render(); } }, h("span", { text: label })));
-      const controls = h("div", { className: "reception-notification-controls" }, tabs, order);
-      const list = h("div", { className: "reception-notification-list" });
-      const notificationIconFor = (row) => String(row.type || "").startsWith("APPOINTMENT_") ? "calendar-days" : String(row.type || "").startsWith("PATIENT_") ? "user-round" : String(row.type || "").startsWith("REPORT_") ? "file-text" : "info";
-      const notificationToneFor = (row) => String(row.type || "").startsWith("APPOINTMENT_") ? "appointment" : String(row.type || "").startsWith("PATIENT_") ? "patient" : String(row.type || "").startsWith("REPORT_") ? "report" : "system";
-      const resourceLabelFor = (row) => ({ APPOINTMENT: "Prenotazioni", PATIENT: "Pazienti", REPORT: "Referti", AGENDA: "Agenda", SYSTEM: "Sistema" }[String(row.resource_type || "").toUpperCase()] || String(row.resource_type || "").replaceAll("_", " "));
-      const routeFor = (row) => { const type = String(row.resource_type || "").toUpperCase(); if (type.includes("APPOINTMENT")) return `/app/reception/appointments/${row.resource_public_id}`; if (type.includes("PATIENT")) return `/app/reception/patients/${row.resource_public_id}`; return null; };
-      const dayKey = (value) => { const d = new Date(value); const now = new Date(); const today = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(now); const yesterday = new Date(now); yesterday.setDate(yesterday.getDate()-1); const yd = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(yesterday); const key = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(d); return key === today ? "Oggi" : key === yd ? "Ieri" : formatDate(value, { dateStyle: "long", timeZone: ROME_TZ }); };
-      const render = () => {
-        let items = data.items.filter((row) => activeFilter === "all" || (activeFilter === "unread" ? row.state === "UNREAD" : row.state === "READ"));
-        const q = searchQuery.trim().toLowerCase(); if (q) items = items.filter((row) => `${row.title || ""} ${row.message || ""}`.toLowerCase().includes(q));
-        items = [...items].sort((a,b) => (new Date(a.created_at || 0)-new Date(b.created_at || 0)) * (sortOrder === "asc" ? 1 : -1));
-        list.replaceChildren(); if (!items.length) { list.append(emptyState("Nessuna notifica", "Non ci sono comunicazioni per questo filtro.")); return; }
-        let currentGroup = null;
-        for (const row of items) {
-          const group = dayKey(row.created_at || new Date()); if (group !== currentGroup) { currentGroup = group; list.append(h("div", { className: "reception-notification-group" }, h("strong", { text: group }), row.created_at ? h("span", { text: formatDate(row.created_at, { dateStyle: "long", timeZone: ROME_TZ }) }) : null)); }
-          const target = routeFor(row);
-          const openAction = target
-            ? h("a", { className: "button button--secondary button--compact", href: target, "data-route": true, text: "Apri" })
-            : h("button", { className: "button button--secondary button--compact", type: "button", disabled: true, title: "Questa notifica non espone una destinazione apribile", text: "Apri" });
-          const moreAction = h("button", { className: "reception-kebab-button", type: "button", title: row.state === "UNREAD" ? "Segna come letta" : "Notifica già letta", "aria-label": row.state === "UNREAD" ? `Segna come letta: ${row.title}` : `Notifica letta: ${row.title}`, disabled: row.state !== "UNREAD", onClick: async () => { await api.markNotificationRead(row.public_id, `"notification:${row.public_id}:${row.version}"`); await load(page); } }, h("span", { "aria-hidden": "true", text: "⋮" }));
-          const article = h("article", { className: `reception-notification${row.state === "UNREAD" ? " is-unread" : ""}` },
-            h("span", { className: `reception-notification__dot${row.state === "READ" ? " is-read" : ""}` }),
-            h("span", { className: `reception-notification__icon reception-notification__icon--${notificationToneFor(row)}` }, icon(notificationIconFor(row))),
-            h("div", { className: "reception-notification__copy" }, h("div", { className: "reception-notification__head" }, h("strong", { text: row.title }), row.state === "UNREAD" ? h("span", { className: "badge badge--info", text: "Nuova" }) : null), h("p", { text: row.message }), h("div", { className: "reception-notification__meta" }, row.created_at ? h("time", { datetime: row.created_at, text: dateTime(row.created_at) }) : null, row.resource_type ? h("span", { text: resourceLabelFor(row) }) : null)),
-            h("div", { className: "reception-notification__actions" }, openAction, moreAction)
-          ); list.append(article);
+        for (const row of data.items) {
+          const article = h("article", { className: row.state === "UNREAD" ? "notification-item notification-item--unread" : "notification-item" },
+            h("div", { className: "cluster cluster--between" }, h("strong", { text: row.title }), statusBadge(row.state)),
+            h("p", { text: row.message }));
+          if (row.state === "UNREAD") {
+            const button = h("button", { className: "button button--quiet", type: "button", text: "Segna come letta",
+              onClick: async () => {
+                setBusy(button, true);
+                try {
+                  await api.markNotificationRead(row.public_id, '"notification:' + row.public_id + ':' + row.version + '"');
+                  document.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
+                } catch {
+                  article.append(alertBox("Impossibile confermare l’aggiornamento. Riprova.", "danger"));
+                } finally { setBusy(button, false); }
+              },
+            });
+            article.append(button);
+          }
+          list.append(article);
         }
-      };
-      const unreadRows = data.items.filter((row) => row.state === "UNREAD");
-      markAll.disabled = unreadRows.length === 0;
-      markAll.onclick = async () => {
-        if (!unreadRows.length) return;
-        markAll.disabled = true; markAll.setAttribute("aria-busy", "true");
-        try {
-          for (const row of unreadRows) await api.markNotificationRead(row.public_id, `"notification:${row.public_id}:${row.version}"`);
-          await load(page);
-        } catch { markAll.disabled = false; }
-        finally { markAll.removeAttribute("aria-busy"); }
-      };
-      const unread = unreadRows.length;
-      const rail = h("aside", { className: "stack" },
-        h("section", { className: "card reception-notification-status" }, h("span", { className: "reception-guidance-card__icon" }, icon("bell")), h("h2", { text: "Stato notifiche" }), h("div", { className: "reception-notification-counts" }, h("div", {}, h("strong", { text: String(unread) }), h("span", { text: "Non lette" })), h("div", {}, h("strong", { text: String(data.total ?? data.items.length) }), h("span", { text: "Totali" }))), h("div", { className: "reception-inline-info" }, icon("info"), h("p", { text: "Le notifiche ti informano sulle attività rilevanti del poliambulatorio. Non contengono informazioni cliniche dettagliate." }))),
-        h("section", { className: "card reception-notification-alternative" }, h("h2", { text: "Vista alternativa" }), h("span", { className: "reception-notification-empty-icon" }, icon("bell")), h("strong", { text: "Nessuna notifica da mostrare." }), h("p", { text: "Quando ci saranno nuove attività, le troverai qui." }))
-      );
-      const loadMore = h("button", { className: "button button--secondary reception-notification-load-more", type: "button", disabled: !data.hasNext, onClick: () => load(page + 1) }, icon("chevron-down"), h("span", { text: "Carica altre notifiche" }));
-      const content = h("section", { className: "card reception-notification-card" }, list, h("div", { className: "reception-notification-load-more-wrap" }, loadMore)); render();
-      body.replaceChildren(h("div", { className: "reception-notification-layout" }, h("div", { className: "reception-notification-main" }, controls, content), rail));
-    } catch (error) { body.replaceChildren(serviceError(error, () => load(page))); }
+        body.replaceChildren(data.items.length ? list : emptyState("Nessuna notifica", "Non ci sono nuove comunicazioni."), pageControls(data, load));
+      } catch (error) { body.replaceChildren(serviceError(error, () => load(page))); }
+    };
+    node.append(body);
+    document.addEventListener(NOTIFICATIONS_CHANGED, () => load(), { signal });
+    load();
+    return node;
+  }
+
+  const search = h("input", { id: "notification-search", type: "search", maxlength: 160, placeholder: "Cerca nelle notifiche" });
+  const sort = h("select", { id: "notification-sort" }, h("option", { value: "desc", text: "Più recenti" }), h("option", { value: "asc", text: "Meno recenti" }));
+  const markAll = h("button", { className: "button button--secondary reception-notification-mark-all", type: "button", disabled: true, text: "Segna tutte come lette" });
+  const feedback = h("div", { role: "status" });
+  const unreadCount = h("strong", { text: "—" });
+  const totalCount = h("strong", { text: "—" });
+  const counters = h("div", { className: "reception-notification-counts" },
+    h("div", {}, unreadCount, h("span", { text: "Non lette" })),
+    h("div", {}, totalCount, h("span", { text: "Totali" })));
+  const filters = h("div", { className: "reception-notification-tabs", role: "group", "aria-label": "Filtra notifiche" });
+  let state;
+  let submittedQuery;
+  let busy = false;
+  let generation = 0;
+  let page = 1;
+  for (const [value, label] of [[undefined,"Tutte"],["UNREAD","Non lette"],["READ","Lette"]]) {
+    const button = h("button", { className: "reception-notification-tab", type: "button", "aria-pressed": String(value === state),
+      onClick: () => {
+        state = value;
+        for (const item of filters.children) item.setAttribute("aria-pressed", String(item === button));
+        load();
+      },
+      text: label,
+    });
+    filters.append(button);
+  }
+  const form = h("form", { className: "reception-notification-controls", role: "search" },
+    h("label", { for: "notification-search", className: "field" }, "Cerca nella casella", search),
+    h("button", { className: "button button--secondary", type: "submit", text: "Cerca" }),
+    h("label", { for: "notification-sort", className: "field" }, "Ordina per", sort));
+  const list = h("div", { className: "reception-notification-list" });
+  const results = h("section", { className: "card reception-notification-card", tabindex: "-1", "aria-label": "Risultati notifiche" }, list);
+
+  form.onsubmit = (event) => { event.preventDefault(); submittedQuery = search.value.trim() || undefined; load(); };
+  search.addEventListener("search", () => { if (!search.value.trim()) { submittedQuery = undefined; load(); } });
+  sort.onchange = () => load();
+  markAll.onclick = () => mutate(() => api.markAllNotificationsRead(), 1, true);
+  const notificationIconFor = (row) => String(row.type || "").startsWith("APPOINTMENT_") ? "calendar-days" : String(row.type || "").startsWith("PATIENT_") ? "user-round" : String(row.type || "").startsWith("REPORT_") ? "file-text" : "info";
+  const notificationToneFor = (row) => String(row.type || "").startsWith("APPOINTMENT_") ? "appointment" : String(row.type || "").startsWith("PATIENT_") ? "patient" : String(row.type || "").startsWith("REPORT_") ? "report" : "system";
+  const resourceLabelFor = (row) => ({ APPOINTMENT: "Prenotazioni", PATIENT: "Pazienti", REPORT: "Referti", AGENDA: "Agenda", SYSTEM: "Sistema" }[String(row.resource_type || "").toUpperCase()] || String(row.resource_type || "").replaceAll("_", " "));
+  const routeFor = (row) => { const type = String(row.resource_type || "").toUpperCase(); if (type.includes("APPOINTMENT")) return `/app/reception/appointments/${row.resource_public_id}`; if (type.includes("PATIENT")) return `/app/reception/patients/${row.resource_public_id}`; return null; };
+  const dayKey = (value) => { const d = new Date(value); const now = new Date(); const today = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(now); const yesterday = new Date(now); yesterday.setDate(yesterday.getDate()-1); const yd = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(yesterday); const key = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(d); return key === today ? "Oggi" : key === yd ? "Ieri" : formatDate(value, { dateStyle: "long", timeZone: ROME_TZ }); };
+  const mutate = async (operation, targetPage, bulk = false) => {
+    if (busy) return;
+    busy = true;
+    markAll.disabled = true;
+    list.setAttribute("inert", "");
+    feedback.replaceChildren();
+    try {
+      const outcome = await operation();
+      if (bulk) feedback.textContent = outcome.updated ? outcome.updated + " notifiche segnate come lette." : "Nessuna notifica non letta da aggiornare.";
+      document.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
+    } catch {
+      feedback.replaceChildren(alertBox("Impossibile confermare l’aggiornamento. Verifica lo stato e riprova.", "danger"));
+    } finally {
+      list.removeAttribute("inert");
+      busy = false;
+      await load(targetPage);
+    }
   };
-  load(); return node;
+  const load = async (requestedPage = 1) => {
+    const current = ++generation;
+    const query = { state, q: submittedQuery, sort: sort.value, page: requestedPage, page_size: PAGE_SIZE };
+    results.setAttribute("aria-busy", "true");
+    try {
+      const [filtered, all, unread] = await Promise.all([
+        api.listNotifications(query),
+        api.listNotifications({ page_size: 1 }),
+        api.listNotifications({ state: "UNREAD", page_size: 1 }),
+      ]);
+      if (current !== generation) return;
+      const data = normalizePage(filtered.payload, requestedPage);
+      if (!data.items.length && requestedPage > 1) return load();
+      page = data.page;
+      markAll.disabled = busy || unread.payload.total === 0;
+      unreadCount.textContent = unread.payload.total;
+      totalCount.textContent = all.payload.total;
+      const count = h("p", { text: data.total === 1 ? "1 risultato" : data.total + " risultati" });
+      list.replaceChildren(count);
+      if (!data.items.length) list.append(emptyState("Nessuna notifica", "Nessun elemento corrisponde ai criteri selezionati."));
+      let currentGroup = null;
+      for (const row of data.items) {
+        const group = dayKey(row.created_at || new Date());
+        if (group !== currentGroup) {
+          currentGroup = group;
+          list.append(h("div", { className: "reception-notification-group" }, h("strong", { text: group })));
+        }
+        const target = routeFor(row);
+        const openAction = target
+          ? h("a", { className: "button button--secondary button--compact", href: target, "data-route": true, text: "Apri" })
+          : h("button", { className: "button button--secondary button--compact", type: "button", disabled: true, title: "Questa notifica non espone una destinazione apribile", text: "Apri" });
+        const moreAction = h("button", { className: "reception-kebab-button", type: "button", title: row.state === "UNREAD" ? "Segna come letta" : "Notifica già letta", "aria-label": row.state === "UNREAD" ? `Segna come letta: ${row.title}` : `Notifica letta: ${row.title}`, disabled: row.state !== "UNREAD", onClick: () => mutate(() => api.markNotificationRead(row.public_id, `"notification:${row.public_id}:${row.version}"`), page) }, h("span", { "aria-hidden": "true", text: "⋮" }));
+        const article = h("article", { className: `reception-notification${row.state === "UNREAD" ? " is-unread" : ""}` },
+          h("span", { className: `reception-notification__dot${row.state === "READ" ? " is-read" : ""}` }),
+          h("span", { className: `reception-notification__icon reception-notification__icon--${notificationToneFor(row)}` }, icon(notificationIconFor(row))),
+          h("div", { className: "reception-notification__copy" }, h("div", { className: "reception-notification__head" }, h("strong", { text: row.title }), row.state === "UNREAD" ? h("span", { className: "badge badge--info", text: "Nuova" }) : null), h("p", { text: row.message }), h("div", { className: "reception-notification__meta" }, row.created_at ? h("time", { datetime: row.created_at, text: dateTime(row.created_at) }) : null, row.resource_type ? h("span", { text: resourceLabelFor(row) }) : null)),
+          h("div", { className: "reception-notification__actions" }, openAction, moreAction)
+        );
+        list.append(article);
+      }
+      list.append(pageControls(data, (target) => { results.focus(); load(target); }));
+    } catch (error) {
+      if (current !== generation) return;
+      markAll.disabled = true;
+      list.replaceChildren(serviceError(error, () => load(requestedPage)));
+    } finally {
+      if (current === generation) results.removeAttribute("aria-busy");
+    }
+  };
+  node.append(h("section", { className: "card reception-notification-status", "aria-label": "Stato notifiche" },
+    h("h2", { text: "Stato notifiche" }), counters, markAll, feedback), form, filters, results);
+  document.addEventListener(NOTIFICATIONS_CHANGED, () => { if (!busy) load(page); }, { signal });
+  load();
+  return node;
 }

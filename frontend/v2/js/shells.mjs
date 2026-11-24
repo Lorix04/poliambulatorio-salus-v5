@@ -1,6 +1,7 @@
 import { icon } from "./icons.mjs";
 import { alertBox, brand, displayName, formatDate, h, initials, loadingState, mountDialog, setBusy } from "./components.mjs";
 import { normalizePage } from "./pagination-state.mjs";
+import { NOTIFICATIONS_CHANGED } from "./audit-notifications.mjs";
 
 const ROLE_NAV = Object.freeze({
   RECEPTION: [
@@ -159,21 +160,25 @@ function notificationTime(row) {
   return formatDate(row.created_at, { dateStyle: "short", timeStyle: "short" });
 }
 
-function notificationButton(api, { allHref, showCount = false } = {}) {
+function notificationButton(api, { allHref, showCount = false, signal } = {}) {
   const trigger = h("button", { className: "icon-button notification-trigger", type: "button", "aria-label": "Apri notifiche" }, icon("bell"));
   const countBadge = h("span", { className: "notification-trigger__count", hidden: true, "aria-hidden": "true" });
   trigger.append(countBadge);
+  let countGeneration = 0;
   const refreshCount = async () => {
     if (!showCount) return;
-    let unread = 0;
+    const current = ++countGeneration;
+    let unread;
     try {
       const { payload } = await api.listNotifications({ state: "UNREAD", page: 1, page_size: 1 });
       unread = Number(payload.total ?? payload.items?.length ?? 0);
-    } catch { /* The inbox remains available for retry. */ }
+    } catch { return; /* Keep the last known count until a successful refresh. */ }
+    if (current !== countGeneration) return;
     countBadge.textContent = unread > 9 ? "9+" : String(unread);
     countBadge.hidden = !unread;
     trigger.setAttribute("aria-label", unread ? `Apri notifiche, ${countBadge.textContent} da leggere` : "Apri notifiche");
   };
+  document.addEventListener(NOTIFICATIONS_CHANGED, refreshCount, { signal });
   refreshCount();
   trigger.onclick = async () => {
     const body = h("div", { className: "drawer__body" }, loadingState("Caricamento notifiche…"));
@@ -210,23 +215,14 @@ function notificationButton(api, { allHref, showCount = false } = {}) {
       bulkBusy = true;
       syncRowActions();
       setBusy(markAll, true, "Aggiornamento…");
-      let failed = 0;
       try {
-        // This backend has no bulk endpoint: use individual conditional writes, in pages.
-        for (let batch = 0; batch < 100; batch++) {
-          const result = await api.listNotifications({ state: "UNREAD", page: 1, page_size: 100 });
-          const items = result.payload.items || [];
-          if (!items.length) break;
-          let succeeded = 0;
-          for (const item of items) {
-            try { await api.markNotificationRead(item.public_id, `"notification:${item.public_id}:${item.version}"`); succeeded++; }
-            catch { failed++; }
-          }
-          if (!succeeded || failed) break;
-        }
-        seen.clear(); await load(1); await refreshCount();
-        if (failed) body.prepend(alertBox(`${failed} notifiche non aggiornate. Riprova.`, "danger"));
-      } catch { body.prepend(alertBox("Aggiornamento delle notifiche non completato.", "danger")); }
+        await api.markAllNotificationsRead();
+        document.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
+        seen.clear();
+        await load(1);
+      } catch {
+        body.prepend(alertBox("Impossibile confermare l’aggiornamento. Riprova.", "danger"));
+      }
       finally {
         bulkBusy = false;
         setBusy(markAll, false);
@@ -263,7 +259,7 @@ function notificationButton(api, { allHref, showCount = false } = {}) {
             article.classList.remove("notification-item--unread");
             article.querySelector(".notification-item__dot")?.classList.add("notification-item__dot--read");
             article.querySelector(".sr-only").textContent = "Letta";
-            button.remove(); refreshCount();
+            button.remove(); document.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
           } catch {
             article.querySelector(".alert")?.remove();
             article.querySelector(".notification-item__content").append(alertBox("Aggiornamento non riuscito. Riprova.", "danger"));
@@ -385,7 +381,7 @@ export function staffShell({ session, store, api, signal, path, logout, content 
     isAdmin ? administrationBrand() : brand(),
     isAdmin ? h("div", { className: "app-header__context app-header__context--administration" }, icon("settings"), h("div", {}, h("strong", { text: "Contesto amministrativo" }), h("span", { className: "profile-role", text: session.organization?.name || "Gestione utenti e sicurezza" }))) : staffContext(session),
     h("div", { className: "app-header__actions" },
-      store.hasCapability("notification.read") ? notificationButton(api, { allHref: notificationHref, showCount: role === "RECEPTION" || role === "DOCTOR" || role === "NURSE" }) : null,
+      store.hasCapability("notification.read") ? notificationButton(api, { allHref: notificationHref, showCount: role === "RECEPTION" || role === "DOCTOR" || role === "NURSE", signal }) : null,
       accountMenu(session, logout, { signal })
     )
   );
@@ -407,7 +403,7 @@ export function patientShell({ session, store, api, signal, path, logout, conten
   if (isAppointmentDetail) nav.classList.add("patient-nav--iconic");
   const header = h("header", { className: `patient-header${isHome ? " patient-header--home" : ""}` }, patientBrand(), nav,
     h("div", { className: "patient-header__account" },
-      isHome && store.hasCapability("notification.read") ? notificationButton(api, { showCount: true }) : null,
+      isHome && store.hasCapability("notification.read") ? notificationButton(api, { showCount: true, signal }) : null,
       accountMenu(session, logout, {
         signal, showHeaderRole: false, compactHeaderName: true, avatarOnly: isHome,
         profileHref: isHome ? "/app/patient/profile" : undefined,

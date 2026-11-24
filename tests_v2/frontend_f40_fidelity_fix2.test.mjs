@@ -34,15 +34,14 @@ test("F40 Fidelity Fix 2 renders only truthful administrative timeline events", 
   assert.match(css, /\.reception-admin-timeline__dot\{/);
 });
 
-test("F40 Fidelity Fix 2 upgrades Reception notifications without inventing a bulk endpoint", () => {
+test("F40 Fidelity Fix 2 keeps Reception notifications on the scoped paginated and bulk contract", () => {
   const notifications = body(workflow, "notificationsPage");
-  for (const token of ["Segna tutte come lette", "Carica altre notifiche", "reception-notification-mark-all", "reception-notification-load-more"]) {
+  for (const token of ["Segna tutte come lette", "pageControls(data", "reception-notification-mark-all"]) {
     assert.ok(notifications.includes(token), `missing notification fidelity token: ${token}`);
   }
   assert.ok(notifications.includes("api.markNotificationRead"));
-  assert.equal(notifications.includes("markAllNotificationsRead"), false);
+  assert.ok(notifications.includes("api.markAllNotificationsRead"));
   assert.match(css, /reception-notification-mark-all/);
-  assert.match(css, /reception-notification-load-more/);
 });
 
 test("F40 Fidelity Fix 2 retains responsive rules for the corrected surfaces", () => {

@@ -55,6 +55,7 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     listAuditEvents: (values = {}) => request(`/api/v2/audit-events?${query(values)}`, { unwrap: false }),
     exportAuditEvents: (body) => request("/api/v2/audit-exports", { method: "POST", body, authenticated: true }),
     listNotifications: (values = {}) => request(`/api/v2/notifications?${query(values)}`, { unwrap: false }),
+    markAllNotificationsRead: () => request("/api/v2/notifications/read-all", { method: "POST", authenticated: true }),
     markNotificationRead: (id, etag) => request(`/api/v2/notifications/${id}/read`, {
       method: "POST", authenticated: true, unwrap: false,
       extraHeaders: { "If-Match": etag },

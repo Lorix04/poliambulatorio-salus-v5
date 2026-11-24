@@ -200,7 +200,8 @@ flag and no clinical export in Core.
 |---|---|---|---|---|
 | `GET /api/v2/audit-events` | Auditor `audit.read` / SysAdmin `audit.read.security` | actor/event/resource/time/outcome/request/page → metadata | no clinical body; exactly one `AUDIT_QUERY` | 200; 403,422 |
 | `POST /api/v2/audit-exports` | Auditor `audit.export` | bounded filters, reason → JSON result/manifest | max 1000; one `AUDIT_EXPORT_CREATED`; no Outbox/Document | 200; 403,422 |
-| `GET /api/v2/notifications` | own session + `notification.read` | state/page → own inbox | recipient scope, max page 100 | 200; 403,422 |
+| `GET /api/v2/notifications` | own session + `notification.read` | state/q/sort/page → own inbox | recipient scope, max page 100; filter and order precede pagination | 200; 403,422 |
+| `POST /api/v2/notifications/read-all` | own session + CSRF + notification.read | updated count | atomic unread-to-read per recipient; leaves archived/read rows unchanged | 200; 401,403 |
 | `POST /api/v2/notifications/{id}/read` | own session + `notification.read` | If-Match → Notification | own-only unread/read optimistic transition | 200; 404,412,428 |
 
 ## Contract testing

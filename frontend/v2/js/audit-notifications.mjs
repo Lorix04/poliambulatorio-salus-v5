@@ -1,3 +1,5 @@
+export const NOTIFICATIONS_CHANGED = "salus:notifications-changed";
+
 export function createAuditNotificationsController({ api }) {
   return {
     listAudit: (filters = {}) => api.listAuditEvents(filters),

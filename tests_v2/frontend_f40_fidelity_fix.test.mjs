@@ -26,7 +26,7 @@ test("F40 Fidelity makes agenda navigation and table composition match the appro
 test("F40 Fidelity patient surfaces retain real semantics while adopting the mockup hierarchy", () => {
   const patients = body(workflow, "receptionPatients", "receptionBook");
   const detail = body(reception, "receptionPatientDetail");
-  for (const token of ["Accesso portale", "Ordina per", "Suggerimento"]) assert.ok(patients.includes(token));
+  for (const token of ["Ordina per", "Nessun risultato per la ricerca", "Nessun risultato per i filtri"]) assert.ok(patients.includes(token));
   assert.ok(detail.includes("Consensi"));
   assert.ok(detail.includes("contratto Reception corrente"));
   assert.ok(detail.includes("reception-patient-hero--detail"));
@@ -53,8 +53,8 @@ test("F40 Fidelity appointment and check-in keep the service title visible with 
 
 test("F40 Fidelity notifications and shell add visual hierarchy without unsupported bulk mutations", () => {
   const notifications = body(workflow, "notificationsPage");
-  for (const token of ["Cerca nelle notifiche", "Più recenti", "Stato notifiche", "Vista alternativa"]) assert.ok(notifications.includes(token));
-  assert.equal(notifications.includes("markAllNotificationsRead"), false);
+  for (const token of ["Cerca nelle notifiche", "Più recenti", "Stato notifiche", "Nessun elemento corrisponde ai criteri selezionati."]) assert.ok(notifications.includes(token));
+  assert.ok(notifications.includes("api.markAllNotificationsRead"));
   assert.ok(shells.includes("showCount: role === \"RECEPTION\""));
   assert.match(css, /reception-notification-group/);
 });

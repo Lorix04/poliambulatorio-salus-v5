@@ -458,6 +458,7 @@ export function receptionPatients({ reception }) {
   );
   const results = h("section", { "aria-live": "polite", tabindex: "-1", "aria-label": "Risultati della ricerca pazienti" });
   let generation = 0;
+  let submittedQuery = "";
   const criteria = () => ({ q: form.elements.q.value.trim(), status: form.elements.status.value || undefined, sort: form.elements.sort.value });
   const render = (data, filters) => {
     const items = data.items;
@@ -487,6 +488,7 @@ export function receptionPatients({ reception }) {
   };
   const load = async (page = 1, filters = criteria()) => {
     const current = ++generation;
+    submittedQuery = filters.q;
     results.replaceChildren(loadingState("Ricerca pazienti…"));
     try {
       const data = await reception.patientPage(filters.q, page, PAGE_SIZE, { status: filters.status, sort: filters.sort });
@@ -499,7 +501,9 @@ export function receptionPatients({ reception }) {
   form.onreset = () => queueMicrotask(() => load());
   form.elements.status.addEventListener("change", () => load());
   form.elements.sort.addEventListener("change", () => load());
-  form.elements.q.addEventListener("search", () => load());
+  form.elements.q.addEventListener("input", () => {
+    if (submittedQuery && !form.elements.q.value.trim()) load();
+  });
   node.append(form, results);
   load();
   return node;

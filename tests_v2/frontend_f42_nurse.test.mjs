@@ -2,7 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { ROUTES } from "../frontend/v2/js/router.mjs";
-import { mapVitalCodes } from "../frontend/v2/js/nurse-pages.mjs";
+import { mapVitalCodes, mergeConfirmedObservation } from "../frontend/v2/js/nurse-pages.mjs";
+
+test("Nurse recent readings merge confirmed server records without duplicates", () => {
+  const original = { public_id: "a", effective_at: "2026-10-01T08:00:00Z", value_numeric: "73.000000" };
+  const confirmed = { public_id: "b", effective_at: "2026-10-01T10:00:00+02:00", value_numeric: "69.000000" };
+  const history = [original];
+  const updated = mergeConfirmedObservation(history, confirmed);
+  assert.deepEqual(updated, [confirmed, original]);
+  assert.deepEqual(history, [original]);
+  const replay = { ...confirmed, version: 2 };
+  assert.deepEqual(mergeConfirmedObservation(updated, replay), [replay, original]);
+  const older = { public_id: "c", effective_at: "2026-10-01T07:00:00Z", value_numeric: "80.000000" };
+  assert.deepEqual(mergeConfirmedObservation(updated, older), [confirmed, original, older]);
+});
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
 const testCodes = [

@@ -104,7 +104,7 @@ export function nurseTodayPage({ api, mode = "today" }) {
           const dossier = await api.getDossier(encounter.patient.public_id);
           if (ticket !== generation || !selection.isConnected) return;
           const detail = nurseActivityDetail({ api, encounter, dossier, etag: response.headers?.get("ETag"),
-            onStarted: () => load(row.public_id), onRefresh: () => open(row, false, true), onSaved: () => {} });
+            onStarted: () => load(row.public_id), onRefresh: () => open(row, false, true) });
           selection.replaceChildren(detail);
           if (scroll || retainOnError) {
             detail.focus({ preventScroll: true });
@@ -185,7 +185,12 @@ function observationReview(encounter, readings, submit, onConfirm) {
   return dialog;
 }
 
-function clinicalObservationEditor(api, encounter, dossier, target, onSaved, onRefresh) {
+export function mergeConfirmedObservation(observations, confirmed) {
+  return [confirmed, ...observations.filter((row) => row.public_id !== confirmed.public_id)]
+    .sort((a, b) => Date.parse(b.effective_at) - Date.parse(a.effective_at));
+}
+
+function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
   const outer = h("section", { className: "nurse-card nurse-vitals" }, h("h3", { text: "Parametri vitali" }));
   const catalogMessage = h("p", { className: "nurse-field-note", role: "status", text: "Verifica codici clinici disponibili…" });
   const systolic = vitalInput("Sistolica", "systolic", "mmHg", { max: 350, disabled: true });
@@ -201,7 +206,7 @@ function clinicalObservationEditor(api, encounter, dossier, target, onSaved, onR
       heart, saturation, h("label", { className: "nurse-field nurse-notes" }, h("span", { text: "Note (facoltative)" }), notes)),
     catalogMessage,
     h("details", { className: "nurse-more-vitals" }, h("summary", { text: "Altri parametri disponibili" }), h("div", {}, h("label", { className: "nurse-field" }, h("span", { text: "Parametro" }), extraSelect), h("label", { className: "nurse-field" }, h("span", { text: "Valore" }), extraValue), h("label", { className: "nurse-field" }, h("span", { text: "Unità" }), h("input", { id: "nurse-extra-unit", name: "extra_unit", maxlength: "64", placeholder: "Es. kg" })))),
-    h("div", { className: "nurse-vitals-actions" }, h("span", { className: "nurse-last-update", text: dossier.observations?.length ? `Ultimo aggiornamento: ${dateLabel(dossier.observations[0].effective_at, { dateStyle: "short", timeStyle: "short" })}` : "Nessuna rilevazione precedente visibile." }), h("button", { type: "reset", className: "nurse-button nurse-button--outline", text: "Annulla" }), h("button", { className: "nurse-button", type: "submit", text: "Salva rilevazioni" })));
+    h("div", { className: "nurse-vitals-actions" }, h("span", { className: "nurse-last-update" }), h("button", { type: "reset", className: "nurse-button nurse-button--outline", text: "Annulla" }), h("button", { className: "nurse-button", type: "submit", text: "Salva rilevazioni" })));
   outer.append(form);
   let mapped = null;
   let codes = [];
@@ -211,6 +216,7 @@ function clinicalObservationEditor(api, encounter, dossier, target, onSaved, onR
   const compact = window.matchMedia("(max-width:47.99rem)");
   const savedInPartialRequest = new Set();
   const save = form.querySelector('button[type="submit"]'); save.disabled = true;
+  const reset = form.querySelector('button[type="reset"]');
   const showValidation = () => {
     const summary = validationSummary(form);
     for (const error of form.querySelectorAll(".nurse-input-wrap > .field__error")) error.parentElement.after(error);
@@ -256,19 +262,21 @@ function clinicalObservationEditor(api, encounter, dossier, target, onSaved, onR
   });
   const persist = async (pending) => {
     setBusy(save, true, "Salvataggio…");
+    reset.disabled = true;
     let success = 0;
     try {
-      // One API call per observation. Clear only saved inputs, preventing duplicates after partial failure.
+      // Clear each confirmed value without discarding edits made while the request was pending.
       for (const item of pending) {
-        await api.createObservation(encounter.public_id, item.payload);
-        item.control.value = "";
+        const { payload } = await api.createObservation(encounter.public_id, item.payload);
+        const sameExtra = item.control !== extraValue || (extraSelect.value === item.payload.clinical_code_public_id
+          && (form.elements.extra_unit.value || null) === item.payload.unit_code);
+        if (sameExtra && item.control.value === item.submittedValue) item.control.value = "";
         if (item.key) savedInPartialRequest.add(item.key);
         success += 1;
+        onSaved(payload.data);
       }
       savedInPartialRequest.clear();
       feedback(`${success} rilevazion${success === 1 ? "e salvata" : "i salvate"} correttamente.`, "success");
-      // Keep the success message visible; refresh only on an explicit subsequent navigation.
-      if (typeof onSaved === "function") onSaved({ reload: false });
     } catch (error) {
       const rejected = error?.status >= 400 && error.status < 500 && error.status !== 408;
       if (rejected) {
@@ -292,6 +300,7 @@ function clinicalObservationEditor(api, encounter, dossier, target, onSaved, onR
         refresh.focus();
       }
     } finally {
+      reset.disabled = false;
       setBusy(save, false);
       if (uncertain) save.disabled = true;
     }
@@ -333,13 +342,14 @@ function clinicalObservationEditor(api, encounter, dossier, target, onSaved, onR
     if (!notes.disabled && notes.value.trim()) pending.push({ label: "Note", control: notes,
       payload: { clinical_code_public_id: mapped.notes.public_id, value_type: "TEXT", value_text: notes.value.trim(), status: "FINAL" } });
     if (!pending.length) { feedback("Inserisci almeno un parametro o una nota abilitata dal catalogo.", "warning"); return; }
+    for (const item of pending) item.submittedValue = item.control.value;
     if (compact.matches) review = observationReview(encounter, pending, save, () => persist(pending));
     else persist(pending);
   });
   return outer;
 }
 
-export function nurseActivityDetail({ api, encounter, dossier, etag, onSaved, onStarted, onRefresh }) {
+export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, onRefresh }) {
   const section = h("section", { className: "nurse-detail", tabindex: "-1" },
     h("div", { className: "nurse-detail__top" },
       h("a", { href: "/app/nurse/today", "data-route": true, className: "nurse-back" }, icon("arrow-left"), h("span", { text: "Torna a oggi" })), nurseStatus(encounter)),
@@ -359,8 +369,26 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onSaved, on
           "Segnalare al medico valori anomali o sintomi urgenti secondo le procedure cliniche."
         ].map((text) => h("li", { text })))))));
   const clinical = section.querySelector(".nurse-clinical-column");
+  let observations = dossier.observations || [];
+  const list = h("ul");
+  const recent = h("section", { className: "nurse-card nurse-recent" },
+    h("h3", { text: "Ultime rilevazioni visibili" }), list);
+  const renderRecent = () => {
+    const visible = observations.filter((row) => row.status !== "ENTERED_IN_ERROR").slice(0, 5);
+    const latest = clinical.querySelector(".nurse-last-update");
+    if (latest) latest.textContent = visible.length
+      ? `Ultimo aggiornamento: ${dateLabel(visible[0].effective_at, { dateStyle: "short", timeStyle: "short" })}`
+      : "Nessuna rilevazione precedente visibile.";
+    recent.hidden = !visible.length;
+    list.replaceChildren(...visible.map((row) => h("li", {},
+      h("strong", { text: row.display || row.code || "Parametro" }),
+      h("span", { text: `${formatClinicalDecimal(row.value_numeric) ?? row.value_text ?? "—"} ${row.unit_code || ""}` }))));
+  };
   if (encounter.status === "IN_PROGRESS") {
-    clinical.append(clinicalObservationEditor(api, encounter, dossier, clinical, onSaved, onRefresh));
+    clinical.append(clinicalObservationEditor(api, encounter, (confirmed) => {
+      observations = mergeConfirmedObservation(observations, confirmed);
+      renderRecent();
+    }, onRefresh));
   } else if (encounter.status === "PLANNED") {
     const starter = h("section", { className: "nurse-card" }, h("h3", { text: "Accesso non ancora avviato" }), h("p", { className: "nurse-muted", text: "Avvia l’accesso assegnato prima di registrare i parametri. L’operazione è verificata dal server." }));
     const action = h("button", { className: "nurse-button", type: "button", text: "Avvia accesso" });
@@ -372,8 +400,8 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onSaved, on
     });
     starter.append(action); clinical.append(starter);
   } else clinical.append(h("section", { className: "nurse-card" }, h("h3", { text: "Accesso concluso" }), h("p", { className: "nurse-muted", text: "La registrazione di nuove rilevazioni non è disponibile su un accesso completato." })));
-  const obs = (dossier.observations || []).filter((row) => row.status !== "ENTERED_IN_ERROR").slice(0, 5);
-  if (obs.length) clinical.append(h("section", { className: "nurse-card nurse-recent" }, h("h3", { text: "Ultime rilevazioni visibili" }), h("ul", {}, ...obs.map((row) => h("li", {}, h("strong", { text: row.display || row.code || "Parametro" }), h("span", { text: `${formatClinicalDecimal(row.value_numeric) ?? row.value_text ?? "—"} ${row.unit_code || ""}` }))))));
+  clinical.append(recent);
+  renderRecent();
   return section;
 }
 
@@ -386,7 +414,7 @@ export function nurseEncounterPage({ api, id }) {
       const encounter = result.payload.data;
       const dossier = await api.getDossier(encounter.patient.public_id);
       const detail = nurseActivityDetail({ api, encounter, dossier, etag: result.headers?.get("ETag"),
-        onStarted: load, onRefresh: () => load(true), onSaved: () => {} });
+        onStarted: load, onRefresh: () => load(true) });
       body.replaceChildren(detail);
       if (retainOnError) detail.focus();
     } catch (error) {

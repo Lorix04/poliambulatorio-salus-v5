@@ -6,7 +6,7 @@ import { collectAllPages, normalizePage } from "./pagination-state.mjs";
 import { icon } from "./icons.mjs";
 import { NOTIFICATIONS_CHANGED } from "./audit-notifications.mjs";
 import { appointmentFacts, iconFacts, patientCatalog, reportServiceLabel, reportTitle } from "./patient-pages.mjs";
-import { patientAppointmentError } from "./scheduling-appointments.mjs";
+import { describeSlotAlternatives, patientAppointmentError } from "./scheduling-appointments.mjs";
 
 const PAGE_SIZE = 25;
 const ROME_TZ = "Europe/Rome";
@@ -519,9 +519,9 @@ export function appointmentActions(row, { actor, canManage = true, canCheckIn = 
   return actions;
 }
 
-function reasonDialog({ title, confirmLabel, danger = false, onConfirm }) {
+function reasonDialog({ title, message, confirmLabel, danger = false, onConfirm }) {
   const form = h("form", { method: "dialog", className: "stack", novalidate: true },
-    h("div", { className: "dialog__body" }, h("h2", { text: title }), h("label", { className: "field", for: "appointment-reason" }, "Motivo", h("input", { id: "appointment-reason", name: "reason", maxlength: "64", required: true }))),
+    h("div", { className: "dialog__body" }, h("h2", { text: title }), message && h("p", { text: message }), h("label", { className: "field", for: "appointment-reason" }, "Motivo", h("input", { id: "appointment-reason", name: "reason", maxlength: "64", required: true }))),
     h("div", { className: "dialog__actions" }));
   const dialog = h("dialog", { "aria-label": title }, form);
   const cancel = h("button", { className: "button button--secondary", type: "button", text: "Indietro", onClick: () => dialog.close() });
@@ -561,22 +561,35 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess }) {
         try {
           const items = await scheduling.search({ service_public_id: row.service_public_id, location_public_id: row.location_public_id, date_from: form.elements.date.value, date_to: form.elements.date.value, practitioner_public_id: form.elements.practitioner.value || undefined });
           if (!items.length) { slots.replaceChildren(emptyState("Nessun orario disponibile", "Prova una data diversa.")); return; }
-          const list = h("div", { className: "slot-list" });
-          for (const item of items) list.append(h("button", { className: "slot-button", type: "button", text: dateTime(item.starts_at), onClick: () => {
-            scheduling.selectSlot(item);
-            const change = async (reason) => {
-              await scheduling.reschedule(reason);
-              await onSuccess();
+          const alternatives = describeSlotAlternatives(items);
+          const professionals = new Map(catalog.practitioners.map((person) => [person.public_id, `${person.first_name} ${person.last_name}`]));
+          const site = catalog.locations.find((location) => location.public_id === row.location_public_id)?.name || row.location_name;
+          const price = money(row.price_amount, row.price_currency);
+          const list = h("div", { className: "slot-list appointment-reschedule-results" });
+          for (const item of items) {
+            const time = dateTime(item.starts_at);
+            const professional = professionals.get(item.practitioner_public_id) || "Professionista disponibile";
+            const option = alternatives.get(item.slot_id);
+            const message = [time, professional, site, price, option].filter(Boolean).join(" · ");
+            const select = () => {
+              scheduling.selectSlot(item);
+              const change = async (reason) => {
+                await scheduling.reschedule(reason);
+                await onSuccess();
+              };
+              if (actor === "PATIENT") {
+                confirmationDialog({
+                  title: "Conferma nuovo orario", message, confirmLabel: "Sposta appuntamento",
+                  reasonLabel: "Richiesta del paziente", onConfirm: () => change("PATIENT_REQUEST"), errorMessage: patientAppointmentError,
+                });
+              } else {
+                reasonDialog({ title: "Conferma nuovo orario", message, confirmLabel: "Sposta appuntamento", onConfirm: change });
+              }
             };
-            if (actor === "PATIENT") {
-              confirmationDialog({
-                title: "Conferma nuovo orario", message: dateTime(item.starts_at), confirmLabel: "Sposta appuntamento",
-                reasonLabel: "Richiesta del paziente", onConfirm: () => change("PATIENT_REQUEST"), errorMessage: patientAppointmentError,
-              });
-            } else {
-              reasonDialog({ title: "Conferma nuovo orario", confirmLabel: "Sposta appuntamento", onConfirm: change });
-            }
-          } }));
+            list.append(h("button", { className: "slot-button", type: "button", onClick: select },
+              h("strong", { text: time }), h("span", { text: professional }),
+              h("span", { text: [site, price].filter(Boolean).join(" · ") }), option && h("span", { text: option })));
+          }
           slots.replaceChildren(list);
         } catch (error) { slots.replaceChildren(serviceError(error)); }
       };

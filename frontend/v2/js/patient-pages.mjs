@@ -4,6 +4,7 @@ import {
   setBusy, statusBadge, summaryList, validationSummary, staleDataAlert,
 } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
+import { describeSlotAlternatives } from "./scheduling-appointments.mjs";
 
 const ROME_TZ = "Europe/Rome";
 const DATE_TIME = { dateStyle: "long", timeStyle: "short", timeZone: ROME_TZ };
@@ -608,18 +609,9 @@ export function patientBook({ api, scheduling, signal, navigate }) {
             dateTabs,
             h("div", { className: "patient-slot-list" })
           );
-          // Distinct rooms can produce the same visible time. Keep each slot ID and its capacity.
-          const alternatives = new Map();
-          const resourceKey = (slot) => JSON.stringify([slot.starts_at, slot.ends_at, slot.practitioner_public_id, slot.location_public_id, slot.healthcare_service_public_id]);
+          const alternatives = describeSlotAlternatives(items);
           for (const slot of items) {
-            const key = resourceKey(slot);
-            const group = alternatives.get(key) || [];
-            group.push(slot.slot_id);
-            alternatives.set(key, group);
-          }
-          for (const slot of items) {
-            const group = alternatives.get(resourceKey(slot));
-            const option = group.length > 1 ? "Opzione " + (group.indexOf(slot.slot_id) + 1) + " di " + group.length + " · stesso orario" : null;
+            const option = alternatives.get(slot.slot_id);
             const practitioner = catalog.practitionerById.get(slot.practitioner_public_id); const location = catalog.locationById.get(slot.location_public_id);
             list.querySelector(".patient-slot-list").append(h("button", { className: "patient-slot-row", type: "button", onClick: () => { scheduling.selectSlot(slot); renderReview(slot); } },
               h("span", { className: "patient-slot-row__time" }, icon("clock"), h("strong", { text: formatDate(slot.starts_at, { timeStyle: "short", timeZone: ROME_TZ }) })),

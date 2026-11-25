@@ -18,6 +18,22 @@ export function patientAppointmentError(error) {
   }
 }
 
+export function describeSlotAlternatives(slots) {
+  const groups = new Map();
+  for (const slot of slots) {
+    const key = JSON.stringify([slot.starts_at, slot.ends_at, slot.practitioner_public_id,
+      slot.location_public_id, slot.healthcare_service_public_id]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(slot.slot_id);
+  }
+  const descriptions = new Map();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.forEach((id, index) => descriptions.set(id, `Opzione ${index + 1} di ${group.length} · stesso orario`));
+  }
+  return descriptions;
+}
+
 export function createSchedulingController({ api }) {
   let selectedSlot = null;
   let selectedAppointment = null;

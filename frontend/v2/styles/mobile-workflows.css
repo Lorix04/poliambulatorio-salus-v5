@@ -840,3 +840,16 @@
     position: static;
   }
 }
+.appointment-reschedule-results {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.appointment-reschedule-results .slot-button {
+  display: grid;
+  gap: .25rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.appointment-reschedule-results .slot-button span {
+  color: var(--salus-secondary);
+  font-weight: var(--font-weight-medium);
+}

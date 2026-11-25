@@ -4,10 +4,22 @@ import test from "node:test";
 import { createApiClient } from "../frontend/v2/js/api-client.mjs";
 import {
   availableSchedulingViews,
+  describeSlotAlternatives,
   createSchedulingController,
 } from "../frontend/v2/js/scheduling-appointments.mjs";
 import { createSessionStore } from "../frontend/v2/js/session-store.mjs";
 
+test("slot alternatives keep each resource and exclude different practitioners and sites", () => {
+  const first = { slot_id: "A", starts_at: "2026-12-02T07:15:00Z", ends_at: "2026-12-02T07:45:00Z",
+    healthcare_service_public_id: "svc", practitioner_public_id: "P1", location_public_id: "L1", room_public_id: "R1" };
+  const slots = [first, { ...first, slot_id: "B", room_public_id: "R2" },
+    { ...first, slot_id: "C", practitioner_public_id: "P2" },
+    { ...first, slot_id: "D", location_public_id: "L2" }];
+  assert.deepEqual([...describeSlotAlternatives(slots)], [
+    ["A", "Opzione 1 di 2 · stesso orario"], ["B", "Opzione 2 di 2 · stesso orario"],
+  ]);
+  assert.deepEqual(slots.map((slot) => slot.slot_id), ["A", "B", "C", "D"]);
+});
 
 function session(capabilities) {
   return {

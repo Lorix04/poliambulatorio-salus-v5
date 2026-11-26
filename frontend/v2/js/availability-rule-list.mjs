@@ -1,4 +1,4 @@
-import { dataTable, emptyState, formatDate, h, loadingState, pagination, serviceError,
+import { dataTable, emptyState, formatDate, h, labelWithCode, loadingState, pagination, serviceError,
   statusBadge } from "./components.mjs";
 
 const TYPES = [
@@ -95,7 +95,7 @@ export function createAvailabilityRuleList({ api, signal }) {
     setLocations(locations) {
       const selected = site.value;
       site.replaceChildren(option("", "Tutte le sedi autorizzate"),
-        ...locations.map((row) => option(row.public_id, row.name)));
+        ...locations.map((row) => option(row.public_id, labelWithCode(row.name, row.code))));
       if (locations.some((row) => row.public_id === selected)) site.value = selected;
     },
     showCreated(type, locationId) {

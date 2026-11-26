@@ -536,20 +536,22 @@ function reasonDialog({ title, message, confirmLabel, danger = false, onConfirm 
   mountDialog(dialog); form.elements.reason.focus();
 }
 
-async function allCatalog(api) {
-  const [services, locations, practitioners] = await Promise.all([
+async function allCatalog(api, { includeRooms = false } = {}) {
+  const [services, locations, practitioners, rooms] = await Promise.all([
     collectAllPages((page, size) => api.listServices(page, size)),
     collectAllPages((page, size) => api.listLocations(page, size)),
     collectAllPages((page, size) => api.listPractitioners(page, size)),
+    includeRooms ? collectAllPages((page, size) => api.listRooms(page, size)).catch(() => ({ items: [] })) : { items: [] },
   ]);
-  return { services: services.items, locations: locations.items, practitioners: practitioners.items, rooms: [] };
+  return { services: services.items, locations: locations.items, practitioners: practitioners.items,
+    roomLabels: new Map(rooms.items.map((room) => [room.public_id, [room.name, room.code].filter(Boolean).join(" · ")])) };
 }
 
 function reschedulePanel({ api, scheduling, row, actor, onSuccess }) {
   const panel = h("section", { className: "card stack", hidden: true }, h("h2", { text: "Sposta appuntamento" }), loadingState("Caricamento opzioni…"));
   (async () => {
     try {
-      const catalog = await allCatalog(api);
+      const catalog = await allCatalog(api, { includeRooms: actor === "RECEPTION" });
       const form = h("form", { className: "stack", novalidate: true },
         h("div", { className: "grid grid--2" },
           h("label", { className: "field", for: "reschedule-date" }, "Nuova data", h("input", { id: "reschedule-date", name: "date", type: "date", min: todayInRome(), required: true })),
@@ -564,12 +566,15 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess }) {
           const alternatives = describeSlotAlternatives(items);
           const professionals = new Map(catalog.practitioners.map((person) => [person.public_id, `${person.first_name} ${person.last_name}`]));
           const site = catalog.locations.find((location) => location.public_id === row.location_public_id)?.name || row.location_name;
+          // The reschedule contract preserves the booked price snapshot.
           const price = money(row.price_amount, row.price_currency);
+          const day = formatDate(items[0].starts_at, { dateStyle: "long", timeZone: ROME_TZ });
+          const context = [day, site, `Tariffa applicata: ${price}`].filter(Boolean).join(" · ");
           const list = h("div", { className: "slot-list appointment-reschedule-results" });
           for (const item of items) {
             const time = dateTime(item.starts_at);
             const professional = professionals.get(item.practitioner_public_id) || "Professionista disponibile";
-            const option = alternatives.get(item.slot_id);
+            const option = catalog.roomLabels.get(item.room_public_id) || alternatives.get(item.slot_id);
             const message = [time, professional, site, price, option].filter(Boolean).join(" · ");
             const select = () => {
               scheduling.selectSlot(item);
@@ -587,10 +592,10 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess }) {
               }
             };
             list.append(h("button", { className: "slot-button", type: "button", onClick: select },
-              h("strong", { text: time }), h("span", { text: professional }),
-              h("span", { text: [site, price].filter(Boolean).join(" · ") }), option && h("span", { text: option })));
+              h("strong", { text: formatDate(item.starts_at, { timeStyle: "short", timeZone: ROME_TZ }) }),
+              h("span", { text: professional }), option && h("span", { text: option })));
           }
-          slots.replaceChildren(list);
+          slots.replaceChildren(h("p", { className: "muted", text: context }), list);
         } catch (error) { slots.replaceChildren(serviceError(error)); }
       };
       panel.replaceChildren(h("h2", { text: "Sposta appuntamento" }), form, slots);
@@ -612,7 +617,7 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
   const body = h("div", {}, loadingState("Caricamento opzioni…")); node.append(body);
   (async () => {
     try {
-      const [catalog, patients] = await Promise.all([allCatalog(api), patientMode ? Promise.resolve([]) : reception.allPatients("")]);
+      const [catalog, patients] = await Promise.all([allCatalog(api, { includeRooms: !patientMode }), patientMode ? Promise.resolve([]) : reception.allPatients("")]);
       const option = (value, label) => h("option", { value, text: label });
       if (patientMode) {
         const form = h("form", { className: "card stack", novalidate: true }, h("h2", { text: "Dati della visita" }),
@@ -704,7 +709,7 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
           ["activity", "Prestazione", service?.name || "Prestazione", null],
           ["calendar-days", "Data e ora", parts.date, parts.time],
           ["user-round", "Professionista", practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista disponibile", practitioner?.registration_scheme || null],
-          ["map-pin", "Sede", location?.name || "Sede", slot.room_name || (slot.room_public_id ? "Ambulatorio assegnato" : null)],
+          ["map-pin", "Sede", location?.name || "Sede", catalog.roomLabels.get(slot.room_public_id) || "Ambulatorio assegnato"],
           ["clock", "Durata", service?.duration_minutes ? `${service.duration_minutes} minuti` : "Non indicata", null],
           ["euro", "Tariffa", money(service?.price_amount, service?.price_currency), null],
         ];
@@ -764,14 +769,28 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
         const list = h("div", { className: "reception-slot-list" });
         const selectedBar = h("div", { className: "reception-selected-slot", hidden: true });
         let chosenSlot = null;
-        const renderSelectedBar = (slot, practitioner) => { const parts = appointmentLongParts(slot.starts_at); selectedBar.hidden = false; selectedBar.replaceChildren(h("span", { className: "reception-selected-slot__check" }, icon("check")), h("div", {}, h("strong", { text: "Orario selezionato" }), h("span", { text: `${parts.date} · ${parts.time}` })), h("div", { className: "reception-selected-slot__meta" }, icon("user-round"), h("span", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista" }), h("small", { text: slot.room_name || (slot.room_public_id ? "Ambulatorio assegnato" : money(service?.price_amount, service?.price_currency)) }))), h("button", { className: "button button--quiet button--compact", type: "button", text: "Cambia orario", onClick: () => { chosenSlot = null; selectedBar.hidden = true; list.querySelectorAll(".reception-slot-row").forEach((row) => row.classList.remove("is-selected")); } })); };
+        const setSelectedRow = (selectedRow) => {
+          for (const row of list.querySelectorAll(".reception-slot-row")) {
+            const active = row === selectedRow;
+            row.classList.toggle("is-selected", active);
+            const button = row.querySelector(".reception-slot-select");
+            button.setAttribute("aria-pressed", String(active));
+            button.textContent = active ? "✓ Selezionato" : "Seleziona";
+          }
+        };
+        const renderSelectedBar = (slot, practitioner) => { const parts = appointmentLongParts(slot.starts_at); selectedBar.hidden = false; selectedBar.replaceChildren(h("span", { className: "reception-selected-slot__check" }, icon("check")), h("div", {}, h("strong", { text: "Orario selezionato" }), h("span", { text: `${parts.date} · ${parts.time}` })), h("div", { className: "reception-selected-slot__meta" }, icon("user-round"), h("span", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista" }), h("small", { text: catalog.roomLabels.get(slot.room_public_id) || "Ambulatorio assegnato" }))), h("button", { className: "button button--quiet button--compact", type: "button", text: "Cambia orario", onClick: () => { chosenSlot = null; selectedBar.hidden = true; setSelectedRow(null); } })); };
         const renderSlotRows = (rows) => {
           list.replaceChildren(); if (!rows.length) { list.append(emptyState("Nessuna disponibilità", "Scegli un’altra data.")); return; }
+          const choices = describeSlotAlternatives(rows);
           for (const slot of rows) {
             const practitioner = catalog.practitioners.find((item) => item.public_id === slot.practitioner_public_id); const slotLocation = catalog.locations.find((item) => item.public_id === slot.location_public_id) || location;
-            const selectButton = h("button", { className: "button button--secondary reception-slot-select", type: "button", text: "Seleziona" });
-            const row = h("div", { className: "reception-slot-row" }, h("span", { className: "reception-slot-row__time" }, h("strong", { text: formatDate(slot.starts_at, { timeStyle: "short", timeZone: ROME_TZ }) })), h("span", { className: "reception-slot-row__detail" }, icon("user-round"), h("span", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista disponibile" }), practitioner?.registration_scheme ? h("small", { text: practitioner.registration_scheme }) : null)), h("span", { className: "reception-slot-row__detail" }, icon("door-open"), h("span", {}, h("strong", { text: slot.room_name || (slot.room_public_id ? "Ambulatorio assegnato" : slotLocation?.name || "Sede selezionata") }), slot.room_floor ? h("small", { text: slot.room_floor }) : null)), h("span", { className: "reception-slot-row__price" }, icon("euro"), h("span", {}, h("strong", { text: money(service?.price_amount, service?.price_currency) }), h("small", { text: "Tariffa privata" }))), selectButton);
-            selectButton.onclick = () => { chosenSlot = slot; list.querySelectorAll(".reception-slot-row").forEach((item) => item.classList.remove("is-selected")); row.classList.add("is-selected"); selectButton.textContent = "✓ Selezionato"; renderSelectedBar(slot, practitioner); };
+            const room = catalog.roomLabels.get(slot.room_public_id) || choices.get(slot.slot_id) || slotLocation?.name || "Sede selezionata";
+            const description = [formatDate(slot.starts_at, { timeStyle: "short", timeZone: ROME_TZ }),
+              practitioner && (practitioner.first_name + " " + practitioner.last_name), room].filter(Boolean).join(" · ");
+            const selectButton = h("button", { className: "button button--secondary reception-slot-select", type: "button",
+              text: "Seleziona", "aria-pressed": "false", "aria-label": "Seleziona " + description });
+            const row = h("div", { className: "reception-slot-row" }, h("span", { className: "reception-slot-row__time" }, h("strong", { text: formatDate(slot.starts_at, { timeStyle: "short", timeZone: ROME_TZ }) })), h("span", { className: "reception-slot-row__detail" }, icon("user-round"), h("span", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista disponibile" }), practitioner?.registration_scheme ? h("small", { text: practitioner.registration_scheme }) : null)), h("span", { className: "reception-slot-row__detail" }, icon("door-open"), h("span", {}, h("strong", { text: room }), slot.room_floor ? h("small", { text: slot.room_floor }) : null)), h("span", { className: "reception-slot-row__price" }, icon("euro"), h("span", {}, h("strong", { text: money(service?.price_amount, service?.price_currency) }), h("small", { text: "Tariffa privata" }))), selectButton);
+            selectButton.onclick = () => { chosenSlot = slot; setSelectedRow(row); renderSelectedBar(slot, practitioner); };
             list.append(row);
           }
         };
@@ -820,12 +839,12 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
   const body = h("section", {}, loadingState()); node.append(body);
   const load = async () => {
     try {
-      const row = await scheduling.load(id); const patient = await reception.loadPatient(row.patient_public_id); const catalog = await allCatalog(api);
+      const row = await scheduling.load(id); const patient = await reception.loadPatient(row.patient_public_id); const catalog = await allCatalog(api, { includeRooms: true });
       const location = catalog.locations.find((item) => item.public_id === row.location_public_id); const practitioner = catalog.practitioners.find((item) => item.public_id === row.practitioner_public_id); const service = catalog.services.find((item) => item.public_id === row.service_public_id); const parts = appointmentLongParts(row.starts_at);
       const actions = appointmentActions(row, { actor: "RECEPTION", canManage: store.hasCapability("appointment.manage"), canCheckIn: store.hasCapability("appointment.check_in") });
       pageHeaderNode?.querySelector("h1")?.replaceChildren(row.service_name || "Visita"); const intro = pageHeaderNode?.querySelector(".page-intro"); if (intro) intro.textContent = "Dettagli dell’appuntamento";
       pageHeaderNode?.querySelector(".reception-header-status")?.remove(); pageHeaderNode?.firstElementChild?.append(h("span", { className: "reception-header-status" }, statusBadge(row.status)));
-      const roomLabel = row.room_name || (row.room_public_id ? "Ambulatorio assegnato" : "Non indicato");
+      const roomLabel = row.room_name || catalog.roomLabels.get(row.room_public_id) || "Non indicato";
       const statusSuccess = row.status === "CHECKED_IN" ? h("section", { className: "reception-checkin-success", role: "status", tabindex: "-1" }, h("span", { className: "reception-checkin-success__icon" }, icon("circle-check-big")), h("div", {}, h("strong", { text: "Check-in registrato" }), h("p", { text: "Il paziente è stato registrato come presente ed è ora disponibile nel flusso assistenziale previsto." }))) : null;
       const summaryCard = h("article", { className: "card reception-appointment-summary reception-appointment-summary--mockup" }, h("div", { className: "reception-section-title" }, h("h2", { text: "Dati della visita" })), h("div", { className: "reception-appointment-summary-list" },
         patientFactLocal("user-round", "Paziente", `${patient.first_name} ${patient.last_name}`),

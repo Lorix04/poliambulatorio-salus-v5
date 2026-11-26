@@ -98,6 +98,7 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     searchAvailability: (values) => request(`/api/v2/availability?${query(values)}`, { unwrap: false }),
     listServices: (page = 1, pageSize = 100) => request(`/api/v2/services?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listLocations: (page = 1, pageSize = 100) => request(`/api/v2/locations?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listRooms: (page = 1, pageSize = 100) => request(`/api/v2/rooms?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listPractitioners: (page = 1, pageSize = 100) => request(`/api/v2/practitioners?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listSpecialties: (page = 1, pageSize = 25) => request(`/api/v2/specialties?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listStaff: (page = 1, pageSize = 25) => request(`/api/v2/staff?page=${page}&page_size=${pageSize}`, { unwrap: false }),

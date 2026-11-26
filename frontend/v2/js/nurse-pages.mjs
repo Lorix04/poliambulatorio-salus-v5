@@ -280,7 +280,8 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
     } catch (error) {
       const rejected = error?.status >= 400 && error.status < 500 && error.status !== 408;
       if (rejected) {
-        feedback(success ? `${success} rilevazioni già salvate. Il server ha rifiutato il valore successivo. Controlla i campi prima di riprovare.` : "Registrazione rifiutata. Verifica i dati e le autorizzazioni.", "danger");
+        const saved = success === 1 ? "Una rilevazione è già stata salvata." : `${success} rilevazioni sono già state salvate.`;
+        feedback(success ? `${saved} Il server ha rifiutato il valore successivo. Controlla i campi prima di riprovare.` : "Registrazione rifiutata. Verifica i dati e le autorizzazioni.", "danger");
       } else {
         uncertain = true;
         const confirmed = success === 1 ? "Una rilevazione precedente è stata salvata. "

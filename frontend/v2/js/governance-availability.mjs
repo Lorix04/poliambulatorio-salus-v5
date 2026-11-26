@@ -1,4 +1,4 @@
-import { alertBox, emptyState, formatDate, h, loadingState, mountDialog, pageHeader,
+import { alertBox, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pageHeader,
   serviceError, setBusy, summaryList, validationSummary } from "./components.mjs";
 import { createAvailabilityRuleList } from "./availability-rule-list.mjs";
 
@@ -139,7 +139,7 @@ function formFor(kind, api, catalogs, state) {
     grid.append(field(label, node));
     return node;
   };
-  if (kind !== "block") select("location_public_id", "Sede", optionsFor(catalogs.sites, (site) => site.name));
+  if (kind !== "block") select("location_public_id", "Sede", optionsFor(catalogs.sites, (site) => labelWithCode(site.name, site.code)));
   if (kind === "template" || kind === "exception") {
     select("practitioner_public_id", "Professionista", optionsFor(catalogs.practitioners, (row) =>
       [row.display_name, row.employee_code].filter(Boolean).join(" · ")));
@@ -180,7 +180,7 @@ function formFor(kind, api, catalogs, state) {
   function showScope() {
     const sites = kind === "block" ? catalogs.rooms : catalogs.sites;
     const resource = sites.find(row => row.public_id === siteControl.value);
-    const site = kind === "block" ? resource?.location_name : resource?.name;
+    const site = kind === "block" ? resource?.location_name : labelWithCode(resource?.name, resource?.code);
     scopeValue.textContent = site || (kind === "block"
       ? "Scegli una stanza per identificare la sede."
       : "Scegli la sede a cui applicare la regola.");

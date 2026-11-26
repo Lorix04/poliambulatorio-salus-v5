@@ -88,8 +88,10 @@ def _user_data(user: User, db: DbSession | None = None, include_administration: 
         "assignment": None if assignment is None else {
             "role_code": assignment[1].code, "role_name": assignment[1].display_name,
             "organization": assignment[2].name if assignment[2] else None,
+            "organization_code": assignment[2].code if assignment[2] else None,
             "organization_public_id": str(assignment[2].public_id) if assignment[2] else None,
             "location": assignment[3].name if assignment[3] else None,
+            "location_code": assignment[3].code if assignment[3] else None,
             "location_public_id": str(assignment[3].public_id) if assignment[3] else None,
         },
         "last_access_at": last_access_at.isoformat() if last_access_at else None,

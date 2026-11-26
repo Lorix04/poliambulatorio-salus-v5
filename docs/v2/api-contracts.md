@@ -172,7 +172,7 @@ asincrona.
 | `GET /api/v2/governance/practitioners` | Health Manager `staff.read` | staff, credenziali, ruoli e servizi | organization scoped |
 | `GET /api/v2/governance/privacy-notices` | Health Manager `privacy.notice.manage` | storico versioni e stato | body della sola informativa |
 | `GET /api/v2/governance/care-relationships` | Health Manager `care_relationship.manage` | metadati di relazione | nessun dossier/referto/osservazione |
-| `GET /api/v2/admin/provisioning-options` | identity manager | organizzazioni/sedi consentite e ruoli staff | esclude PATIENT e SYSADMIN; nessun grant implicito |
+| `GET /api/v2/admin/provisioning-options` | identity manager | organizzazioni/sedi consentite con nome e codice amministrativo, ruoli staff | esclude PATIENT e SYSADMIN; nessun grant implicito |
 | `GET /api/v2/admin/users/{id}/sessions` | SYSADMIN `identity.session.manage` | pagina di session metadata minimizzati | target scope; nessun token/hash/CSRF/IP |
 
 Le proiezioni sono read-only e non sostituiscono i command lifecycle canonici.

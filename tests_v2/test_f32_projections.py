@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.v2.identity.delivery import InMemoryIdentityDelivery
 from app.v2.identity.models import User
 from app.v2.main import create_app
-from app.v2.organization.models import Patient
+from app.v2.organization.models import Location, Organization, Patient
 from app.v2.shared.clock import FrozenClock
 from tests_v2.identity_support import NOW, PASSWORD, create_user
 from tests_v2.test_encounters import checked_in
@@ -141,6 +141,44 @@ def test_administration_projection_is_metadata_only_and_auditor_is_minimized(ide
         assert detail.status_code == 200
         assert set(detail.json()["data"]) == {"public_id", "status"}
         assert auditor.get(f"/api/v2/admin/users/{target_public_id}/sessions").status_code == 403
+
+
+def test_provisioning_disambiguates_homonymous_scopes_without_expanding_access(identity_database, runtime_settings):
+    first_id, _ = organization_fixture(identity_database, "F731A")
+    second_id, _ = organization_fixture(identity_database, "F731B")
+    with identity_database.begin() as db:
+        for identifier in (first_id, second_id):
+            db.get(Organization, identifier).name = "Centro omonimo"
+        sites = [Location(organization_id=identifier, code=code, name="Sede omonima", status="ACTIVE",
+                          created_at=NOW, updated_at=NOW)
+                 for identifier, code in ((first_id, "NORD"), (first_id, "SUD"), (second_id, "EST"))]
+        db.add_all(sites)
+        db.flush()
+        first_site = sites[0].id
+    create_user(identity_database, email="f731.global@example.com", roles=("SYSADMIN",))
+    scoped_user(identity_database, email="f731.scoped@example.com", role="SYSADMIN", organization_id=first_id, location_id=first_site)
+    reception_id = scoped_user(identity_database, email="f731.reception@example.com", role="RECEPTION",
+                               organization_id=first_id, location_id=first_site)
+    with identity_database() as db:
+        reception_public_id = db.get(User, reception_id).public_id
+    app = application(runtime_settings)
+    with TestClient(app) as admin:
+        login(admin, "f731.global@example.com", "ADMINISTRATION")
+        response = admin.get("/api/v2/admin/provisioning-options")
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert {row["code"] for row in data["organizations"]} == {"F731A", "F731B"}
+        assert {row["code"] for row in data["locations"]} == {"NORD", "SUD", "EST"}
+        assignment = admin.get(f"/api/v2/admin/users/{reception_public_id}").json()["data"]["assignment"]
+        assert (assignment["organization_code"], assignment["location_code"]) == ("F731A", "NORD")
+    with TestClient(app) as scoped:
+        login(scoped, "f731.scoped@example.com", "ADMINISTRATION")
+        data = scoped.get("/api/v2/admin/provisioning-options").json()["data"]
+        assert [row["code"] for row in data["organizations"]] == ["F731A"]
+        assert [row["code"] for row in data["locations"]] == ["NORD"]
+    with TestClient(app) as reception:
+        login(reception, "f731.reception@example.com")
+        assert reception.get("/api/v2/admin/provisioning-options").status_code == 403
 
 
 def test_report_listing_filter_stays_within_authorized_encounter_scope(identity_database, runtime_settings):

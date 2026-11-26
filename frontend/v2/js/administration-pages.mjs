@@ -1,4 +1,4 @@
-import { alertBox, backLink, confirmationDialog, dataTable, emptyState, formatDate, h, loadingState, pagination, serviceError, setBusy, staleDataAlert, statusBadge, summaryList, validationSummary } from './components.mjs';
+import { alertBox, backLink, confirmationDialog, dataTable, emptyState, formatDate, h, labelWithCode, loadingState, pagination, serviceError, setBusy, staleDataAlert, statusBadge, summaryList, validationSummary } from './components.mjs';
 import { icon } from './icons.mjs';
 
 const root = (name) => h('main', { className: `page-main administration-main administration-main--${name}`, id:'main-content', tabindex:'-1' });
@@ -57,8 +57,8 @@ export function administrationUsers({api, mode = "users"}) {
 function accountContext(row) {
  return [
   ['Account',row.email],
-  ['Organizzazione',row.assignment?.organization || 'Nessuna organizzazione specifica'],
-  ['Sede',row.assignment?.location || 'Nessuna sede specifica'],
+  ['Organizzazione',labelWithCode(row.assignment?.organization,row.assignment?.organization_code) || 'Nessuna organizzazione specifica'],
+  ['Sede',labelWithCode(row.assignment?.location,row.assignment?.location_code) || 'Nessuna sede specifica'],
   ['Ruolo',row.assignment?.role_name || 'Non assegnato']
  ];
 }
@@ -91,7 +91,7 @@ export function administrationUserDetail({api,id}){
  async function load(){body.replaceChildren(loadingState());try{const result=await api.getAdminUser(id);const row=result.payload.data;const etag=result.headers?.get('ETag');const assignment=row.assignment;
  const intro=h('header',{className:'admin-detail-heading'},backLink('/administration/users','Utenti'),h('div',{className:'admin-detail-title'},h('h1',{text:row.display_name||row.email}),badge(row.status)),h('p',{className:'page-intro',text:'Dettagli dell’account e gestione di ruoli, sessioni e sicurezza.'}));
  const personal=section('Informazioni account','users',null,[h('div',{className:'admin-user-summary'},h('div',{className:'admin-profile'},avatar(row,true),h('div',{},h('strong',{text:row.display_name||row.email}),h('p',{text:row.email}),row.employee_code?h('small',{text:`Codice: ${row.employee_code}`}):null)),h('div',{className:'admin-summary-piece'},icon('calendar-days'),h('div',{},h('span',{text:'Creato il'}),h('strong',{text:date(row.created_at)}))),h('div',{className:'admin-summary-piece'},icon('user-round'),h('div',{},h('span',{text:'Stato account'}),badge(row.status))))]);
- const rolePanel=section('Ruoli assegnati','users','Perimetro dell’assegnazione corrente.',[h('div',{className:'admin-role-toolbar'},link(`/administration/users/${id}/assignment`,'Cambia assegnazione','button admin-primary-link')),table([{label:'Organizzazione',render:()=>assignment?.organization||'Nessuna specifica'},{label:'Sede',render:()=>assignment?.location||'Nessuna specifica'},{label:'Ruolo',render:()=>assignment?.role_name||'Non assegnato'},{label:'Stato',render:()=>badge(row.status)}],[row],'admin-role-table')]);
+ const rolePanel=section('Ruoli assegnati','users','Perimetro dell’assegnazione corrente.',[h('div',{className:'admin-role-toolbar'},link(`/administration/users/${id}/assignment`,'Cambia assegnazione','button admin-primary-link')),table([{label:'Organizzazione',render:()=>labelWithCode(assignment?.organization,assignment?.organization_code)||'Nessuna specifica'},{label:'Sede',render:()=>labelWithCode(assignment?.location,assignment?.location_code)||'Nessuna specifica'},{label:'Ruolo',render:()=>assignment?.role_name||'Non assegnato'},{label:'Stato',render:()=>badge(row.status)}],[row],'admin-role-table')]);
  const sessions = sessionBlock(api,id,row,load);
  body.replaceChildren(intro,personal,rolePanel,sessions,statusControl(api,id,row,etag,load));
  if (new URLSearchParams(location.search).get('view') === 'sessions' && !sessionHeadingFocused) {
@@ -105,13 +105,13 @@ export function administrationUserDetail({api,id}){
 }
 function populate(select,rows,getValue,getLabel,placeholder='Seleziona'){select.replaceChildren(h('option',{value:'',text:placeholder}),...rows.map(row=>h('option',{value:getValue(row),text:getLabel(row)})));}
 function populateScope(organization, location, options, onChange = () => {}) {
- populate(organization,options.organizations,row=>row.public_id,row=>row.name);
+ populate(organization,options.organizations,row=>row.public_id,row=>labelWithCode(row.name,row.code));
  organization.disabled=options.organizations.length===0;
  function updateLocations() {
   const rows=options.locations.filter(row=>row.organization_public_id===organization.value);
   location.disabled=rows.length===0;
   const placeholder=!organization.value?'Seleziona prima l’organizzazione':rows.length?'Nessuna sede specifica':'Nessuna sede disponibile';
-  populate(location,rows,row=>row.public_id,row=>row.name,placeholder);
+  populate(location,rows,row=>row.public_id,row=>labelWithCode(row.name,row.code),placeholder);
   onChange();
  }
  organization.onchange=updateLocations;

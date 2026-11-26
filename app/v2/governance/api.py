@@ -137,11 +137,19 @@ def care_relationships_projection(request: Request, page: int = Query(1, ge=1), 
 @router.get("/admin/provisioning-options")
 def provisioning_options(request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
     principal = _require(request, db, authenticated, "identity.user.manage")
-    organizations = db.scalars(select(Organization).where(Organization.status == "ACTIVE").order_by(Organization.name)).all()
-    organization_ids = [row.id for row in organizations]
-    locations = db.scalars(select(Location).where(Location.organization_id.in_(organization_ids), Location.status == "ACTIVE").order_by(Location.name)).all() if organization_ids else []
-    roles = db.scalars(select(Role).where(Role.code.in_(STAFF_ROLE_CODES), Role.active.is_(True)).order_by(Role.display_name)).all()
+    organization_query = select(Organization).where(Organization.status == "ACTIVE")
     if principal.organization_id is not None:
-        organizations = [row for row in organizations if row.id == principal.organization_id]
-        locations = [row for row in locations if row.organization_id == principal.organization_id and (principal.location_id is None or row.id == principal.location_id)]
-    return {"data": {"organizations": [{"public_id": str(row.public_id), "name": row.name} for row in organizations], "locations": [{"public_id": str(row.public_id), "organization_public_id": str(next(org.public_id for org in organizations if org.id == row.organization_id)), "name": row.name} for row in locations], "roles": [{"code": row.code, "display_name": row.display_name} for row in roles]}}
+        organization_query = organization_query.where(Organization.id == principal.organization_id)
+    organizations = db.scalars(organization_query.order_by(Organization.name, Organization.code)).all()
+    organization_ids = {row.id: str(row.public_id) for row in organizations}
+    location_query = select(Location).where(Location.organization_id.in_(organization_ids), Location.status == "ACTIVE")
+    if principal.location_id is not None:
+        location_query = location_query.where(Location.id == principal.location_id)
+    locations = db.scalars(location_query.order_by(Location.name, Location.code, Location.public_id)).all()
+    roles = db.scalars(select(Role).where(Role.code.in_(STAFF_ROLE_CODES), Role.active.is_(True)).order_by(Role.display_name)).all()
+    return {"data": {
+        "organizations": [{"public_id": str(row.public_id), "name": row.name, "code": row.code} for row in organizations],
+        "locations": [{"public_id": str(row.public_id), "organization_public_id": organization_ids[row.organization_id],
+                       "name": row.name, "code": row.code} for row in locations],
+        "roles": [{"code": row.code, "display_name": row.display_name} for row in roles],
+    }}

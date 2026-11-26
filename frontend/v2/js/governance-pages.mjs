@@ -1,7 +1,7 @@
 /** F43 Governance — metadata-only UI on the existing V2 capability-scoped API.
  * Do not invent mutating endpoints or expose clinical contents to governance roles.
  */
-import { alertBox, dataTable, emptyState, formatDate, h, loadingState, mountDialog, pageHeader, pagination, serviceError, setBusy, statusBadge } from './components.mjs';
+import { alertBox, dataTable, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pageHeader, pagination, serviceError, setBusy, statusBadge } from './components.mjs';
 import { icon } from './icons.mjs';
 
 const mk = (tag, cls, ...children) => h(tag, { className: cls }, ...children);
@@ -419,7 +419,7 @@ export function governanceCareRelationships({api, store}){
         api.governanceCareRelationships(targetPage), sites ? null : careCatalog(api.governanceLocations).catch(() => null),
       ]);
       if (run !== requestNumber || !node.isConnected) return;
-      if (locations) sites = new Map(locations.map(row => [row.public_id, row.name]));
+      if (locations) sites = new Map(locations.map(row => [row.public_id, labelWithCode(row.name,row.code)]));
       page = targetPage;
       items = payload.items;
       hasNext = Boolean(payload.links?.next);
@@ -480,7 +480,7 @@ export function governanceCareRelationships({api, store}){
       try {
         const [locations, doctors] = await Promise.all([careCatalog(api.governanceLocations),careCatalog(api.governancePractitioners)]);
         if (!modal.open) return;
-        for (const row of locations.filter(item=>item.status==='ACTIVE')) site.append(h('option',{value:row.public_id,text:row.name}));
+        for (const row of locations.filter(item=>item.status==='ACTIVE')) site.append(h('option',{value:row.public_id,text:labelWithCode(row.name,row.code)}));
         for (const row of doctors.filter(item=>item.status==='ACTIVE' && item.staff_status==='ACTIVE')) {
           doctor.append(h('option',{value:row.public_id,text:`${row.display_name} · ${row.employee_code}`}));
         }

@@ -354,7 +354,7 @@ def create_patient(payload: PatientInput, request: Request, db: DbSession = Depe
 @router.patch("/patients/{patient_public_id}")
 def update_patient(patient_public_id: UUID, payload: PatientUpdate, request: Request, response: Response, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)) -> dict[str, object]:
     principal = _require(request, db, authenticated, "patient.update")
-    row = _service(request).update_patient(db, principal, patient_public_id=patient_public_id, **payload.model_dump(), expected_version=require_if_match(request.headers.get("If-Match"), "patient", patient_public_id), request_id=_request_id(request))
+    row = _service(request).update_patient(db, principal, patient_public_id=patient_public_id, **payload.model_dump(exclude_unset=True), expected_version=require_if_match(request.headers.get("If-Match"), "patient", patient_public_id), request_id=_request_id(request))
     response.headers["ETag"] = strong_etag("patient", row.public_id, row.version)
     return {"data": _patient_data(row)}
 

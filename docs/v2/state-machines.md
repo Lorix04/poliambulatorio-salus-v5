@@ -57,6 +57,7 @@ stateDiagram-v2
   BOOKED --> NO_SHOW: conferma no-show
   CHECKED_IN --> FULFILLED: Encounter COMPLETED
   CHECKED_IN --> CANCELLED: Reception eccezionale
+  CHECKED_IN --> CANCELLED: Encounter PLANNED ENTERED_IN_ERROR (mai avviato, ADR-037)
 ```
 
 | Transizione | Actor | Precondition | Side effect atomico | Audit | Outbox Core |
@@ -65,6 +66,8 @@ stateDiagram-v2
 | BOOKED→CHECKED_IN | Reception | check-in consentito dalla procedura; no-show/cancel non confermato | Encounter PLANNED, ACTIVE_CARE, history; late derivato se >+10m | `PATIENT_CHECKED_IN` | no |
 | BOOKED→CANCELLED | Patient/Reception | patient ≥24h; Reception reason | occupancy inactive, PRE_VISIT revoked, history | `APPOINTMENT_CANCELLED` | `APPOINTMENT_CANCELLED` |
 | CHECKED_IN→CANCELLED | Reception autorizzata | reason eccezionale; Encounter solo PLANNED | Encounter ENTERED_IN_ERROR, relationship revoked | `APPOINTMENT_CANCELLED` con reason/state | `APPOINTMENT_CANCELLED` |
+| CHECKED_IN→CANCELLED | sistema dentro Encounter ENTERED_IN_ERROR del Doctor responsabile (ADR-037) | solo Encounter PLANNED (prestazione mai avviata) | history con reason dell'invalidazione; occupancy inattiva come ogni annullamento | evento Appointment derivato dentro `ENCOUNTER_ENTERED_IN_ERROR` | no |
+| CHECKED_IN (invariato) | Encounter IN_PROGRESS ENTERED_IN_ERROR (ADR-037) | prestazione già avviata: non è un annullamento | nessun cambio di stato, occupancy attiva (nessuna nuova disponibilità), history invariata; DTO derivato `clinical_access_invalidated=true` per Reception/Patient | `ENCOUNTER_ENTERED_IN_ERROR` | no |
 | BOOKED→NO_SHOW | Reception | `now >= starts_at+15m`, manual confirm | occupancy inactive, relationship revoked, history | `NO_SHOW_MARKED` | no Core |
 | CHECKED_IN→FULFILLED | sistema dentro complete Encounter | Encounter IN_PROGRESS valido | history, occupancy resta active come uso storico, FOLLOW_UP | evento Appointment derivato dentro `ENCOUNTER_COMPLETED` | no |
 
@@ -86,7 +89,7 @@ stateDiagram-v2
 | create PLANNED | sistema/check-in Reception | Appointment BOOKED | link appointment unique, participant Doctor, ACTIVE_CARE | `ENCOUNTER_CREATED` | no |
 | PLANNED→IN_PROGRESS | Doctor responsabile; Nurse se esplicitamente abilitato | assegnazione, relationship efficace | `started_at`, version++, history | `ENCOUNTER_STARTED` | no |
 | IN_PROGRESS→COMPLETED | Doctor responsabile | dati obbligatori, nessun conflitto version | `completed_at`, Appointment FULFILLED, FOLLOW_UP | `ENCOUNTER_COMPLETED` | no |
-| PLANNED/IN_PROGRESS→ENTERED_IN_ERROR | Doctor responsabile + policy; manager per governance | reason, nessun report FINAL non risolto | relationship revoked, appointment gestito secondo caso | `ENCOUNTER_ENTERED_IN_ERROR` | no |
+| PLANNED/IN_PROGRESS→ENTERED_IN_ERROR | solo Doctor responsabile con relazione efficace (ADR-037); Nurse e Health Manager esclusi | reason, nessun report FINAL/AMENDED (controllo di servizio `INVALID_STATE_TRANSITION` + trigger) | participant ACTIVE→ENDED, relationship revoked; Appointment CANCELLED solo se l'Encounter non era avviato, altrimenti resta CHECKED_IN con flag derivato; bozze conservate e non modificabili; dati clinici conservati ma esclusi dalle proiezioni correnti | `ENCOUNTER_ENTERED_IN_ERROR` | no |
 
 Il Core crea Encounter esclusivamente da Appointment e `appointment_id` è `NOT NULL UNIQUE`. Una futura estensione walk-in potrà renderlo nullable soltanto tramite migration e contratto futuri espliciti. `COMPLETED` non torna in progress: correzioni sono nuovi record/amendment con provenance.
 

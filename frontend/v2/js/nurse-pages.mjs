@@ -2,9 +2,10 @@ import { formatClinicalDecimal } from "./clinical-values.mjs";
 // F42 — Nurse. Clinical actions use only encounter-scoped, authorized API projections.
 // No client-side activity-completion state is invented: completion refers to the encounter.
 import { icon } from "./icons.mjs";
-import { alertBox, backLink, emptyState, formatDate, h, loadingState, mountDialog, serviceError, setBusy, summaryList, validationSummary } from "./components.mjs";
+import { alertBox, backLink, emptyState, formatDate, h, loadingState, mountDialog, serviceError, setBusy, statusBadge, summaryList, validationSummary } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
+import { allergyOverview, allergyStatementText, currentObservations, mayOpenWithoutRefresh, missingCurrentValues, reportDocumentGroupView, reportDocumentGroups, reportLabel, reportStatusText } from "./clinical-projections.mjs";
 
 const root = (extra = "") => h("main", { className: `page-main nurse-main ${extra}`, id: "main-content", tabindex: "-1" });
 const dayKey = (value) => value ? new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value)) : "";
@@ -350,6 +351,22 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
   return outer;
 }
 
+// Decision 4 (C01.2 final): read-only allergies of the assigned patient (dossier already scoped to the active assignment).
+function nurseAllergyPanel(dossier) {
+  const { state, confirmed, verification } = allergyOverview(dossier.allergies);
+  const badge = (text, tone) => h("span", { className: `badge badge--${tone}`, text });
+  const items = [
+    ...confirmed.map((row) => h("li", {}, h("strong", { text: row.display || "Allergia" }), badge("Allergia confermata", "danger"))),
+    ...verification.map((row) => h("li", {}, h("strong", { text: allergyStatementText(row) }), badge("Da verificare", "warning"))),
+  ];
+  const summary = state === "NONE_KNOWN" ? "Nessuna allergia nota." : state === "UNAVAILABLE" ? "Informazione sulle allergie non disponibile." : null;
+  return h("section", { className: "nurse-card nurse-allergies", "aria-label": "Allergie del paziente" },
+    h("h3", { text: "Allergie" }),
+    items.length ? h("ul", {}, ...items) : null,
+    summary ? h("p", { className: "muted", text: summary }) : null,
+    verification.length ? h("p", { className: "muted", text: "Le voci da verificare provengono da un accesso clinico invalidato: segnalarle al medico." }) : null);
+}
+
 export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, onRefresh }) {
   const section = h("section", { className: "nurse-detail", tabindex: "-1" },
     h("div", { className: "nurse-detail__top" },
@@ -370,20 +387,25 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, 
           "Segnalare al medico valori anomali o sintomi urgenti secondo le procedure cliniche."
         ].map((text) => h("li", { text })))))));
   const clinical = section.querySelector(".nurse-clinical-column");
+  clinical.append(nurseAllergyPanel(dossier));
   let observations = dossier.observations || [];
   const list = h("ul");
   const recent = h("section", { className: "nurse-card nurse-recent" },
     h("h3", { text: "Ultime rilevazioni visibili" }), list);
   const renderRecent = () => {
-    const visible = observations.filter((row) => row.status !== "ENTERED_IN_ERROR").slice(0, 5);
+    const visible = currentObservations(observations, 5);
     const latest = clinical.querySelector(".nurse-last-update");
     if (latest) latest.textContent = visible.length
       ? `Ultimo aggiornamento: ${dateLabel(visible[0].effective_at, { dateStyle: "short", timeStyle: "short" })}`
       : "Nessuna rilevazione precedente visibile.";
-    recent.hidden = !visible.length;
+    const missing = missingCurrentValues(observations);
+    recent.querySelectorAll(".alert").forEach((node) => node.remove());
+    for (const row of missing) recent.append(alertBox(`Nessun valore definitivo corrente per ${row.display || row.code || "il parametro"}: l'ultimo valore definitivo registrato è stato invalidato e un valore preliminare non lo sostituisce.`, "warning"));
+    recent.hidden = !visible.length && !missing.length;
     list.replaceChildren(...visible.map((row) => h("li", {},
       h("strong", { text: row.display || row.code || "Parametro" }),
-      h("span", { text: `${formatClinicalDecimal(row.value_numeric) ?? row.value_text ?? "—"} ${row.unit_code || ""}` }))));
+      h("span", { text: `${formatClinicalDecimal(row.value_numeric) ?? row.value_text ?? "—"} ${row.unit_code || ""}` }),
+      row.status === "PRELIMINARY" ? h("span", { className: "badge badge--warning", text: "Preliminare" }) : null)));
   };
   if (encounter.status === "IN_PROGRESS") {
     clinical.append(clinicalObservationEditor(api, encounter, (confirmed) => {
@@ -402,8 +424,77 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, 
     starter.append(action); clinical.append(starter);
   } else clinical.append(h("section", { className: "nurse-card" }, h("h3", { text: "Accesso concluso" }), h("p", { className: "nurse-muted", text: "La registrazione di nuove rilevazioni non è disponibile su un accesso completato." })));
   clinical.append(recent);
+  if (encounter.task_scope === "CLINICAL_RECORD") clinical.append(nurseReportDocuments({ api, encounter }));
   renderRecent();
   return section;
+}
+
+// MB-09 (C01.2): read-only attachments of the encounter's reports, through the existing encounter-scoped report API
+// (the server allows it only to a CLINICAL_RECORD assignment on an active encounter). The attachments of an
+// invalidated report are introduced by the approved warning and an explicit action label before any download.
+let documentGroupSequence = 0;
+function nurseReportDocuments({ api, encounter }) {
+  const panel = h("section", { className: "nurse-card nurse-documents", "aria-label": "Documenti dei referti" },
+    h("h3", { text: "Documenti dei referti" }), h("p", { className: "muted", text: "Caricamento dei documenti…" }));
+  let load;
+  const open = async (button, group, doc) => {
+    setBusy(button, true);
+    try {
+      if (!group.invalidated) {
+        // Review F1: re-check the report status (list projection: no body, no audit) before opening a valid-looking
+        // attachment; an invalidation that happened after loading re-renders the panel with the warning instead.
+        const listing = await api.listReports(1, 25, encounter.public_id);
+        const latest = (listing.payload?.items || []).find((row) => row.public_id === group.report.public_id)?.status;
+        if (!mayOpenWithoutRefresh(group, latest)) {
+          await load();
+          // Re-review D3: also covers a report no longer visible (e.g. the assignment ended) without claiming a status change.
+          notify(panel, "Documento non più disponibile o stato del referto cambiato: verifica le avvertenze prima di aprire un documento.", "warning");
+          return;
+        }
+      }
+      const blob = await api.downloadDocument(doc.public_id);
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener");  // "noopener" always yields null: a blocked tab cannot be detected (ADR-037)
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch {
+      notify(panel, "Documento non disponibile.", "danger");
+    } finally {
+      if (button.isConnected) setBusy(button, false);
+    }
+  };
+  const render = (groups) => {
+    const content = groups.map((group) => {
+      const view = reportDocumentGroupView(group, `nurse-documents-${++documentGroupSequence}`);
+      const warning = view.warning ? alertBox(view.warning, "danger") : null;
+      if (warning) {
+        warning.id = view.warningId;
+        warning.setAttribute("role", "note");  // review F6: static warning, linked to each action, not a live alert
+      }
+      const rows = view.rows.map((row) => {
+        const button = h("button", { className: "nurse-button nurse-button--small", type: "button", text: row.action, "aria-describedby": row.describedBy });
+        button.addEventListener("click", () => open(button, group, row.doc));
+        return h("li", { className: "nurse-document-row" }, h("span", { id: row.labelId, text: row.label }), button);
+      });
+      return h("article", { className: `nurse-document-group${group.invalidated ? " nurse-document-group--invalidated" : ""}` },
+        h("div", { className: "nurse-document-group__title" }, h("strong", { text: reportLabel(group.report.report_type) }),
+          group.invalidated ? statusBadge("ENTERED_IN_ERROR") : h("span", { className: "badge", text: reportStatusText(group.report.status) })),
+        warning, h("ul", {}, ...rows));
+    });
+    panel.replaceChildren(h("h3", { text: "Documenti dei referti" }),
+      ...(content.length ? content : [h("p", { className: "muted", text: "Nessun documento allegato ai referti di questo accesso." })]));
+  };
+  load = async () => {
+    try {
+      const listing = await api.listReports(1, 25, encounter.public_id);
+      const candidates = (listing.payload?.items || []).filter((row) => row.status !== "DRAFT");
+      const details = await Promise.all(candidates.map(async (row) => (await api.getReport(row.public_id)).payload.data));
+      render(reportDocumentGroups(details));
+    } catch {
+      panel.replaceChildren(h("h3", { text: "Documenti dei referti" }), alertBox("Documenti dei referti non disponibili.", "warning"));
+    }
+  };
+  load();
+  return panel;
 }
 
 export function nurseEncounterPage({ api, id }) {

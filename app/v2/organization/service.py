@@ -27,6 +27,8 @@ from app.v2.organization.models import (
 from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.shared.clock import Clock
 
+UNSET = object()  # sentinel: field not supplied in a partial update (BE-02)
+
 
 class OrganizationService:
     def __init__(
@@ -424,9 +426,9 @@ class OrganizationService:
         principal: Principal,
         *,
         patient_public_id: UUID,
-        email: str | None,
-        phone: str | None,
-        address: str | None,
+        email: object = UNSET,
+        phone: object = UNSET,
+        address: object = UNSET,
         expected_version: int,
         request_id: str | None,
     ) -> Patient:
@@ -446,9 +448,12 @@ class OrganizationService:
                 raise PreconditionFailedError()
             if row.status != "ACTIVE":
                 raise InvalidStateError()
-            row.email = email
-            row.phone = phone
-            row.address = address
+            if email is UNSET and phone is UNSET and address is UNSET:
+                return row  # empty PATCH: no change, no version bump, no audit
+            # BE-02: PATCH semantics - only supplied fields change; a blank value clears the field.
+            for field, value in (("email", email), ("phone", phone), ("address", address)):
+                if value is not UNSET:
+                    setattr(row, field, None if isinstance(value, str) and not value.strip() else value)
             row.version += 1
             row.updated_at = now
             self._audit(db, principal, "PATIENT_UPDATED", "Patient", row.public_id, request_id)

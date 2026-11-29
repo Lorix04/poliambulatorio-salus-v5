@@ -5,6 +5,10 @@ import { collectAllPages, normalizePage } from "./pagination-state.mjs";
 import { reportEditState } from "./report-edit-state.mjs";
 import { nurseAssignmentPanel } from "./doctor-nurse-assignments.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
+import { allergyAlerts, allergyOverview, allergyStatementText, assertionStatusCode, currentObservations, missingCurrentValues, observationStatusCode, preferredReport, reportLabel, reportViewKind } from "./clinical-projections.mjs";
+const missingValueNotices = (rows) => missingCurrentValues(rows).map((row) =>
+  alertBox(`Nessun valore definitivo corrente per ${row.display || row.code || "il parametro"}: l'ultimo valore definitivo registrato è stato invalidato e un valore preliminare non lo sostituisce. Registrare un nuovo valore definitivo.`, "warning"));
+const hasConfirmedAllergy = (dossier) => allergyAlerts(dossier?.allergies).confirmed.length > 0;
 
 const main = (className) => h("main", { className: `page-main doctor-main ${className}`, id: "main-content", tabindex: "-1" });
 const link = (href, label, iconName = null, className = "button button--secondary") => h("a", { className, href, "data-route": true }, iconName ? icon(iconName) : null, h("span", { text: label }));
@@ -19,7 +23,6 @@ const ageOf = (dob) => {
   return age;
 };
 const initials = (name = "") => name.split(/\s+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join("").toUpperCase();
-const reportLabel = (type) => String(type || "Referto").replaceAll("_", " ").replace(/^VISIT REPORT$/i, "Referto cardiologico");
 const statusCopy = (status) => ({ PLANNED: "Pianificato", IN_PROGRESS: "In corso", COMPLETED: "Accesso completato", ENTERED_IN_ERROR: "Invalidato" }[status] || String(status || ""));
 
 function doctorSafetyBanner(encounter, { reportFinalized = false } = {}) {
@@ -149,20 +152,29 @@ export function doctorPatientsPage({ api }) {
 }
 
 function doctorAllergyWarning(dossier) {
-  const allergy = dossier.allergies?.find((row) => row.assertion !== "KNOWN_ABSENT" && row.status !== "RESOLVED");
-  if (!allergy) return null;
-  return h("section", { className: "doctor-allergy-alert" },
+  const { confirmed, verification } = allergyAlerts(dossier.allergies);
+  const allergy = confirmed[0];
+  const pending = verification.length
+    ? alertBox(`Dichiarazione allergica da verificare: ${verification.map(allergyStatementText).join(", ")}. Registrata in un accesso clinico invalidato: richiede verifica clinica autorizzata prima di essere considerata confermata.`, "warning")
+    : null;
+  if (!allergy && !pending) {
+    const { state } = allergyOverview(dossier.allergies);
+    return alertBox(state === "NONE_KNOWN" ? "Nessuna allergia nota." : "Informazione sulle allergie non disponibile.", "info");
+  }
+  if (!allergy) return pending;
+  const banner = h("section", { className: "doctor-allergy-alert" },
     icon("triangle-alert"),
     h("div", {},
       h("strong", { text: "Allergia documentata" }),
-      h("b", { text: allergy.display || "Allergia presente" })
+      h("b", { text: confirmed.map((row) => row.display || "Allergia presente").join(", ") })
     ),
     h("p", { text: "Prestare attenzione nella prescrizione di farmaci e nella scelta dei trattamenti." })
   );
+  return pending ? h("div", { className: "stack" }, banner, pending) : banner;
 }
 
 function doctorSummary({ encounter, dossier, report }) {
-  const latest = (dossier.observations || []).slice(0, 2);
+  const latest = currentObservations(dossier.observations, 2);
   const problems = (dossier.problems || []).filter((row) => row.status === "ACTIVE");
 
   const left = h("div", { className: "doctor-content-stack" });
@@ -178,26 +190,28 @@ function doctorSummary({ encounter, dossier, report }) {
     ? h("div", { className: "doctor-vital-list" }, ...latest.map((row) =>
         h("div", { className: "doctor-vital-row" },
           icon(row.display?.toLowerCase().includes("frequenza") ? "activity" : "heart-pulse"),
-          h("span", { text: row.display }),
+          h("span", {}, row.display, row.status === "PRELIMINARY" ? statusBadge("PRELIMINARY") : null),
           h("strong", { text: `${valueOf(row)}${row.unit_code ? ` ${row.unit_code}` : ""}` }),
           h("time", { text: doctorDate(row.effective_at, { dateStyle: "medium", timeStyle: "short" }) })
         )
       ))
     : h("p", { className: "muted", text: "Nessun parametro disponibile." });
+  const missing = missingValueNotices(dossier.observations);
 
   left.append(h("section", { className: "card doctor-card" },
     h("div", { className: "doctor-card__header" },
       h("h2", {}, icon("activity"), "Ultimi parametri"),
       link(`/app/doctor/encounters/${encounter.public_id}/observations`, "Vedi tutti", "arrow-right", "doctor-inline-link")
     ),
-    vitalsContent
+    vitalsContent,
+    ...missing
   ));
 
   const problemsContent = problems.length
     ? h("div", { className: "doctor-problem-list" }, ...problems.map((row) =>
         h("div", { className: "doctor-problem-row" },
           h("strong", { text: row.display || "Problema" }),
-          statusBadge(row.status)
+          statusBadge(assertionStatusCode(row))
         )
       ))
     : h("p", { className: "muted", text: "Nessun problema attivo." });
@@ -230,7 +244,7 @@ function doctorSummary({ encounter, dossier, report }) {
       h("div", { className: "doctor-report-summary__state" },
         icon("file-text"),
         h("div", {},
-          h("strong", { text: report.status === "DRAFT" ? "Bozza presente" : "Referto disponibile" }),
+          h("strong", { text: { draft: "Bozza presente", invalidated: "Referto invalidato" }[reportViewKind(report)] || "Referto disponibile" }),
           h("span", { text: reportLabel(report.report_type) })
         )
       ),
@@ -314,7 +328,7 @@ function doctorObservations({ api, encounter, dossier, reload }) {
         h("td", { text: doctorDate(row.effective_at, { dateStyle: "medium", timeStyle: "short" }) }),
         h("td", { text: row.display }),
         h("td", {}, h("strong", { text: `${valueOf(row)}${row.unit_code ? ` ${row.unit_code}` : ""}` })),
-        h("td", {}, statusBadge(row.status))
+        h("td", {}, statusBadge(observationStatusCode(row)))
       )
     ));
     table = h("div", { className: "doctor-table-wrap" }, h("table", { className: "doctor-table" }, head, body));
@@ -325,7 +339,8 @@ function doctorObservations({ api, encounter, dossier, reload }) {
   const heading = h("header", { className: "doctor-section-heading" },
     h("div", {},
       h("h1", { text: "Parametri e osservazioni" }),
-      h("p", { text: "Consulta i parametri rilevati e registra nuove misurazioni." })
+      h("p", { text: "Consulta i parametri rilevati e registra nuove misurazioni." }),
+      ...missingValueNotices(rows)
     ),
     encounter.status === "IN_PROGRESS"
       ? h("a", { className: "button", href: "#doctor-observation-form" }, icon("plus"), h("span", { text: "Registra parametro" }))
@@ -362,7 +377,7 @@ function doctorConditions({ api, encounter, dossier, reload }) {
   let catalog;
   const loadCodes = () => catalog ??= collectAllPages((page, size) => api.listClinicalCodes(page, size))
     .catch(error => { catalog = null; throw error; });
-  const colsBase = [{ label:"Voce", render:(row)=>h("strong", { text: row.display || (row.assertion === "KNOWN_ABSENT" ? "Nessuna allergia nota" : "Informazione non specificata") }) }, { label:"Stato", render:(row)=>statusBadge(row.status) }, { label:"Data di documentazione", render:(row)=>h("span", { text: doctorDate(row.recorded_at, { dateStyle:"medium" }) }) }];
+  const colsBase = [{ label:"Voce", render:(row)=>h("strong", { text: row.assertion ? allergyStatementText(row) : row.display || "Informazione non disponibile" }) }, { label:"Stato", render:(row)=>statusBadge(assertionStatusCode(row)) }, { label:"Data di documentazione", render:(row)=>h("span", { text: doctorDate(row.recorded_at, { dateStyle:"medium" }) }) }];
   return h("div", { className: "doctor-section-page doctor-conditions-page" }, h("header", { className: "doctor-section-heading" }, h("div", {}, h("h1", { text: "Problemi e allergie" }), h("p", { text: "Consulta le informazioni cliniche rilevanti per la gestione della visita." }))), conditionSection({ api, encounter, title:"Allergie", kind:"allergies", rows:dossier.allergies || [], reload, loadCodes, iconName:"triangle-alert", danger:true, columns:[{label:"Allergene",render:colsBase[0].render},{label:"Stato",render:colsBase[1].render},{label:"Data di documentazione",render:colsBase[2].render}] }), conditionSection({ api, encounter, title:"Problemi attivi", kind:"problems", rows:dossier.problems || [], reload, loadCodes, iconName:"heart-pulse", columns:[{label:"Problema",render:colsBase[0].render},{label:"Stato",render:colsBase[1].render},{label:"Data di insorgenza",render:colsBase[2].render}] }), conditionSection({ api, encounter, title:"Farmaci dichiarati", kind:"medications", rows:dossier.medications || [], reload, loadCodes, iconName:"file-text", columns:[{label:"Farmaco",render:colsBase[0].render},{label:"Stato",render:colsBase[1].render},{label:"Data di dichiarazione",render:colsBase[2].render}] }), alertBox("Alcune informazioni sono in sola lettura in base al contesto assistenziale corrente.", "info"));
 }
 
@@ -416,7 +431,7 @@ export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuar
     try {
       const encounterResult = await api.getEncounter(id); const encounter = encounterResult.payload.data; const etag = encounterResult.headers.get("ETag");
       const dossier = await api.getDossier(encounter.patient.public_id);
-      const reportsResult = await api.listReports(1, 25, encounter.public_id); const report = reportsResult.payload.items?.[0] || null;
+      const reportsResult = await api.listReports(1, 25, encounter.public_id); const report = preferredReport(reportsResult.payload.items);
       const tabs = doctorTabs(encounter, section);
       const isCompletable = encounter.status === "IN_PROGRESS";
       const actionFeedback = h("div", { className: "doctor-encounter-action-feedback" });
@@ -464,9 +479,12 @@ export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuar
           const detail = await api.getReport(report.public_id);
           const fullReport = detail.payload.data;
           const reportEtag = detail.headers.get("ETag");
-          content = fullReport.status === "DRAFT"
+          const kind = reportViewKind(fullReport);
+          content = kind === "draft"
             ? doctorDraftReport({ api, report: fullReport, encounter, etag: reportEtag, setLeaveGuard, reload: load })
-            : doctorFinalReport({ api, report: fullReport, encounter, reload: load });
+            : kind === "invalidated"
+              ? doctorInvalidatedReportWithNew({ api, report: fullReport, encounter, setLeaveGuard, navigate })
+              : doctorFinalReport({ api, report: fullReport, encounter, reload: load });
         } else {
           content = doctorNewReportDraft({ api, encounter, setLeaveGuard, navigate });
         }
@@ -487,7 +505,7 @@ export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuar
         }
       const mobileCompletion = h("div", { className: "doctor-mobile-completion" });
       const nav = tabs.querySelector("nav");
-      body.replaceChildren(top, clinicalPatientContext(encounter.patient, Boolean(allergy)), content, mobileCompletion);
+      body.replaceChildren(top, clinicalPatientContext(encounter.patient, hasConfirmedAllergy(dossier)), content, mobileCompletion);
       placeCompactContent = () => {
         const mobile = mobileQuery.matches;
         nav.classList.toggle("doctor-tabs--compact", mobile);
@@ -498,7 +516,9 @@ export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuar
           nav.tabIndex = 0;
           nav.setAttribute("aria-describedby", "doctor-tabs-hint");
         }
-        allergy?.classList.toggle("doctor-mobile-allergy", mobile);
+        // V-02: only the confirmed red banner has a mobile placement; pending alerts and wrappers must stay visible.
+        const allergyBanner = allergy?.classList?.contains("doctor-allergy-alert") ? allergy : allergy?.querySelector?.(".doctor-allergy-alert");
+        allergyBanner?.classList.toggle("doctor-mobile-allergy", mobile);
         if (action) {
           if (mobile && isCompletable) mobileCompletion.append(action, actionFeedback);
           else toolbar.append(action, actionFeedback);
@@ -578,9 +598,9 @@ function doctorUploadForm(api, current, reload) {
   return form;
 }
 
-function doctorVersionTimeline(report) {
+function doctorVersionTimeline(report, { invalidated = false } = {}) {
   const versions = [...(report.versions || [])].reverse();
-  return h("div", { className:"doctor-version-timeline" }, ...versions.map((version, index) => h("article", { className:index===0?"doctor-version doctor-version--current":"doctor-version" }, h("span", { className:"doctor-version__number", text:`v${version.version_no}` }), h("span", { className:"doctor-version__dot" }), h("div", {}, h("strong", { text:version.status === "AMENDED" ? "Correzione" : version.status === "FINAL" ? "Finale" : "Bozza" }), index===0 ? h("span", { className:"badge badge--success", text:"Corrente" }) : null, h("span", { text:doctorDate(version.provenance?.recorded_at, { dateStyle:"medium", timeStyle:"short" }) }), version.provenance?.reason_code ? h("small", { text:`Motivo: ${version.provenance.reason_code.replaceAll("_"," ")}` }) : null))));
+  return h("div", { className:"doctor-version-timeline" }, ...versions.map((version, index) => h("article", { className:index===0?"doctor-version doctor-version--current":"doctor-version" }, h("span", { className:"doctor-version__number", text:`v${version.version_no}` }), h("span", { className:"doctor-version__dot" }), h("div", {}, h("strong", { text:version.status === "AMENDED" ? "Correzione" : version.status === "FINAL" ? "Finale" : "Bozza" }), index===0 ? (invalidated ? statusBadge("ENTERED_IN_ERROR") : h("span", { className:"badge badge--success", text:"Corrente" })) : null, h("span", { text:doctorDate(version.provenance?.recorded_at, { dateStyle:"medium", timeStyle:"short" }) }), version.provenance?.reason_code ? h("small", { text:`Motivo: ${version.provenance.reason_code.replaceAll("_"," ")}` }) : null))));
 }
 
 function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload }) {
@@ -593,6 +613,40 @@ function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload
   save.onclick=()=>mutate("draft",{body:form.elements.body.value}); finalize.onclick=()=>state.canFinalize()&&mutate("finalize",{});
   const docs=reportDocumentRows(api,report); const versions=h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("clock"), "Versioni")), report.versions?.some(v=>["FINAL","AMENDED"].includes(v.status)) ? doctorVersionTimeline(report) : emptyState("Nessuna versione finalizzata", "Le versioni del referto appariranno qui dopo la finalizzazione."));
   return h("div", { className:"doctor-report-page doctor-report-page--draft" }, h("div", { className:"doctor-report-title-row" }, h("div", {}, backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"), h("div", { className:"doctor-report-title" }, h("h1", { text:"Referto" }), h("span", { className:"badge badge--warning" }, icon("pencil"), "Bozza"))), h("div")), h("section", { className:"doctor-report-context" }, h("div", {}, h("strong", { text:reportLabel(report.report_type) }), h("span", { text:`Ultimo salvataggio ${doctorDate(current?.provenance?.recorded_at, { timeStyle:"short" })}` })), h("div", {}, icon("file-text"), h("span", { text:"Stai modificando il referto di questa visita. Completa le informazioni e finalizza il referto." }))), h("div", { className:"doctor-report-layout" }, h("section", { className:"card doctor-card" }, form), h("aside", { className:"doctor-side-stack" }, h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("external-link"), "Allegati")), docs.documents.length ? docs.list : h("p", { className:"muted", text:"Nessun allegato." }), doctorUploadForm(api,current,reload)), versions)), h("div", { className:"doctor-sticky-actions" }, save, finalize, h("small", { text:"Dopo la finalizzazione il contenuto non potrà essere modificato direttamente." })));
+}
+
+// FE-40 / ADR-037: an invalidated report stays in the history for authorized staff, clearly marked as invalid,
+// with no amendment or upload actions.
+function doctorInvalidatedReport({ api, report, encounter }) {
+  const current = report.versions?.at(-1); const sections = splitReportBody(current?.body); const docs = reportDocumentRows(api, report);
+  return h("div", { className:"doctor-report-page doctor-report-page--final" },
+    backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"),
+    h("div", { className:"doctor-report-final-layout" },
+      h("div", { className:"doctor-content-stack" },
+        h("div", { className:"doctor-report-title doctor-report-title--final" },
+          h("div", {}, h("h1", { text:reportLabel(report.report_type) }), h("p", { text:"Invalidato: referto inserito per errore" })),
+          statusBadge("ENTERED_IN_ERROR")),
+        alertBox("Documento invalidato. Non deve essere utilizzato per assumere decisioni cliniche.", "danger"),
+        h("article", { className:"card doctor-card doctor-report-paper", "aria-label":"Contenuto del referto invalidato" },
+          ...sections.map((section) => h("section", { className:"doctor-report-section" }, h("h2", { text:section.title }), h("p", { text:section.lines.join(" ") }))))),
+      h("aside", { className:"doctor-side-stack" },
+        h("section", { className:"card doctor-card" },
+          h("div", { className:"doctor-card__header" }, h("h2", {}, icon("clock"), "Versioni")),
+          doctorVersionTimeline(report, { invalidated: true }),
+          alertBox("Nessuna correzione o caricamento di documenti è possibile su un referto invalidato.", "info")),
+        h("section", { className: "card doctor-card" },
+          h("div", { className: "doctor-card__header" }, h("h2", {}, icon("external-link"), "Allegati storici di un documento invalidato")),
+          docs.documents.length ? alertBox("Allegati conservati nello storico: appartengono a un documento invalidato e non devono essere utilizzati per assumere decisioni cliniche.", "warning") : null,
+          docs.documents.length ? docs.list : h("p", { className: "muted", text: "Nessun documento." })))));
+}
+
+// ADR-037 (C01.2 final): an invalidated report stays in history; when the encounter still allows reporting, the
+// responsible doctor can write a new report with its own identity (same encounter, next sequence).
+function doctorInvalidatedReportWithNew({ api, report, encounter, setLeaveGuard, navigate }) {
+  const writable = ["IN_PROGRESS", "COMPLETED"].includes(encounter.status);
+  return h("div", { className: "doctor-content-stack" },
+    doctorInvalidatedReport({ api, report, encounter }),
+    writable ? doctorNewReportDraft({ api, encounter, setLeaveGuard, navigate }) : alertBox("L'accesso clinico non consente nuovi referti.", "info"));
 }
 
 function doctorFinalReport({ api, report, encounter, reload }) {
@@ -699,19 +753,21 @@ export function doctorReportDetailPage({ api, id, amendment = false, setLeaveGua
       const report = result.payload.data;
       const encounter = (await api.getEncounter(report.encounter_public_id)).payload.data;
       const etag = result.headers.get("ETag");
-      const editing = amendment || report.status === "DRAFT";
-      const warning = editing
-        ? doctorAllergyWarning(await api.getDossier(encounter.patient.public_id))
-        : null;
-      const view = amendment
+      const kind = reportViewKind(report);
+      const editing = kind !== "invalidated" && (amendment || kind === "draft");
+      const warningDossier = editing ? await api.getDossier(encounter.patient.public_id) : null;
+      const warning = warningDossier ? doctorAllergyWarning(warningDossier) : null;
+      const view = kind === "invalidated"
+        ? doctorInvalidatedReport({ api, report, encounter })
+        : amendment
         ? doctorAmendReport({ api, report, encounter, etag, setLeaveGuard, navigate })
-        : report.status === "DRAFT"
+        : kind === "draft"
           ? doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload: load })
           : doctorFinalReport({ api, report, encounter, reload: load });
       body.replaceChildren(
         doctorSafetyBanner(encounter, { reportFinalized: ["FINAL", "AMENDED"].includes(report.status) }),
         ...(warning ? [warning] : []),
-        clinicalPatientContext(encounter.patient, Boolean(warning)),
+        clinicalPatientContext(encounter.patient, hasConfirmedAllergy(warningDossier)),
         view
       );
     } catch (error) {

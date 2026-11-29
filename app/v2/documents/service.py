@@ -20,6 +20,8 @@ class DocumentService:
             if report is None:
                 raise ResourceNotFoundError()
             self.reports.authorized(db, principal, report.public_id, write=upload)
+            if upload and report.status == "ENTERED_IN_ERROR":
+                raise InvalidStateError()  # ADR-037: an invalidated report accepts no new documents
             if principal.active_role_code == "PATIENT" and (report.status not in {"FINAL", "AMENDED"} or version.status not in {"FINAL", "AMENDED"}):
                 raise ResourceNotFoundError()
             if kind != "CLINICAL":

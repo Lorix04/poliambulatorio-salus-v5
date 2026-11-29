@@ -5,7 +5,29 @@
 | ID | Requisito | Implementazione | Evidenza |
 |---|---|---|---|
 | V5-CARE-001 | Snapshot sede manuale/automatica e nessun grant legacy ambiguo | ADR-036; migration 0016; clinical/care_relationships.py | test_care_site_scope.py; HTTP manual-scope RED/GREEN |
-| V5-CARE-002 | Stesso confine su dossier, governance, revoca e comandi | relationship_scope; EncounterService._locked_visible | location-scope e manager-command RED/GREEN; security-http |
+| V5-CARE-002 | Stesso confine su dossier, governance, revoca e comandi | relationship_scope; EncounterService._locked_visible | location-scope e manager-command RED/GREEN; security-http. Il comando di invalidazione da parte del manager è stato rimosso da ADR-037 (C01.2) |
+
+## Collaudo V5 locale — delta autorizzato 2026-11-29 (C01.2, ADR-037)
+
+| ID | Requisito | Implementazione | Evidenza |
+|---|---|---|---|
+| V5-C012-001 | Invalidazione Encounter solo dal Doctor responsabile; partecipanti chiusi; appuntamento CANCELLED solo se mai avviato, altrimenti CHECKED_IN con flag derivato; FINAL/AMENDED bloccano (SEC-01, SEC-05, DB-29) | clinical/service.py entered_in_error; report_context.py; migration 0017 | tests_v2/test_c012_encounter_invalidation.py RED/GREEN |
+| V5-C012-002 | PATCH paziente parziale (BE-02) | organization/api.py, organization/service.py | tests_v2/test_c012_patient_partial_update.py RED/GREEN |
+| V5-C012-003 | Provenienza correzioni e proiezioni correnti delle osservazioni; preliminari distinti (FE-41) | clinical/service.py _provenance; clinical-projections.mjs; doctor/nurse pages | test_c012_observation_projection.py; frontend_c012_clinical_projections.test.mjs |
+| V5-C012-004 | Referto invalidato con vista dedicata, nessun upload server-side, portale paziente senza "Finale" (FE-40) | doctor-pages.mjs doctorInvalidatedReport; documents/service.py; workflow/patient pages | test_c012_invalidated_report_documents.py; frontend_c012 tests; prova visiva C01.2 PASS a 1440/1024/958/768/635 px (430/390/320 BLOCKED) |
+| V5-C012-005 | Etichetta neutra VISIT_REPORT (FE-43) | clinical-projections.mjs reportLabel | frontend_c012 tests; prova visiva C01.2 PASS a 1440/1024/958/768/635 px (430/390/320 BLOCKED) |
+| V5-C012-006 | Dati di Encounter invalidati esclusi dalle proiezioni correnti; allergie "Da verificare" (C01.2 final) | clinical/service.py observation_dict/assertion_dict; clinical-projections.mjs | test_c012_final.py; frontend_c012 tests |
+| V5-C012-007 | Catena di correzioni: nessun ripristino automatico, assenza di valore corrente esplicita, seconda correzione rifiutata | clinical/service.py correct_observation; missingCurrentValues | test_c012_final.py |
+| V5-C012-008 | Nuovo referto dopo invalidazione con identità propria | doctor-pages.mjs doctorInvalidatedReportWithNew; ReportService.create | test_c012_final.py; prova visiva C01.2 PASS a 1440/1024/958/768/635 px (430/390/320 BLOCKED) |
+| V5-C012-009 | Ordine dei lock Encounter→partecipanti; race con finalizzazione e osservazioni | clinical/service.py end_participation | test_c012_final.py (RED deadlock riprodotto, GREEN ×5) |
+| V5-C012-010 | PATCH paziente vuoto senza effetti | organization/service.py | test_c012_patient_partial_update.py |
+| V5-C012-011 | Decisione 1 + Q-F05: un preliminare non sostituisce il valore definitivo mancante, anche dopo un'invalidazione diretta | clinical-projections.mjs missingCurrentValues | frontend_c012_review_fixes / product_decisions |
+| V5-C012-012 | Decisione 2: quattro stati delle allergie | clinical-projections.mjs allergyOverview; doctor-pages; nurse-pages | frontend_c012_product_decisions |
+| V5-C012-013 | Decisione 3: «Accesso clinico invalidato» (staff), «Registrazione della visita invalidata» (Patient) | appointments/api.py flag (solo CHECKED_IN); workflow/patient/reception pages | test_c012_final.py; 82_, 102_ |
+| V5-C012-014 | Decisione 4: allergie in sola lettura per il NURSE nel perimetro | nurse-pages.mjs nurseAllergyPanel | frontend_c012_product_decisions; 102_ |
+| V5-C012-015 | Decisione 5: allegati di referti invalidati solo ai clinici autorizzati | documents/service.py; doctorInvalidatedReport | test_c012_invalidated_report_documents.py; 95_, 102_, 103_ |
+| V5-C012-016 | Prova visiva C01.2: badge «Preliminare» dentro l'etichetta (V-01); avviso allergia da verificare visibile fra 768 e 1023 px (V-02) | doctor-pages.mjs doctorSummary (doctor-vital-row) e doctorAllergyWarning (classe doctor-mobile-allergy solo sul banner confermato) | frontend_c012_product_decisions; prova visiva C01.2 a 1440/1024/958/768/635 px |
+| V5-C012-017 | MB-09: allegati dei referti nell'attività NURSE (CLINICAL_RECORD); referto invalidato con badge, avvertenza approvata prima delle righe, azione esplicita collegata (aria-describedby); ricontrollo dello stato prima di aprire un allegato valido; nessuna nuova autorizzazione | clinical-projections.mjs reportDocumentGroups, reportDocumentGroupView, mayOpenWithoutRefresh, INVALIDATED_DOCUMENT_WARNING; nurse-pages.mjs nurseReportDocuments; nurse.css | frontend_c012_mb09_nurse_documents.test.mjs; test_c012_nurse_invalidated_attachments.py (permessi reali del ruolo); prova visiva C01.2 a 1440/1024/958/768/635 px; API `126_`, audit `127_`/`155_`, F1 `144_`, percorso positivo `163_`; mutazione `158_` |
 
 > **F33 implementation e self-audit: PASS; final release gate indipendente
 > ancora richiesto.** Vedi [evidence F33](evidence/f33-final-validation.md).

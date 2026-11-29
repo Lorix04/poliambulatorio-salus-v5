@@ -36,6 +36,8 @@ class ClinicalReportContext:
                 raise ResourceNotFoundError()
         elif principal.active_role_code == "NURSE" and not write:
             staff_id = self.encounters._staff_id(db, principal)
+            if row.status not in {"PLANNED", "IN_PROGRESS"}:
+                raise ResourceNotFoundError()  # ADR-037: nurse access ends with the encounter (stale ACTIVE rows included)
             assignment = db.scalar(select(EncounterParticipant.id).where(
                 EncounterParticipant.encounter_id == row.id,
                 EncounterParticipant.staff_member_id == staff_id,

@@ -5,6 +5,7 @@ import {
 } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
 import { describeSlotAlternatives } from "./scheduling-appointments.mjs";
+import { appointmentStatusCode, preferredReport } from "./clinical-projections.mjs";
 
 const ROME_TZ = "Europe/Rome";
 const DATE_TIME = { dateStyle: "long", timeStyle: "short", timeZone: ROME_TZ };
@@ -73,6 +74,7 @@ function reportTitle(row) {
     RADIOLOGY: "Referto radiologico",
     LABORATORY: "Referto di laboratorio",
     CLINICAL: "Referto clinico",
+    VISIT_REPORT: "Referto di visita",
     V1_LEGACY: "Referto clinico",
   };
   if (labels[row?.report_type]) return labels[row.report_type];
@@ -122,7 +124,7 @@ function patientAppointmentPreview(row, catalog) {
   return h("article", { className: "card patient-visit-card patient-home-visit" },
     h("header", { className: "patient-home-visit__header" },
       h("p", { className: "patient-home-visit__label", text: "Prossimo appuntamento" }),
-      statusBadge(row.status),
+      statusBadge(appointmentStatusCode(row, "patient")),
       h("h2", { text: row.service_name })
     ),
     h("ul", { className: "patient-home-visit__facts", role: "list" },
@@ -166,13 +168,14 @@ export function patientHome({ scheduling, portal, api, signal }) {
 
       const reports = await reportsRequest;
       if (signal?.aborted) return;
-      const report = reports?.payload.items?.find((row) => ["FINAL", "AMENDED", "ENTERED_IN_ERROR"].includes(row.status));
+      const report = preferredReport((reports?.payload.items || []).filter((row) => ["FINAL", "AMENDED", "ENTERED_IN_ERROR"].includes(row.status)));
       if (report) body.append(h("section", { className: "patient-home-recent", "aria-labelledby": "patient-home-recent-title" },
         h("h2", { id: "patient-home-recent-title", text: "Ultimo referto" }),
         h("a", { className: "patient-home-row patient-home-recent__link", href: `/app/patient/reports/${report.public_id}`, "data-route": true },
           h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("file-text")),
           h("span", { className: "patient-home-recent__copy" }, h("strong", { text: reportTitle(report) }),
-            h("time", { datetime: report.created_at, text: formatDate(report.created_at) })),
+            h("time", { datetime: report.created_at, text: formatDate(report.created_at) }),
+            report.status === "ENTERED_IN_ERROR" ? statusBadge("ENTERED_IN_ERROR") : null),
           icon("chevron-right"))
       ));
     } catch (error) {

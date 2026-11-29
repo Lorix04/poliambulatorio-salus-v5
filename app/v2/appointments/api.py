@@ -59,6 +59,15 @@ def _principal(request: Request, db: DbSession, authenticated: AuthenticatedSess
     )
 
 
+def _clinical_access_invalidated(db: DbSession, appointment_ids: list[int]) -> set[int]:
+    """Appointments whose clinical access (Encounter) was entered in error (ADR-037): derived, no new status."""
+    from app.v2.clinical.models import Encounter  # local import: clinical depends on appointments
+
+    if not appointment_ids:
+        return set()
+    return set(db.scalars(select(Encounter.appointment_id).where(Encounter.appointment_id.in_(appointment_ids), Encounter.status == "ENTERED_IN_ERROR")))
+
+
 def _summary(row: Appointment) -> dict[str, object]:
     return {
         "public_id": str(row.public_id),
@@ -77,6 +86,7 @@ def _detail(db: DbSession, row: Appointment, principal: Principal, service: Appo
     result = _summary(row)
     result.update(
         {
+            "clinical_access_invalidated": row.status == "CHECKED_IN" and row.id in _clinical_access_invalidated(db, [row.id]),
             "patient_public_id": str(db.get(Patient, row.patient_id).public_id),
             "practitioner_public_id": str(db.get(Practitioner, row.practitioner_id).public_id),
             "service_public_id": str(db.get(HealthcareService, row.healthcare_service_id).public_id),
@@ -141,9 +151,10 @@ def list_appointments(
         patient_public_id=patient_public_id,
         timezone_name=request.app.state.settings.organization_timezone,
     )
+    invalidated = _clinical_access_invalidated(db, [row.id for row in rows if row.status == "CHECKED_IN"])
     return page_response(
         request,
-        [_summary(row) for row in rows],
+        [{**_summary(row), "clinical_access_invalidated": row.id in invalidated} for row in rows],
         page=page,
         page_size=page_size,
         total=total,
@@ -202,6 +213,7 @@ def reception_agenda_projection(
         select(AppointmentHistory.appointment_id, AppointmentHistory.occurred_at)
         .where(AppointmentHistory.appointment_id.in_(checked_ids), AppointmentHistory.event_code == "CHECKED_IN")
     ).all()) if checked_ids else {}
+    invalidated = _clinical_access_invalidated(db, [row.id for row in rows if row.status == "CHECKED_IN"])
     data = []
     for row in rows:
         related = by_id.get(row.id)
@@ -219,6 +231,7 @@ def reception_agenda_projection(
                 "date_of_birth": related[3].isoformat(),
             },
             "late": (checkins[row.id] > row.starts_at + timedelta(minutes=10)) if row.id in checkins else None,
+            "clinical_access_invalidated": row.id in invalidated,
         })
         data.append(item)
     return page_response(request, data, page=page, page_size=page_size, total=total)

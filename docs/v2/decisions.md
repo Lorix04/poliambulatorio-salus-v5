@@ -1,5 +1,20 @@
 # Registro delle decisioni
 
+## Correzione V5 autorizzata — 2026-11-29 (C01.2 e C01.2 final)
+
+[ADR-037](adr/ADR-037-encounter-invalidation-and-current-projections.md) registra le decisioni approvate dall'utente:
+- invalidazione dell'accesso clinico riservata al Doctor responsabile;
+- bozze conservate e bloccate;
+- referti invalidati marcati con l'avvertenza approvata e leggibili solo da soggetti clinici autorizzati;
+- nuovo referto con identità propria dopo un'invalidazione;
+- proiezioni correnti senza parametri invalidati, sostituiti o provenienti da accessi invalidati;
+- correzione invalidata senza ripristino automatico dell'originale;
+- allergie note solo da accessi invalidati marcate "Da verificare";
+- preliminari distinti;
+- appuntamento annullato solo se l'Encounter non era avviato, altrimenti `CHECKED_IN` con flag derivato.
+
+Migrazione `20261129_0017` forward-only. Rinvii: verifica autorizzata delle allergie, interruzione della prestazione come esito distinto.
+
 ## Correzione V5 autorizzata — 2026-10-29
 
 [ADR-036](adr/ADR-036-care-relationship-site-snapshot.md) introduce snapshot di

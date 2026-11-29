@@ -157,13 +157,21 @@ class EncounterService:
         return row, appointment
 
     def entered_in_error(self, db: DbSession, principal: Principal, *, public_id: UUID, expected_version: int, reason_code: str, request_id: str | None) -> tuple[Encounter, Appointment]:
+        # ADR-037: ordinary invalidation is reserved to the responsible Doctor (no Nurse, no Health Manager).
+        if principal.active_role_code != "DOCTOR": raise ForbiddenError()
         with db.begin():
-            row = self._locked_visible(db, principal, public_id, governance=True)
+            row = self._locked_visible(db, principal, public_id)
             if row.version != expected_version: raise PreconditionFailedError()
-            if row.status not in {"PLANNED", "IN_PROGRESS"}: raise InvalidStateError()
+            if row.status not in {"PLANNED", "IN_PROGRESS"} or not self._can_manage(db, principal, row, allow_nurse=False): raise InvalidStateError()
+            if "encounter.manage" not in self.relationships.effective_capabilities(db, patient_id=row.patient_id, practitioner_id=row.responsible_practitioner_id): raise ResourceNotFoundError()
+            if self._has_finalized_report(db, row.id): raise InvalidStateError()
             appointment = db.get(Appointment, row.appointment_id, with_for_update=True)
             now = self.clock.now(); row.status = "ENTERED_IN_ERROR"; row.entered_in_error_at = now; row.error_reason_code = reason_code; row.updated_at = now; row.version += 1
+            for participant in db.scalars(select(EncounterParticipant).where(EncounterParticipant.encounter_id == row.id, EncounterParticipant.status == "ACTIVE").with_for_update()):
+                participant.status = "ENDED"; participant.ended_at = now; participant.version += 1
             self.relationships.revoke_for_appointment(db, appointment.id, principal, "ENCOUNTER_ENTERED_IN_ERROR")
+            # ADR-037 (C01.2 final): a started visit is not an annulment; the appointment keeps CHECKED_IN, its occupancy
+            # and history. Only a never-started encounter cancels it (pre-existing behaviour, CHECKED_IN->CANCELLED).
             if appointment.status == "CHECKED_IN" and row.started_at is None:
                 before = self.appointments.snapshot(appointment); appointment.status = "CANCELLED"; appointment.cancelled_at = now; appointment.updated_at = now; appointment.version += 1
                 db.add(self.appointments._history(appointment, principal, "CANCELLED", reason_code, before, self.appointments.snapshot(appointment)))
@@ -199,19 +207,18 @@ class EncounterService:
                     EncounterParticipant.status == "ACTIVE",
                 )
             )
-            statement = statement.where(active_assignment)
+            statement = statement.where(active_assignment, Encounter.status.in_(("PLANNED", "IN_PROGRESS")))
         return statement
 
-    def _locked_visible(self, db, principal, public_id, governance=False):
-        if governance and principal.active_role_code == "HEALTH_MANAGER" and principal.organization_id is not None:
-            statement = select(Encounter).where(Encounter.public_id == public_id, Encounter.organization_id == principal.organization_id)
-            if principal.location_id is not None:
-                statement = statement.where(Encounter.location_id == principal.location_id)
-            row = db.scalar(statement.with_for_update())
-        else:
-            row = db.scalar(self._visible_statement(db, principal).where(Encounter.public_id == public_id).with_for_update())
+    def _locked_visible(self, db, principal, public_id):
+        row = db.scalar(self._visible_statement(db, principal).where(Encounter.public_id == public_id).with_for_update())
         if row is None: raise ResourceNotFoundError()
         return row
+
+    @staticmethod
+    def _has_finalized_report(db, encounter_id) -> bool:
+        from app.v2.reports.models import Report  # local import: reports depends on clinical
+        return db.scalar(select(Report.id).where(Report.encounter_id == encounter_id, Report.status.in_(("FINAL", "AMENDED"))).limit(1)) is not None
 
     def _can_manage(self, db, principal, row, *, allow_nurse):
         if principal.active_role_code == "DOCTOR": return row.responsible_practitioner_id == self._practitioner_id(db, principal)
@@ -257,7 +264,7 @@ class ClinicalRecordService:
             full_dossier = "dossier.read" in capabilities
             result = {
                 "patient": {"public_id": str(patient.public_id), "first_name": patient.first_name, "last_name": patient.last_name, "date_of_birth": patient.date_of_birth.isoformat()},
-                "observations": [self.observation_dict(row, db) for row in db.scalars(select(Observation).where(Observation.patient_id == patient.id).order_by(Observation.effective_at.desc()))] if full_dossier else [],
+                "observations": [self.observation_dict(row, db) for row in db.scalars(select(Observation).where(Observation.patient_id == patient.id).order_by(Observation.effective_at.desc(), Observation.recorded_at.desc(), Observation.id.desc()))] if full_dossier else [],
                 "allergies": [self.assertion_dict(row, db) for row in db.scalars(select(Allergy).where(Allergy.patient_id == patient.id).order_by(Allergy.recorded_at.desc()))] if full_dossier or "alerts.read" in capabilities else [],
                 "medications": [self.assertion_dict(row, db) for row in db.scalars(select(MedicationStatement).where(MedicationStatement.patient_id == patient.id).order_by(MedicationStatement.recorded_at.desc()))] if full_dossier else [],
                 "problems": [self.assertion_dict(row, db) for row in db.scalars(select(Problem).where(Problem.patient_id == patient.id).order_by(Problem.recorded_at.desc()))] if full_dossier else [],
@@ -354,15 +361,19 @@ class ClinicalRecordService:
 
     def end_participation(self, db: DbSession, principal: Principal, *, participant_public_id: UUID, expected_version: int, request_id: str | None) -> EncounterParticipant:
         with db.begin():
-            statement = select(EncounterParticipant).join(Encounter, Encounter.id == EncounterParticipant.encounter_id).where(
+            statement = select(EncounterParticipant.encounter_id).join(Encounter, Encounter.id == EncounterParticipant.encounter_id).where(
                 EncounterParticipant.public_id == participant_public_id, Encounter.organization_id == principal.organization_id,
             )
             if principal.location_id is not None:
                 statement = statement.where(Encounter.location_id == principal.location_id)
-            row = db.scalar(statement.with_for_update())
-            if row is None:
+            encounter_id = db.scalar(statement)
+            if encounter_id is None:
                 raise ResourceNotFoundError()
-            encounter = db.get(Encounter, row.encounter_id)
+            # Lock order encounter -> participant, as in entered_in_error/complete (C01.2: deadlock reproduced otherwise).
+            encounter = db.scalar(select(Encounter).where(Encounter.id == encounter_id).with_for_update())
+            row = db.scalar(select(EncounterParticipant).where(EncounterParticipant.public_id == participant_public_id).with_for_update())
+            if encounter is None or row is None:
+                raise ResourceNotFoundError()
             if principal.active_role_code != "DOCTOR" or not self.encounters._can_manage(db, principal, encounter, allow_nurse=False):
                 raise ForbiddenError()
             if row.version != expected_version:
@@ -394,6 +405,8 @@ class ClinicalRecordService:
                 raise PreconditionFailedError()
             if current.status not in {"FINAL", "CORRECTED"}:
                 raise InvalidStateError()
+            if db.scalar(select(Observation.id).where(Observation.replaces_observation_id == current.id)) is not None:
+                raise InvalidStateError()  # already superseded: correct the current member of the chain instead
             if principal.active_role_code == "NURSE" and current.author_staff_member_id != staff.id:
                 raise ForbiddenError()
             now = self.clock.now()
@@ -484,7 +497,7 @@ class ClinicalRecordService:
         statement = select(EncounterParticipant.id).join(Encounter, Encounter.id == EncounterParticipant.encounter_id).where(
             Encounter.patient_id == patient_id, Encounter.organization_id == principal.organization_id,
             EncounterParticipant.staff_member_id == staff_id, EncounterParticipant.status == "ACTIVE",
-            EncounterParticipant.role_code == "NURSE",
+            EncounterParticipant.role_code == "NURSE", Encounter.status.in_(("PLANNED", "IN_PROGRESS")),
         )
         if principal.location_id is not None:
             statement = statement.where(Encounter.location_id == principal.location_id)
@@ -510,13 +523,34 @@ class ClinicalRecordService:
     @staticmethod
     def observation_dict(row: Observation, db: DbSession) -> dict[str, object]:
         code = db.get(ClinicalCode, row.clinical_code_id)
-        return {"public_id": str(row.public_id), "code": code.code, "display": code.display, "value_type": row.value_type, "value_numeric": str(row.value_numeric) if row.value_numeric is not None else None, "value_text": row.value_text, "value_boolean": row.value_boolean, "unit_code": row.unit_code, "effective_at": row.effective_at.isoformat(), "status": row.status, "version": row.version}
+        return {"public_id": str(row.public_id), "code": code.code, "display": code.display, "value_type": row.value_type, "value_numeric": str(row.value_numeric) if row.value_numeric is not None else None, "value_text": row.value_text, "value_boolean": row.value_boolean, "unit_code": row.unit_code, "effective_at": row.effective_at.isoformat(), "status": row.status, "version": row.version, **ClinicalRecordService._provenance(row, db)}
+
+    @staticmethod
+    def _provenance(row: Observation, db: DbSession) -> dict[str, object]:
+        # ADR-037: correction provenance and currency for current clinical projections (originals stay FINAL in storage).
+        replaces = db.scalar(select(Observation.public_id).where(Observation.id == row.replaces_observation_id)) if row.replaces_observation_id else None
+        superseded_by = db.scalar(select(Observation.public_id).where(Observation.replaces_observation_id == row.id))
+        encounter_invalidated = db.scalar(select(Encounter.status).where(Encounter.id == row.encounter_id)) == "ENTERED_IN_ERROR"
+        return {
+            "replaces_public_id": str(replaces) if replaces else None,
+            "superseded_by_public_id": str(superseded_by) if superseded_by else None,
+            "correction_reason_code": row.correction_reason_code,
+            "encounter_invalidated": encounter_invalidated,
+            "is_current": row.status != "ENTERED_IN_ERROR" and superseded_by is None and not encounter_invalidated,
+        }
 
     @staticmethod
     def assertion_dict(row, db: DbSession) -> dict[str, object]:
         code = db.get(ClinicalCode, row.clinical_code_id) if row.clinical_code_id else None
         status = row.clinical_status if hasattr(row, "clinical_status") else row.status
-        return {"public_id": str(row.public_id), "code": code.code if code else None, "display": code.display if code else None, "status": status, "assertion": getattr(row, "assertion", None), "recorded_at": row.recorded_at.isoformat(), "version": row.version}
+        invalid_source = row.encounter_id is not None and db.scalar(select(Encounter.status).where(Encounter.id == row.encounter_id)) == "ENTERED_IN_ERROR"
+        result = {"public_id": str(row.public_id), "code": code.code if code else None, "display": code.display if code else None, "status": status, "assertion": getattr(row, "assertion", None), "recorded_at": row.recorded_at.isoformat(), "version": row.version, "source_encounter_invalidated": invalid_source}
+        if isinstance(row, Allergy):
+            # ADR-037: an allergy statement (presence or absence) known only from an invalidated encounter stays visible but
+            # requires authorized clinical verification. The schema allows one active coded allergy per patient
+            # (uq_allergies_active_coded_item) and offers no verify API yet, so no automatic confirmation is inferred.
+            result["verification_required"] = bool(invalid_source and status == "ACTIVE")
+        return result
 
     def _audit(self, db, principal, code, public_id, request_id, target_type):
         self.audit.append(db, event_code=code, outcome="SUCCESS", actor_user_id=principal.user_id, actor_session_id=principal.session_id, active_role_code=principal.active_role_code, target_type=target_type, target_public_id=public_id, request_id=request_id, metadata={})

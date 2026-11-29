@@ -6,6 +6,7 @@ import { collectAllPages, normalizePage } from "./pagination-state.mjs";
 import { icon } from "./icons.mjs";
 import { NOTIFICATIONS_CHANGED } from "./audit-notifications.mjs";
 import { appointmentFacts, iconFacts, patientCatalog, reportServiceLabel, reportTitle } from "./patient-pages.mjs";
+import { appointmentStatusCode, reportStatusText } from "./clinical-projections.mjs";
 import { describeSlotAlternatives, patientAppointmentError } from "./scheduling-appointments.mjs";
 
 const PAGE_SIZE = 25;
@@ -39,7 +40,7 @@ function appointmentTable(items, prefix = "/app/reception") {
   for (const row of items) table.lastChild.append(h("tr", {},
     h("td", { "data-label": "Quando", text: dateTime(row.starts_at) }),
     h("td", { "data-label": "Prestazione", text: row.service_name }),
-    h("td", { "data-label": "Stato" }, statusBadge(row.status)),
+    h("td", { "data-label": "Stato" }, statusBadge(appointmentStatusCode(row))),
     h("td", { "data-label": "Azioni" }, h("a", { href: `${prefix}/appointments/${row.public_id}`, "data-route": true, text: "Apri" }))));
   return h("div", { className: "table-wrap" }, table);
 }
@@ -429,7 +430,7 @@ function receptionAgendaTable(rows, catalog, canCheckIn) {
         h("strong", { text: row.service_name }), siteName ? h("small", { text: siteName }) : null)),
       h("td", { "data-label": "Professionista" }, h("span", { className: "reception-cell-stack" }, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Assegnato" }), practitioner?.registration_scheme ? h("small", { text: practitioner.registration_scheme }) : null)),
       h("td", { "data-label": "Stanza", text: roomLabel }),
-      h("td", { "data-label": "Stato" }, statusBadge(row.status), row.late ? h("small", { className: "reception-late", text: "10 min di ritardo" }) : null),
+      h("td", { "data-label": "Stato" }, statusBadge(appointmentStatusCode(row)), row.late ? h("small", { className: "reception-late", text: "10 min di ritardo" }) : null),
       h("td", { "data-label": "Azioni" }, h("div", { className: "reception-row-actions" }, h("a", {
         className: `button button--secondary button--compact${nextAction === "Check-in" ? " reception-row-checkin" : ""}`,
         href: `/app/reception/appointments/${row.public_id}`, "data-route": true, text: nextAction,
@@ -606,7 +607,7 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess }) {
 
 function appointmentDetailCard(row) {
   return h("article", { className: "card" },
-    h("div", { className: "card__header" }, h("h2", { text: row.service_name }), statusBadge(row.status)),
+    h("div", { className: "card__header" }, h("h2", { text: row.service_name }), statusBadge(appointmentStatusCode(row))),
     summaryList([["Data e ora", dateTime(row.starts_at)], ["Fine prevista", dateTime(row.ends_at)], ["Durata", row.duration_minutes ? `${row.duration_minutes} minuti` : null], ["Importo", row.price_amount ? `${row.price_amount} ${row.price_currency || ""}` : "Non indicato"]]));
 }
 
@@ -843,9 +844,9 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
       const location = catalog.locations.find((item) => item.public_id === row.location_public_id); const practitioner = catalog.practitioners.find((item) => item.public_id === row.practitioner_public_id); const service = catalog.services.find((item) => item.public_id === row.service_public_id); const parts = appointmentLongParts(row.starts_at);
       const actions = appointmentActions(row, { actor: "RECEPTION", canManage: store.hasCapability("appointment.manage"), canCheckIn: store.hasCapability("appointment.check_in") });
       pageHeaderNode?.querySelector("h1")?.replaceChildren(row.service_name || "Visita"); const intro = pageHeaderNode?.querySelector(".page-intro"); if (intro) intro.textContent = "Dettagli dell’appuntamento";
-      pageHeaderNode?.querySelector(".reception-header-status")?.remove(); pageHeaderNode?.firstElementChild?.append(h("span", { className: "reception-header-status" }, statusBadge(row.status)));
+      pageHeaderNode?.querySelector(".reception-header-status")?.remove(); pageHeaderNode?.firstElementChild?.append(h("span", { className: "reception-header-status" }, statusBadge(appointmentStatusCode(row))));
       const roomLabel = row.room_name || catalog.roomLabels.get(row.room_public_id) || "Non indicato";
-      const statusSuccess = row.status === "CHECKED_IN" ? h("section", { className: "reception-checkin-success", role: "status", tabindex: "-1" }, h("span", { className: "reception-checkin-success__icon" }, icon("circle-check-big")), h("div", {}, h("strong", { text: "Check-in registrato" }), h("p", { text: "Il paziente è stato registrato come presente ed è ora disponibile nel flusso assistenziale previsto." }))) : null;
+      const statusSuccess = row.status === "CHECKED_IN" && !row.clinical_access_invalidated ? h("section", { className: "reception-checkin-success", role: "status", tabindex: "-1" }, h("span", { className: "reception-checkin-success__icon" }, icon("circle-check-big")), h("div", {}, h("strong", { text: "Check-in registrato" }), h("p", { text: "Il paziente è stato registrato come presente ed è ora disponibile nel flusso assistenziale previsto." }))) : null;
       const summaryCard = h("article", { className: "card reception-appointment-summary reception-appointment-summary--mockup" }, h("div", { className: "reception-section-title" }, h("h2", { text: "Dati della visita" })), h("div", { className: "reception-appointment-summary-list" },
         patientFactLocal("user-round", "Paziente", `${patient.first_name} ${patient.last_name}`),
         patientFactLocal("calendar-days", "Data e ora", `${formatDate(row.starts_at, { dateStyle: "long", timeZone: ROME_TZ })} · ${parts.time}`),
@@ -868,7 +869,8 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
           current: row.status !== "CHECKED_IN",
         },
       ];
-      if (row.status === "CHECKED_IN") timelineEvents.push({ title: "Check-in registrato", detail: "Presenza registrata · stato corrente", current: true });
+      if (row.status === "CHECKED_IN") timelineEvents.push({ title: "Check-in registrato", detail: row.clinical_access_invalidated ? "Presenza registrata" : "Presenza registrata · stato corrente", current: !row.clinical_access_invalidated });
+      if (row.status === "CHECKED_IN" && row.clinical_access_invalidated) timelineEvents.push({ title: "Accesso clinico invalidato", detail: "Invalidato dal medico responsabile · appuntamento non annullato, slot non riassegnato", current: true });
       const stateCard = h("article", { className: "card reception-admin-timeline-card" },
         h("h2", { text: "Cronologia amministrativa" }),
         h("ol", { className: "reception-admin-timeline" }, ...timelineEvents.map((event) => h("li", { className: event.current ? "is-current" : "" }, h("span", { className: "reception-admin-timeline__dot" }), h("div", {}, h("strong", { text: event.title }), h("p", { text: event.detail }))))),
@@ -964,7 +966,7 @@ export function patientAppointments({ scheduling, api }) {
                   location ? richFact("map-pin", location.name, location.address || null) : null
                 )
               ),
-              h("div", { className: "patient-appointment-row__status" }, statusBadge(row.status)),
+              h("div", { className: "patient-appointment-row__status" }, statusBadge(appointmentStatusCode(row, "patient"))),
               h("div", { className: "patient-appointment-row__actions" },
                 h("a", { className: "button button--secondary", href: `/app/patient/appointments/${row.public_id}`, "data-route": true, text: "Dettagli" }),
                 h("span", { className: "patient-more-button", "aria-hidden": "true", text: "⋮" })
@@ -996,7 +998,7 @@ export function patientAppointment({ id, scheduling, api, store }) {
       const service = catalog?.serviceById?.get(row.service_public_id);
       const header = h("header", { className: "patient-detail-header" },
         h("a", { className: "patient-back-link", href: "/app/patient/appointments", "data-route": true }, icon("arrow-left"), h("span", { text: "I miei appuntamenti" })),
-        h("div", { className: "patient-detail-heading patient-appointment-title" }, h("h1", { text: row.service_name }), row.status === "BOOKED" ? h("span", { className: "badge badge--success patient-appointment-status-badge", dataset: { status: row.status } }, icon("calendar-days"), h("span", { text: "Prenotata" })) : statusBadge(row.status))
+        h("div", { className: "patient-detail-heading patient-appointment-title" }, h("h1", { text: row.service_name }), row.status === "BOOKED" ? h("span", { className: "badge badge--success patient-appointment-status-badge", dataset: { status: row.status } }, icon("calendar-days"), h("span", { text: "Prenotata" })) : statusBadge(appointmentStatusCode(row, "patient")))
       );
       const detailRows = [
         ["calendar-days", "Data e ora", appointmentLongParts(row.starts_at).date, appointmentLongParts(row.starts_at).time],
@@ -1014,7 +1016,7 @@ export function patientAppointment({ id, scheduling, api, store }) {
             h("div", { className: "patient-detail-row-value" }, h("strong", { text: value }), secondary ? h("span", { className: "muted", text: secondary }) : null)
           ))
         ),
-        h("div", { className: "patient-before-visit" }, h("span", { className: "patient-before-visit__icon" }, icon("info")), h("div", {}, h("strong", { text: "Prima della visita" }), h("p", { text: "Presentati qualche minuto prima dell’orario previsto." })))
+        row.status === "CHECKED_IN" && row.clinical_access_invalidated ? alertBox("La registrazione di questa visita è stata invalidata dalla struttura e non costituisce documentazione clinica valida. Per informazioni contatta la struttura sanitaria.", "warning") : h("div", { className: "patient-before-visit" }, h("span", { className: "patient-before-visit__icon" }, icon("info")), h("div", {}, h("strong", { text: "Prima della visita" }), h("p", { text: "Presentati qualche minuto prima dell’orario previsto." })))
       );
       const actions = appointmentActions(row, { actor: "PATIENT", canManage: store.hasCapability("appointment.create") });
       const controls = h("div", { className: "patient-appointment-detail__actions" });
@@ -1064,7 +1066,7 @@ export function patientReports({ api }) {
         h("label", { className: "field", for: "report-type" }, "Tipo", h("select", { id: "report-type", name: "type" }, h("option", { value: "", text: "Tutti" }), ...types.map((type) => h("option", { value: type, text: reportTitle({ report_type: type }).replace(/^Referto\s*/i, "") || type })) )),
         h("button", { className: "button button--quiet patient-report-reset", type: "reset" }, icon("rotate-ccw"), h("span", { text: "Azzera filtri" }))
       );
-      const note = h("aside", { className: "patient-reports-note" }, h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("info")), h("div", {}, h("strong", { text: "I tuoi referti" }), h("p", { text: "Qui trovi solo i referti finalizzati e disponibili per il tuo account." }), h("p", { text: "Per qualsiasi dubbio sui contenuti dei referti puoi rivolgerti al tuo medico o alla nostra segreteria." })));
+      const note = h("aside", { className: "patient-reports-note" }, h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("info")), h("div", {}, h("strong", { text: "I tuoi referti" }), h("p", { text: "Qui trovi i referti finalizzati del tuo account; un referto invalidato resta elencato con lo stato «Invalidato» e non è clinicamente valido." }), h("p", { text: "Per qualsiasi dubbio sui contenuti dei referti puoi rivolgerti al tuo medico o alla nostra segreteria." })));
       const list = h("div", { className: "patient-report-list" });
       const render = () => {
         const year = filters.elements.year.value; const type = filters.elements.type.value;
@@ -1082,7 +1084,7 @@ export function patientReports({ api }) {
             h("div", { className: "patient-report-row__copy" }, h("h2", { text: reportTitle(row) }), h("span", { className: "muted", text: reportServiceLabel(row) }), h("span", { className: "patient-report-row__document" }, icon("file-text"), h("span", { text: docLabel }))),
             h("div", { className: "patient-report-row__meta" },
               h("span", {}, icon("calendar-days"), h("span", {}, h("small", { text: "Data referto" }), h("strong", { text: formatDate(row.created_at, { dateStyle: "long", timeZone: ROME_TZ }) }))),
-              h("span", {}, icon("shield-check"), h("span", {}, h("small", { text: "Stato" }), h("strong", { text: row.status === "AMENDED" ? "Aggiornato" : "Finale" })))
+              h("span", {}, icon("shield-check"), h("span", {}, h("small", { text: "Stato" }), h("strong", { text: reportStatusText(row.status) })))
             ),
             statusBadge(row.status),
             h("a", { className: "button", href: `/app/patient/reports/${row.public_id}`, "data-route": true }, h("span", { text: "Apri" }), icon("external-link"))

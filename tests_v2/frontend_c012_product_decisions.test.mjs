@@ -49,7 +49,8 @@ test("Decision 4: the nurse workspace shows the allergies of the assigned patien
 test("Decision 5: attachments of an invalidated report are listed as historical, marked invalid, without upload", async () => {
   const pages = await read("doctor-pages.mjs");
   const view = pages.slice(pages.indexOf("function doctorInvalidatedReport("), pages.indexOf("function doctorInvalidatedReportWithNew"));
-  assert.match(view, /reportDocumentRows\(api, report\)/);
+  // Lotto 2 / MB-15: the invalidated view opens its historical attachments as an acknowledged consultation
+  assert.match(view, /reportDocumentRows\(api, report, \{ acknowledgeInvalidated: true \}\)/);
   assert.ok(view.includes("Allegati storici di un documento invalidato"));
   assert.doesNotMatch(view, /doctorUploadForm/);
 });

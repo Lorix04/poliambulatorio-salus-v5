@@ -9192,6 +9192,18 @@
               "title": "Public Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Explicit historical consultation of an attachment of an ENTERED_IN_ERROR report (Lotto 2 / MB-15)",
+            "in": "query",
+            "name": "acknowledge_invalidated",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Explicit historical consultation of an attachment of an ENTERED_IN_ERROR report (Lotto 2 / MB-15)",
+              "title": "Acknowledge Invalidated",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

@@ -48,6 +48,12 @@ class InvalidStateError(IdentityError):
     status_code = 409
 
 
+class DocumentSourceInvalidatedError(IdentityError):
+    """Lotto 2 / MB-15: an attachment of an ENTERED_IN_ERROR report needs an acknowledged historical consultation."""
+    code = "DOCUMENT_SOURCE_INVALIDATED"
+    status_code = 409
+
+
 class CareLocationRequiredError(IdentityError):
     code = "CARE_LOCATION_REQUIRED"
     status_code = 422
@@ -107,6 +113,7 @@ PUBLIC_MESSAGES = {
     "RATE_LIMITED": "Too many attempts; try again later",
     "INVALID_OR_EXPIRED_TOKEN": "The token is invalid or expired",
     "INVALID_STATE_TRANSITION": "The requested state transition is not allowed",
+    "DOCUMENT_SOURCE_INVALIDATED": "The document belongs to an invalidated report; open it as an acknowledged historical consultation",
     "CARE_LOCATION_REQUIRED": "Select an authorized location for the care relationship",
     "FORBIDDEN": "The requested operation is not allowed",
     "RESOURCE_NOT_FOUND": "The requested resource was not found",

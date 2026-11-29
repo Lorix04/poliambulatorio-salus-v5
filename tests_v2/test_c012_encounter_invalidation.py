@@ -188,14 +188,15 @@ def test_nurse_cannot_read_reports_through_a_stale_participation_on_an_invalidat
     nurse = _assigned_nurse(identity_database, nurse_fixture, encounter, "CLINICAL_RECORD", email="nurse.record.c012@example.com")
     nurse = replace(nurse, permissions=nurse.permissions | {"report.read"})
     with identity_database() as db:
-        assert reports.authorized(db, nurse, report.public_id).id == report.id  # positive control while IN_PROGRESS
+        # positive control while IN_PROGRESS at the encounter gate (Lotto 2 / SEC-02: a draft body itself is author-only)
+        assert reports.clinical.resolve(db, nurse, encounter_id=report.encounter_id).encounter_id == report.encounter_id
     with identity_database() as db:
         encounters.entered_in_error(db, doctor, public_id=encounter.public_id, expected_version=encounter.version, reason_code="WRONG_PATIENT", request_id=None)
     with identity_database() as db:  # stale ACTIVE row as left by the pre-fix code
         db.execute(text("UPDATE encounter_participants SET status='ACTIVE', ended_at=NULL WHERE encounter_id=:e AND role_code='NURSE'"), {"e": encounter.id})
         db.commit()
     with identity_database() as db, pytest.raises(ResourceNotFoundError):
-        reports.authorized(db, nurse, report.public_id)
+        reports.clinical.resolve(db, nurse, encounter_id=report.encounter_id)  # the stale participation opens nothing
 
 
 def test_non_responsible_doctor_cannot_enter_encounter_in_error(identity_database) -> None:

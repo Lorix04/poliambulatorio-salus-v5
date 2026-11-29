@@ -92,9 +92,9 @@ async def upload(request: Request, *, target_type: Literal["Patient", "Encounter
     return {"data": result}
 
 @router.get("/documents/{public_id}/content")
-def download(public_id: UUID, request: Request, db: Session=Depends(_db), auth: AuthenticatedSession=Depends(authenticated_session)):
+def download(public_id: UUID, request: Request, acknowledge_invalidated: bool=Query(False, description="Explicit historical consultation of an attachment of an ENTERED_IN_ERROR report (Lotto 2 / MB-15)"), db: Session=Depends(_db), auth: AuthenticatedSession=Depends(authenticated_session)):
     actor = principal(request, db, auth, "document.read")
-    data, mime, filename = request.app.state.document_service.download(db, actor, public_id, request_id=request.headers.get("X-Request-ID"))
+    data, mime, filename = request.app.state.document_service.download(db, actor, public_id, request_id=request.headers.get("X-Request-ID"), acknowledge_invalidated=acknowledge_invalidated)
     return Response(data, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"})
 
 @router.post("/admin/documents/{public_id}/{action}")

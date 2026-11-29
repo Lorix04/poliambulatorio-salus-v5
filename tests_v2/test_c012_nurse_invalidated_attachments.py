@@ -78,7 +78,8 @@ def test_assigned_nurse_consults_an_invalidated_report_attachment_with_audit(ide
     assert detail["status"] == "ENTERED_IN_ERROR"  # the client can flag it before any download
     assert [d["public_id"] for v in detail["versions"] for d in v["documents"]] == [str(document_id)]
     with identity_database() as db:
-        assert documents.download(db, nurse, document_id, request_id="mb09-download")[0] == PDF  # legitimate history kept
+        # Lotto 2 / MB-15: the legitimate history is an acknowledged historical consultation
+        assert documents.download(db, nurse, document_id, request_id="mb09-download", acknowledge_invalidated=True)[0] == PDF
     assert _nurse_audit(identity_database, "REPORT_READ", row.public_id) == 1
     assert _nurse_audit(identity_database, "DOCUMENT_DOWNLOAD", document_id) == 1
 

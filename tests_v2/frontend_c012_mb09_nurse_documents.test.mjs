@@ -92,7 +92,8 @@ test("MB-09: the nurse workspace shows report attachments with the approved warn
   assert.match(pages, /import \{[^}]*reportDocumentGroups[^}]*\} from "\.\/clinical-projections\.mjs"/);
   // only an assignment that can read reports (CLINICAL_RECORD) gets the panel; the server stays the authority
   assert.match(pages, /task_scope === "CLINICAL_RECORD"/);
-  assert.match(pages, /api\.listReports\(1, 25, encounter\.public_id\)/);
+  // Lotto 2 / MB-14 supersedes the C01.2 first-page read (1, 25): every authorized page is collected
+  assert.match(pages, /collectAllPages\(\(page, size\) => api\.listReports\(page, size, encounter\.public_id\)\)/);
   assert.match(pages, /api\.getReport\(/);
   assert.match(pages, /api\.downloadDocument\(/);
   // texts, labels and ARIA links come from the tested view model (reportDocumentGroupView); the panel renders the

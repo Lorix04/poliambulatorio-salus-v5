@@ -154,15 +154,15 @@ asincrona.
 
 | Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit | Status/errori |
 |---|---|---|---|---|
-| `GET /reports` | Patient own released/Doctor relationship | page, page_size, optional encounter_public_id and status → metadata page | encounter filter is applied to the already authorized query; no body | 200; 403 |
+| `GET /reports` | Patient own released/Doctor relationship | page, page_size, optional encounter_public_id and status → metadata page | encounter filter is applied to the already authorized query; no body | 200; 403. Lotto 2 (ADR-038): stesso predicato del dettaglio prima di conteggio/paginazione; NURSE solo con task `CLINICAL_RECORD`; bozze e referti mai rilasciati solo all'autore |
 | `POST /encounters/{id}/reports` | Doctor relationship `report.manage` | type,body → DRAFT | active/completed encounter; audit | 201; 409 |
 | `PATCH /reports/{id}/draft` | author/qualified Doctor | body + If-Match → DRAFT | current DRAFT only; version++/audit | 200; 409 REPORT_ALREADY_FINAL |
 | `POST /reports/{id}/finalize` | author/qualified Doctor | If-Match → FINAL version | validation; immutable version/audit/outbox | 200; 409/422 |
 | `POST /reports/{id}/amendments` | qualified Doctor | reason,body,base_version → AMENDED | base final; new version, audit/outbox | 201; 409 |
-| `GET /reports/{id}` | Patient own released/Doctor relationship | version? → authorized body/metadata | sensitive read audit; ENTERED_IN_ERROR non è presentato al Patient come corrente né scaricabile come referto valido; staff historical access separato/auditato | 200; 404 |
+| `GET /reports/{id}` | Patient own released/Doctor relationship | version? → authorized body/metadata | sensitive read audit; ENTERED_IN_ERROR non è presentato al Patient come corrente né scaricabile come referto valido; staff historical access separato/auditato | 200; 404. Lotto 2 (ADR-038): bozza o referto mai rilasciato → 404 per chi non è autore (anche con relazione longitudinale); versioni DRAFT mai a non autori; capability del Doctor filtrate per sede della relazione; diniego auditato `ACCESS_DENIED` |
 | `POST /reports/{id}/entered-in-error` | qualified Doctor/governance | reason + If-Match → invalidation summary | preserve versions/current_version for history; no synthetic body; audit | 200; 403,404 masked,409 |
 | `POST /documents` | authorized uploader | multipart + target public ID + kind/category → Document | stato iniziale `PENDING_UPLOAD`, poi `AVAILABLE` solo dopo store/hash/finalizzazione metadata; kind CLINICAL/ADMINISTRATIVE validato; max10MiB/type/content/hash | 201; 413,415,422 |
-| `GET /documents/{id}/content` | own/relationship/task | — → authenticated stream | current authorization, AVAILABLE, audit before stream | 200; 404,409 |
+| `GET /documents/{id}/content` | own/relationship/task | — → authenticated stream | current authorization, AVAILABLE, audit before stream | 200; 404,409. Lotto 2 (ADR-038): allegato di referto `ENTERED_IN_ERROR` → 409 `DOCUMENT_SOURCE_INVALIDATED` salvo `?acknowledge_invalidated=true` (consultazione storica, solo staff autorizzato, auditata); decisione sotto lock `FOR SHARE` del referto prima della visibilità; diniego auditato |
 
 ## Proiezioni UI F32
 

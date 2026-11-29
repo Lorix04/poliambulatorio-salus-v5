@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from app.v2.documents.models import Document
 from app.v2.documents.service import DocumentService
 from app.v2.documents.storage import PrivateDocumentStorage
-from app.v2.identity.errors import InvalidStateError
+from app.v2.identity.errors import DocumentSourceInvalidatedError, InvalidStateError
 from app.v2.reports.models import ReportVersion
 from tests_v2.test_reports_documents import PDF, change, setup_report
 
@@ -46,7 +46,10 @@ def _invalidated_report_with_attachment(identity_database, tmp_path):
 def test_attachment_of_an_invalidated_report_stays_downloadable_for_the_authorized_clinician(identity_database, tmp_path) -> None:
     _fixture, doctor, reports, documents, row, document_id = _invalidated_report_with_attachment(identity_database, tmp_path)
     with identity_database() as db:
-        assert documents.download(db, doctor, document_id)[0] == PDF  # historical attachment preserved
+        # Lotto 2 / MB-15: preserved as an explicitly acknowledged historical consultation; an ordinary open is refused
+        assert documents.download(db, doctor, document_id, acknowledge_invalidated=True)[0] == PDF
+    with identity_database() as db, pytest.raises(DocumentSourceInvalidatedError):
+        documents.download(db, doctor, document_id)
     with identity_database() as db:
         detail = reports.authorized(db, doctor, row.public_id)
         assert detail.status == "ENTERED_IN_ERROR"

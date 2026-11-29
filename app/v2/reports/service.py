@@ -1,8 +1,16 @@
 """Report commands own one transaction, including synchronous audit."""
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from app.v2.identity.errors import ForbiddenError, InvalidStateError, PreconditionFailedError, ResourceNotFoundError
 from app.v2.patients.models import PatientAccountLink
 from app.v2.reports.models import Report, ReportVersion
+
+RELEASED_VERSION_STATUSES = ("FINAL", "AMENDED")
+
+
+def released_report():
+    """Lotto 2 / SEC-02: a report was clinically released when at least one version was finalized or amended."""
+    return exists(select(ReportVersion.id).where(ReportVersion.report_id == Report.id,
+                                                 ReportVersion.status.in_(RELEASED_VERSION_STATUSES)))
 
 
 class ReportService:
@@ -79,17 +87,46 @@ class ReportService:
             raise ResourceNotFoundError()
         if principal.active_role_code == "PATIENT" and not write:
             binding = db.scalar(select(PatientAccountLink.id).where(PatientAccountLink.user_id == principal.user_id, PatientAccountLink.patient_id == row.patient_id, PatientAccountLink.status == "ACTIVE"))
-            if binding is None or row.status == "DRAFT":
-                raise ResourceNotFoundError()
+            if binding is None or row.status == "DRAFT" or not self._was_released(db, row):
+                raise ResourceNotFoundError()  # review S-F6: a never-released report is not part of the patient record
         else:
             self.clinical.resolve(db, principal, encounter_id=row.encounter_id, write=write)
             if write and row.author_practitioner_id != self.clinical.encounters._practitioner_id(db, principal):
                 raise ForbiddenError()
+            # Lotto 2 / SEC-02 (ADR-038): a draft, or a report never released before being invalidated, belongs to its
+            # author; a care relationship or a task assignment never opens it to another clinician.
+            if not write and not self._is_author(db, principal, row) and not self._was_released(db, row):
+                raise ResourceNotFoundError()
         return row
+
+    def _is_author(self, db, principal, row):
+        if principal.active_role_code != "DOCTOR":
+            return False
+        return row.author_practitioner_id == self.clinical.encounters._practitioner_id(db, principal)
+
+    @staticmethod
+    def _was_released(db, row):
+        return db.scalar(select(ReportVersion.id).where(ReportVersion.report_id == row.id,
+                                                        ReportVersion.status.in_(RELEASED_VERSION_STATUSES)).limit(1)) is not None
+
+    def _deny(self, db, principal, target_public_id, permission_code, request_id):
+        """Lotto 2 / B6: a refused sensitive read is audited (care-relationship-policy) without any clinical content."""
+        with db.begin():
+            self.audit.append(db, event_code="ACCESS_DENIED", outcome="DENIED", actor_user_id=principal.user_id,
+                              actor_session_id=principal.session_id, active_role_code=principal.active_role_code,
+                              target_type="Report", target_public_id=target_public_id, request_id=request_id,
+                              metadata={"permission_code": permission_code, "reason_code": "OUT_OF_SCOPE"})
 
     def read(self, db, principal, public_id, *, version_no=None, request_id=None):
         if not principal.has("report.read"):
             raise ForbiddenError()
+        try:
+            return self._read(db, principal, public_id, version_no=version_no, request_id=request_id)
+        except ResourceNotFoundError:
+            self._deny(db, principal, public_id, "report.read", request_id)
+            raise
+
+    def _read(self, db, principal, public_id, *, version_no=None, request_id=None):
         with db.begin():
             row = self.authorized(db, principal, public_id)
             result = self.summary(row)
@@ -100,8 +137,8 @@ class ReportService:
                 result["invalidated"] = True
             else:
                 query = select(ReportVersion).where(ReportVersion.report_id == row.id)
-                if principal.active_role_code == "PATIENT":
-                    query = query.where(ReportVersion.status.in_(("FINAL", "AMENDED")))
+                if principal.active_role_code == "PATIENT" or not self._is_author(db, principal, row):
+                    query = query.where(ReportVersion.status.in_(RELEASED_VERSION_STATUSES))  # SEC-02: drafts stay with the author
                 if version_no is not None:
                     query = query.where(ReportVersion.version_no == version_no)
                 versions = list(db.scalars(query.order_by(ReportVersion.version_no)))
@@ -119,10 +156,18 @@ class ReportService:
         with db.begin():
             query = select(Report)
             if principal.active_role_code == "PATIENT":
-                query = query.join(PatientAccountLink, PatientAccountLink.patient_id == Report.patient_id).where(PatientAccountLink.user_id == principal.user_id, PatientAccountLink.status == "ACTIVE", Report.status != "DRAFT")
+                query = query.join(PatientAccountLink, PatientAccountLink.patient_id == Report.patient_id).where(PatientAccountLink.user_id == principal.user_id, PatientAccountLink.status == "ACTIVE", Report.status != "DRAFT", released_report())
             elif principal.active_role_code in {"DOCTOR", "NURSE"}:
-                visible = self.clinical.encounters._visible_statement(db, principal).with_only_columns(Encounter.id)
+                # Lotto 2 / MB-14: the list obeys the detail predicate before count and pagination: a NURSE only through
+                # a CLINICAL_RECORD task; nobody but the author sees drafts or never-released reports.
+                scopes = ("CLINICAL_RECORD",) if principal.active_role_code == "NURSE" else None
+                visible = self.clinical.encounters._visible_statement(db, principal, nurse_scopes=scopes).with_only_columns(Encounter.id)
                 query = query.where(Report.encounter_id.in_(visible))
+                if principal.active_role_code == "DOCTOR":
+                    query = query.where(or_(Report.author_practitioner_id == self.clinical.encounters._practitioner_id(db, principal),
+                                            released_report()))
+                else:
+                    query = query.where(released_report())
             else:
                 raise ForbiddenError()
             if encounter_public_id is not None:

@@ -5,7 +5,7 @@ import { icon } from "./icons.mjs";
 import { alertBox, backLink, emptyState, formatDate, h, loadingState, mountDialog, serviceError, setBusy, statusBadge, summaryList, validationSummary } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
-import { allergyOverview, allergyStatementText, currentObservations, mayOpenWithoutRefresh, missingCurrentValues, reportDocumentGroupView, reportDocumentGroups, reportLabel, reportStatusText } from "./clinical-projections.mjs";
+import { allergyOverview, allergyStatementText, currentObservations, isSourceInvalidated, mayOpenWithoutRefresh, missingCurrentValues, reportDocumentGroupView, reportDocumentGroups, reportLabel, reportStatusText } from "./clinical-projections.mjs";
 
 const root = (extra = "") => h("main", { className: `page-main nurse-main ${extra}`, id: "main-content", tabindex: "-1" });
 const dayKey = (value) => value ? new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value)) : "";
@@ -397,7 +397,7 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, 
     const latest = clinical.querySelector(".nurse-last-update");
     if (latest) latest.textContent = visible.length
       ? `Ultimo aggiornamento: ${dateLabel(visible[0].effective_at, { dateStyle: "short", timeStyle: "short" })}`
-      : "Nessuna rilevazione precedente visibile.";
+      : "Nessuna rilevazione registrata in questo accesso.";  // Lotto 2 / SEC-04: observations are those of the assigned access
     const missing = missingCurrentValues(observations);
     recent.querySelectorAll(".alert").forEach((node) => node.remove());
     for (const row of missing) recent.append(alertBox(`Nessun valore definitivo corrente per ${row.display || row.code || "il parametro"}: l'ultimo valore definitivo registrato è stato invalidato e un valore preliminare non lo sostituisce.`, "warning"));
@@ -443,8 +443,8 @@ function nurseReportDocuments({ api, encounter }) {
       if (!group.invalidated) {
         // Review F1: re-check the report status (list projection: no body, no audit) before opening a valid-looking
         // attachment; an invalidation that happened after loading re-renders the panel with the warning instead.
-        const listing = await api.listReports(1, 25, encounter.public_id);
-        const latest = (listing.payload?.items || []).find((row) => row.public_id === group.report.public_id)?.status;
+        const listing = await collectAllPages((page, size) => api.listReports(page, size, encounter.public_id));
+        const latest = (listing.items || []).find((row) => row.public_id === group.report.public_id)?.status;
         if (!mayOpenWithoutRefresh(group, latest)) {
           await load();
           // Re-review D3: also covers a report no longer visible (e.g. the assignment ended) without claiming a status change.
@@ -452,12 +452,16 @@ function nurseReportDocuments({ api, encounter }) {
           return;
         }
       }
-      const blob = await api.downloadDocument(doc.public_id);
+      // Lotto 2 / MB-15: the server decides atomically; only an invalidated group asks for the historical consultation.
+      const blob = await api.downloadDocument(doc.public_id, { acknowledgeInvalidated: group.invalidated });
       const url = URL.createObjectURL(blob);
       window.open(url, "_blank", "noopener");  // "noopener" always yields null: a blocked tab cannot be detected (ADR-037)
       setTimeout(() => URL.revokeObjectURL(url), 1500);
-    } catch {
-      notify(panel, "Documento non disponibile.", "danger");
+    } catch (error) {
+      if (isSourceInvalidated(error)) {
+        await load();
+        notify(panel, "Documento non più disponibile o stato del referto cambiato: verifica le avvertenze prima di aprire un documento.", "warning");
+      } else notify(panel, "Documento non disponibile.", "danger");
     } finally {
       if (button.isConnected) setBusy(button, false);
     }
@@ -485,8 +489,9 @@ function nurseReportDocuments({ api, encounter }) {
   };
   load = async () => {
     try {
-      const listing = await api.listReports(1, 25, encounter.public_id);
-      const candidates = (listing.payload?.items || []).filter((row) => row.status !== "DRAFT");
+      // Lotto 2 / MB-14: every authorized page, never a silent first-page truncation.
+      const listing = await collectAllPages((page, size) => api.listReports(page, size, encounter.public_id));
+      const candidates = (listing.items || []).filter((row) => row.status !== "DRAFT");
       const details = await Promise.all(candidates.map(async (row) => (await api.getReport(row.public_id)).payload.data));
       render(reportDocumentGroups(details));
     } catch {

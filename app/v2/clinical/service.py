@@ -178,7 +178,7 @@ class EncounterService:
             self._audit(db, principal, "ENCOUNTER_ENTERED_IN_ERROR", row.public_id, request_id, reason_code)
         return row, appointment
 
-    def _visible_statement(self, db: DbSession, principal: Principal):
+    def _visible_statement(self, db: DbSession, principal: Principal, *, nurse_scopes: tuple[str, ...] | None = None):
         if principal.organization_id is None or principal.active_role_code not in {"DOCTOR", "NURSE"}: raise ForbiddenError()
         statement = select(Encounter).where(Encounter.organization_id == principal.organization_id)
         if principal.location_id is not None: statement = statement.where(Encounter.location_id == principal.location_id)
@@ -200,14 +200,14 @@ class EncounterService:
             )
         else:
             staff_id = self._staff_id(db, principal)
-            active_assignment = exists(
-                select(EncounterParticipant.id).where(
-                    EncounterParticipant.encounter_id == Encounter.id,
-                    EncounterParticipant.staff_member_id == staff_id,
-                    EncounterParticipant.status == "ACTIVE",
-                )
+            assignment = select(EncounterParticipant.id).where(
+                EncounterParticipant.encounter_id == Encounter.id,
+                EncounterParticipant.staff_member_id == staff_id,
+                EncounterParticipant.status == "ACTIVE",
             )
-            statement = statement.where(active_assignment, Encounter.status.in_(("PLANNED", "IN_PROGRESS")))
+            if nurse_scopes is not None:  # Lotto 2 / MB-14: e.g. reports only through a CLINICAL_RECORD task
+                assignment = assignment.where(EncounterParticipant.task_scope.in_(nurse_scopes))
+            statement = statement.where(exists(assignment), Encounter.status.in_(("PLANNED", "IN_PROGRESS")))
         return statement
 
     def _locked_visible(self, db, principal, public_id):
@@ -262,12 +262,21 @@ class ClinicalRecordService:
             if patient is None or not capabilities:
                 raise ResourceNotFoundError()
             full_dossier = "dossier.read" in capabilities
+            # Lotto 2 / SEC-04 (ADR-038): a NURSE task never opens the longitudinal dossier. Observations are limited to
+            # the assigned encounters; allergies stay visible as clinical alerts; problems and medications only for a
+            # CLINICAL_RECORD task (needed to record assertions without duplicates).
+            task_encounters = self._nurse_task_encounters(db, principal, patient.id) if principal.active_role_code == "NURSE" else None
+            observation_query = select(Observation).where(Observation.patient_id == patient.id)
+            if task_encounters is not None:
+                observation_query = observation_query.where(Observation.encounter_id.in_(task_encounters))
+            show_observations = full_dossier or "task.observations.read" in capabilities
+            show_assertions = full_dossier or "task.assertions.read" in capabilities
             result = {
                 "patient": {"public_id": str(patient.public_id), "first_name": patient.first_name, "last_name": patient.last_name, "date_of_birth": patient.date_of_birth.isoformat()},
-                "observations": [self.observation_dict(row, db) for row in db.scalars(select(Observation).where(Observation.patient_id == patient.id).order_by(Observation.effective_at.desc(), Observation.recorded_at.desc(), Observation.id.desc()))] if full_dossier else [],
+                "observations": [self.observation_dict(row, db) for row in db.scalars(observation_query.order_by(Observation.effective_at.desc(), Observation.recorded_at.desc(), Observation.id.desc()))] if show_observations else [],
                 "allergies": [self.assertion_dict(row, db) for row in db.scalars(select(Allergy).where(Allergy.patient_id == patient.id).order_by(Allergy.recorded_at.desc()))] if full_dossier or "alerts.read" in capabilities else [],
-                "medications": [self.assertion_dict(row, db) for row in db.scalars(select(MedicationStatement).where(MedicationStatement.patient_id == patient.id).order_by(MedicationStatement.recorded_at.desc()))] if full_dossier else [],
-                "problems": [self.assertion_dict(row, db) for row in db.scalars(select(Problem).where(Problem.patient_id == patient.id).order_by(Problem.recorded_at.desc()))] if full_dossier else [],
+                "medications": [self.assertion_dict(row, db) for row in db.scalars(self._assertions(MedicationStatement, patient.id, current_only=not full_dossier))] if show_assertions else [],
+                "problems": [self.assertion_dict(row, db) for row in db.scalars(self._assertions(Problem, patient.id, current_only=not full_dossier))] if show_assertions else [],
             }
             self._audit(db, principal, "DOSSIER_READ", patient.public_id, request_id, "Patient")
         return result
@@ -493,16 +502,38 @@ class ClinicalRecordService:
             }.issubset(capabilities):
                 return capabilities
             return frozenset()
+        scopes = {scope for _encounter_id, scope in self._nurse_assignments(db, principal, patient_id)}
+        if not scopes:
+            return frozenset()
+        capabilities = {"alerts.read", "task.observations.read"}  # Lotto 2 / SEC-04: task capabilities, never dossier.read
+        if "CLINICAL_RECORD" in scopes:
+            capabilities.add("task.assertions.read")
+        return frozenset(capabilities)
+
+    def _nurse_assignments(self, db: DbSession, principal: Principal, patient_id: int) -> list[tuple[int, str]]:
+        """Live NURSE assignments on this patient's encounters: ACTIVE participation, encounter PLANNED/IN_PROGRESS,
+        same organization and (for a single-site assignment) same site."""
         staff_id = self.encounters._staff_id(db, principal)
-        statement = select(EncounterParticipant.id).join(Encounter, Encounter.id == EncounterParticipant.encounter_id).where(
+        statement = select(EncounterParticipant.encounter_id, EncounterParticipant.task_scope).join(
+            Encounter, Encounter.id == EncounterParticipant.encounter_id).where(
             Encounter.patient_id == patient_id, Encounter.organization_id == principal.organization_id,
             EncounterParticipant.staff_member_id == staff_id, EncounterParticipant.status == "ACTIVE",
             EncounterParticipant.role_code == "NURSE", Encounter.status.in_(("PLANNED", "IN_PROGRESS")),
         )
         if principal.location_id is not None:
             statement = statement.where(Encounter.location_id == principal.location_id)
-        assigned = db.scalar(statement) is not None
-        return frozenset({"dossier.read"}) if assigned else frozenset()
+        return [(row.encounter_id, row.task_scope) for row in db.execute(statement)]
+
+    @staticmethod
+    def _assertions(model, patient_id: int, *, current_only: bool):
+        """Lotto 2 review S-F1: a NURSE task gets the CURRENT (ACTIVE) problems/medications only; the Doctor keeps history."""
+        statement = select(model).where(model.patient_id == patient_id)
+        if current_only:
+            statement = statement.where(model.status == "ACTIVE")
+        return statement.order_by(model.recorded_at.desc())
+
+    def _nurse_task_encounters(self, db: DbSession, principal: Principal, patient_id: int) -> list[int]:
+        return sorted({encounter_id for encounter_id, _scope in self._nurse_assignments(db, principal, patient_id)})
 
     @staticmethod
     def _code(db: DbSession, public_id: UUID, organization_id: int | None) -> ClinicalCode:

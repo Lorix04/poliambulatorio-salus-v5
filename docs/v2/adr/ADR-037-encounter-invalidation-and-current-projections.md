@@ -124,7 +124,7 @@ Supersedes:
 4. **Allergie per il NURSE.** Il NURSE consulta in sola lettura le allergie del paziente
    nell'assegnazione attiva. Il dossier è già limitato al paziente assegnato (SEC-04, perimetro per encounter, resta aperto per il Lotto 2): nessuna nuova capability e
    nessuna autorizzazione di conferma o invalidazione.
-5. **Allegati di referti invalidati.**
+5. **Allegati di referti invalidati.** *(Parzialmente superato da ADR-038 §3, §4 e §6: download ordinario 409, consultazione storica esplicita, lista NURSE filtrata, dinieghi auditati.)*
    - Restano nello storico, con l'avvertenza di invalidità.
    - Sono scaricabili solo dai soggetti clinici autorizzati. Verifica con download diretto sullo
      stack QA: Doctor 200; Nurse con CLINICAL_RECORD su Encounter attivo 200; Patient 404;
@@ -191,7 +191,7 @@ Supersedes:
   - Limite noto: lo stato precedente all'invalidazione non è persistito, quindi anche un
     preliminare invalidato produce l'avviso (scelta prudente).
   - Test: `frontend_c012_product_decisions.test.mjs` (Q-F05).
-- **Allegati invalidati consultati dal NURSE (MB-09).** Accesso server-side invariato: dettaglio
+- **Allegati invalidati consultati dal NURSE (MB-09).** *(Download diretto e limiti D1/D4: superati da ADR-038 §4.)* Accesso server-side invariato: dettaglio
   referto e download 200 solo con CLINICAL_RECORD su Encounter attivo; 404 per VITAL_SIGNS, nurse
   non assegnato, altra sede o organizzazione, partecipazione terminata (la lista: vedi MB-14). L'interfaccia NURSE mostra l'avvertenza
   approvata prima dell'apertura. Test: `frontend_c012_mb09_nurse_documents.test.mjs`,

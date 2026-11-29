@@ -5,7 +5,7 @@ import { collectAllPages, normalizePage } from "./pagination-state.mjs";
 import { reportEditState } from "./report-edit-state.mjs";
 import { nurseAssignmentPanel } from "./doctor-nurse-assignments.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
-import { allergyAlerts, allergyOverview, allergyStatementText, assertionStatusCode, currentObservations, missingCurrentValues, observationStatusCode, preferredReport, reportLabel, reportViewKind } from "./clinical-projections.mjs";
+import { allergyAlerts, allergyOverview, allergyStatementText, assertionStatusCode, currentObservations, isSourceInvalidated, missingCurrentValues, observationStatusCode, preferredReport, reportLabel, reportViewKind } from "./clinical-projections.mjs";
 const missingValueNotices = (rows) => missingCurrentValues(rows).map((row) =>
   alertBox(`Nessun valore definitivo corrente per ${row.display || row.code || "il parametro"}: l'ultimo valore definitivo registrato è stato invalidato e un valore preliminare non lo sostituisce. Registrare un nuovo valore definitivo.`, "warning"));
 const hasConfirmedAllergy = (dossier) => allergyAlerts(dossier?.allergies).confirmed.length > 0;
@@ -537,7 +537,9 @@ function splitReportBody(body = "") {
   return sections;
 }
 
-function reportDocumentRows(api, report) {
+// Lotto 2 / MB-15: only the invalidated report view asks for the historical consultation; any other view that meets a
+// server refusal (the report was invalidated after the page loaded) reloads so the invalidated view and its warning appear.
+function reportDocumentRows(api, report, { acknowledgeInvalidated = false, onSourceInvalidated = null } = {}) {
   const documents = (report.versions || []).flatMap((version) =>
     (version.documents || []).map((document) => ({ ...document, version_no: version.version_no }))
   );
@@ -548,14 +550,17 @@ function reportDocumentRows(api, report) {
     open.addEventListener("click", async () => {
       setBusy(open, true);
       try {
-        const blob = await api.downloadDocument(row.public_id);
+        const blob = await api.downloadDocument(row.public_id, { acknowledgeInvalidated });
         const url = URL.createObjectURL(blob);
         window.open(url, "_blank", "noopener");
         setTimeout(() => URL.revokeObjectURL(url), 1500);
-      } catch {
-        list.prepend(alertBox("Documento non disponibile.", "danger"));
+      } catch (error) {
+        if (isSourceInvalidated(error) && onSourceInvalidated) {
+          list.prepend(alertBox("Il referto è stato invalidato: la pagina viene aggiornata con l'avvertenza prima di qualsiasi consultazione.", "warning"));
+          await onSourceInvalidated();
+        } else list.prepend(alertBox(isSourceInvalidated(error) ? "Documento di un referto invalidato: ricarica la pagina." : "Documento non disponibile.", "danger"));
       } finally {
-        setBusy(open, false);
+        if (open.isConnected) setBusy(open, false);
       }
     });
 
@@ -611,14 +616,14 @@ function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload
   form.elements.body.addEventListener("input",()=>{finalize.disabled=state.dirty();form.querySelector('.doctor-report-editor__meta span').textContent=`Caratteri: ${form.elements.body.value.length}`;});
   const mutate=async(action,payload)=>{const controls=[save,finalize,form.elements.body];controls.forEach(c=>c.disabled=true);try{await state.run(async()=>{await api.changeReport(report.public_id,action,payload,etag);state.saved();});await reload();}catch{form.prepend(alertBox(action==="draft"?"Bozza non salvata.":"Finalizzazione non completata.","danger"));}finally{controls.forEach(c=>c.disabled=false);finalize.disabled=state.dirty();}};
   save.onclick=()=>mutate("draft",{body:form.elements.body.value}); finalize.onclick=()=>state.canFinalize()&&mutate("finalize",{});
-  const docs=reportDocumentRows(api,report); const versions=h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("clock"), "Versioni")), report.versions?.some(v=>["FINAL","AMENDED"].includes(v.status)) ? doctorVersionTimeline(report) : emptyState("Nessuna versione finalizzata", "Le versioni del referto appariranno qui dopo la finalizzazione."));
+  const docs=reportDocumentRows(api,report,{ onSourceInvalidated: reload }); const versions=h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("clock"), "Versioni")), report.versions?.some(v=>["FINAL","AMENDED"].includes(v.status)) ? doctorVersionTimeline(report) : emptyState("Nessuna versione finalizzata", "Le versioni del referto appariranno qui dopo la finalizzazione."));
   return h("div", { className:"doctor-report-page doctor-report-page--draft" }, h("div", { className:"doctor-report-title-row" }, h("div", {}, backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"), h("div", { className:"doctor-report-title" }, h("h1", { text:"Referto" }), h("span", { className:"badge badge--warning" }, icon("pencil"), "Bozza"))), h("div")), h("section", { className:"doctor-report-context" }, h("div", {}, h("strong", { text:reportLabel(report.report_type) }), h("span", { text:`Ultimo salvataggio ${doctorDate(current?.provenance?.recorded_at, { timeStyle:"short" })}` })), h("div", {}, icon("file-text"), h("span", { text:"Stai modificando il referto di questa visita. Completa le informazioni e finalizza il referto." }))), h("div", { className:"doctor-report-layout" }, h("section", { className:"card doctor-card" }, form), h("aside", { className:"doctor-side-stack" }, h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("external-link"), "Allegati")), docs.documents.length ? docs.list : h("p", { className:"muted", text:"Nessun allegato." }), doctorUploadForm(api,current,reload)), versions)), h("div", { className:"doctor-sticky-actions" }, save, finalize, h("small", { text:"Dopo la finalizzazione il contenuto non potrà essere modificato direttamente." })));
 }
 
 // FE-40 / ADR-037: an invalidated report stays in the history for authorized staff, clearly marked as invalid,
 // with no amendment or upload actions.
 function doctorInvalidatedReport({ api, report, encounter }) {
-  const current = report.versions?.at(-1); const sections = splitReportBody(current?.body); const docs = reportDocumentRows(api, report);
+  const current = report.versions?.at(-1); const sections = splitReportBody(current?.body); const docs = reportDocumentRows(api, report, { acknowledgeInvalidated: true });
   return h("div", { className:"doctor-report-page doctor-report-page--final" },
     backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"),
     h("div", { className:"doctor-report-final-layout" },
@@ -650,7 +655,7 @@ function doctorInvalidatedReportWithNew({ api, report, encounter, setLeaveGuard,
 }
 
 function doctorFinalReport({ api, report, encounter, reload }) {
-  const current=report.versions?.at(-1); const sections=splitReportBody(current?.body); const docs=reportDocumentRows(api,report);
+  const current=report.versions?.at(-1); const sections=splitReportBody(current?.body); const docs=reportDocumentRows(api,report,{ onSourceInvalidated: reload });
   return h("div", { className:"doctor-report-page doctor-report-page--final" }, backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"), h("div", { className:"doctor-report-final-layout" }, h("div", { className:"doctor-content-stack" }, h("div", { className:"doctor-report-title doctor-report-title--final" }, h("div", {}, h("h1", { text:reportLabel(report.report_type) }), h("p", { text:`Finalizzato ${doctorDate(current?.provenance?.recorded_at, { dateStyle:"medium", timeStyle:"short" })}` })), h("span", { className:"badge badge--success" }, icon("circle-check-big"), "Finalizzato")), report.versions?.length>1 ? alertBox(`Stai visualizzando la versione più recente del referto (v${current.version_no}).`,"info") : null, h("article", { className:"card doctor-card doctor-report-paper" }, ...sections.map(section=>h("section", { className:"doctor-report-section" }, h("h2", { text:section.title }), h("p", { text:section.lines.join(" ") }))))), h("aside", { className:"doctor-side-stack" }, h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("clock"), "Versioni")), doctorVersionTimeline(report), link(`/app/doctor/reports/${report.public_id}/amend`, "Crea correzione", "file-text", "button button--block"), alertBox("Le versioni precedenti restano conservate. La correzione creerà una nuova versione del referto.","info")), h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("external-link"), "Documenti")), docs.documents.length?docs.list:h("p",{className:"muted",text:"Nessun documento."}),doctorUploadForm(api,current,reload)))));
 }
 

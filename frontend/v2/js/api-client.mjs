@@ -73,9 +73,11 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
       if (!response.ok) throw new ApiError(response.status, payload);
       return payload.data;
     },
-    async downloadDocument(id) {
+    async downloadDocument(id, { acknowledgeInvalidated = false } = {}) {
       const signal = requestSignal();
-      const response = await fetchImpl(`/api/v2/documents/${id}/content`, { credentials:"include", cache:"no-store", signal });
+      // Lotto 2 / MB-15: the historical consultation of an invalidated report's attachment is an explicit request.
+      const path = `/api/v2/documents/${id}/content${acknowledgeInvalidated ? "?acknowledge_invalidated=true" : ""}`;
+      const response = await fetchImpl(path, { credentials:"include", cache:"no-store", signal });
       signal?.throwIfAborted();
       if (response.status === 401) onUnauthorized();
       if (!response.ok) throw new ApiError(response.status, await response.json());

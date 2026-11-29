@@ -19,6 +19,7 @@ from app.v2.organization.models import Organization, Patient
 from app.v2.patients.models import PatientAccountLink
 from app.v2.privacy.models import ConsentRecord, PrivacyNoticeVersion
 from app.v2.reports.models import Report, ReportVersion
+from app.v2.reports.service import released_report
 from app.v2.shared.http import require_if_match
 
 
@@ -206,7 +207,8 @@ class PrivacyService:
         with db.begin():
             patient = self._own_patient(db, principal)
             encounter_ids = select(Encounter.public_id).where(Encounter.patient_id == patient.id)
-            report_ids = select(Report.public_id).where(Report.patient_id == patient.id)
+            # review S-F6: events on never-released reports (author-private drafts) are not disclosed
+            report_ids = select(Report.public_id).where(Report.patient_id == patient.id, released_report())
             document_ids = (
                 select(Document.public_id)
                 .join(DocumentLink, DocumentLink.document_id == Document.id)
@@ -225,6 +227,7 @@ class PrivacyService:
                 AuditEvent.active_role_code,
             ).where(
                 AuditEvent.event_code.in_(PATIENT_VISIBLE_ACCESS_EVENTS),
+                AuditEvent.outcome == "SUCCESS",  # review S-F2: a refused attempt is not an access to the record
                 or_(
                     and_(AuditEvent.target_type == "Patient", AuditEvent.target_public_id == patient.public_id),
                     and_(AuditEvent.target_type == "Encounter", AuditEvent.target_public_id.in_(encounter_ids)),

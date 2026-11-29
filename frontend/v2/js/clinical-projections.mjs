@@ -100,6 +100,9 @@ export const reportDocumentGroups = (reports) => (reports || [])
   .filter((group) => group.documents.length)
   .sort((a, b) => Number(a.invalidated) - Number(b.invalidated));
 
+// Lotto 2 / MB-15: the server refuses an ordinary open of an attachment whose report is now ENTERED_IN_ERROR.
+export const isSourceInvalidated = (error) => error?.code === "DOCUMENT_SOURCE_INVALIDATED";
+
 // MB-09 view model: every action of an invalidated group is described by its attachment label and by the warning.
 export const reportDocumentGroupView = (group, id) => {
   const warningId = group.invalidated ? `${id}-warning` : null;

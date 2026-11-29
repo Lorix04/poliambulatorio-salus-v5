@@ -31,7 +31,11 @@ class ClinicalReportContext:
             raise ResourceNotFoundError()
         if principal.active_role_code == "DOCTOR":
             practitioner = self.encounters._practitioner_id(db, principal)
-            capabilities = self.relationships.effective_capabilities(db, patient_id=row.patient_id, practitioner_id=practitioner)
+            # Lotto 2 / F-A: the relationship's site snapshot applies here exactly as in the dossier.
+            capabilities = self.relationships.effective_capabilities(
+                db, patient_id=row.patient_id, practitioner_id=practitioner,
+                organization_id=principal.organization_id, location_id=principal.location_id,
+            )
             if "dossier.read" not in capabilities or (write and practitioner != row.responsible_practitioner_id):
                 raise ResourceNotFoundError()
         elif principal.active_role_code == "NURSE" and not write:

@@ -2,7 +2,7 @@
 from sqlalchemy import select
 from app.v2.documents.models import Document, DocumentLink
 from app.v2.documents.storage import StoredFile, StorageError
-from app.v2.identity.errors import ResourceNotFoundError, ForbiddenError, InvalidStateError, PreconditionFailedError
+from app.v2.identity.errors import DocumentSourceInvalidatedError, ResourceNotFoundError, ForbiddenError, InvalidStateError, PreconditionFailedError
 from app.v2.organization.models import Organization, Patient
 from app.v2.patients.models import PatientAccountLink
 from app.v2.reports.models import Report, ReportVersion
@@ -66,15 +66,43 @@ class DocumentService:
                 self.storage.remove_owned(stored)
             raise
 
-    def download(self, db, principal, public_id, *, request_id=None):
+    def download(self, db, principal, public_id, *, request_id=None, acknowledge_invalidated=False):
         if not principal.has("document.read"):
             raise ForbiddenError()
+        try:
+            return self._download(db, principal, public_id, request_id=request_id, acknowledge_invalidated=acknowledge_invalidated)
+        except ResourceNotFoundError:
+            with db.begin():  # Lotto 2 / B6: refused sensitive read audited, no clinical content
+                self.audit.append(db, event_code="ACCESS_DENIED", outcome="DENIED", actor_user_id=principal.user_id,
+                                  actor_session_id=principal.session_id, active_role_code=principal.active_role_code,
+                                  target_type="Document", target_public_id=public_id, request_id=request_id,
+                                  metadata={"permission_code": "document.read", "reason_code": "OUT_OF_SCOPE"})
+            raise
+
+    def _invalidated_source(self, db, links):
+        """Lotto 2 / MB-15: lock (FOR SHARE) the reports behind the document's ReportVersion links and tell whether one is
+        ENTERED_IN_ERROR. A concurrent invalidation (FOR UPDATE on the report) waits for this transaction, so the
+        decision and the bytes served belong to one consistent state."""
+        version_ids = [link.report_version_id for link in links if link.report_version_id]
+        if not version_ids:
+            return False
+        report_ids = select(ReportVersion.report_id).where(ReportVersion.id.in_(version_ids))
+        statuses = db.scalars(select(Report.status).where(Report.id.in_(report_ids)).order_by(Report.id).with_for_update(read=True))
+        return any(status == "ENTERED_IN_ERROR" for status in statuses)
+
+    def _download(self, db, principal, public_id, *, request_id=None, acknowledge_invalidated=False):
+        if principal.active_role_code == "PATIENT":
+            acknowledge_invalidated = False  # review S-F3: the historical consultation is a clinician-only act
         failure = False
+        refused = False
         with db.begin():
             row = db.scalar(select(Document).where(Document.public_id == public_id).with_for_update())
             if row is None or row.status != "AVAILABLE" or self.storage is None:
                 raise ResourceNotFoundError()
             links = list(db.scalars(select(DocumentLink).where(DocumentLink.document_id == row.id, DocumentLink.status == "ACTIVE")))
+            # review S-F3: lock the linked reports (FOR SHARE) BEFORE deciding visibility, so authorization, the invalidation
+            # status and the bytes served all belong to the same state (a concurrent invalidation waits).
+            invalidated = self._invalidated_source(db, links)
             visible = False
             for link in links:
                 model, pk, target_type = (Patient, link.patient_id, "Patient") if link.patient_id else ((Encounter, link.encounter_id, "Encounter") if link.encounter_id else (ReportVersion, link.report_version_id, "ReportVersion"))
@@ -87,16 +115,25 @@ class DocumentService:
                     continue
             if not visible:
                 raise ResourceNotFoundError()
-            try:
-                data = self.storage.read(StoredFile(row.storage_key, row.byte_size, row.sha256, row.detected_mime, row.extension))
-            except StorageError:
-                row.status = "QUARANTINED"; row.version += 1
-                self._audit(db, principal, "DOCUMENT_INTEGRITY_FAILED", row, request_id)
-                failure = True
+            if invalidated and not acknowledge_invalidated:
+                # ordinary open of an attachment whose report is now ENTERED_IN_ERROR (e.g. a stale page): refused
+                self._audit(db, principal, "DOCUMENT_DOWNLOAD", row, request_id, outcome="DENIED", reason="SOURCE_INVALIDATED")
+                refused = True
                 data = b""
-            if not failure:
-                self._audit(db, principal, "DOCUMENT_DOWNLOAD", row, request_id)
+            else:
+                try:
+                    data = self.storage.read(StoredFile(row.storage_key, row.byte_size, row.sha256, row.detected_mime, row.extension))
+                except StorageError:
+                    row.status = "QUARANTINED"; row.version += 1
+                    self._audit(db, principal, "DOCUMENT_INTEGRITY_FAILED", row, request_id)
+                    failure = True
+                    data = b""
+                if not failure:
+                    self._audit(db, principal, "DOCUMENT_DOWNLOAD", row, request_id,
+                                reason="HISTORICAL_ACKNOWLEDGED" if invalidated else None)
             result = (data, row.detected_mime, row.display_filename)
+        if refused:
+            raise DocumentSourceInvalidatedError()
         if failure:
             raise InvalidStateError()
         return result
@@ -163,5 +200,6 @@ class DocumentService:
     def summary(row):
         return {"public_id": str(row.public_id), "kind": row.kind, "category": row.category, "status": row.status, "version": row.version}
 
-    def _audit(self, db, principal, code, row, request_id):
-        self.audit.append(db, event_code=code, outcome="FAILURE" if code == "DOCUMENT_INTEGRITY_FAILED" else "SUCCESS", actor_user_id=principal.user_id, actor_session_id=principal.session_id, active_role_code=principal.active_role_code, target_type="Document", target_public_id=row.public_id, request_id=request_id, metadata={})
+    def _audit(self, db, principal, code, row, request_id, *, outcome=None, reason=None):
+        outcome = outcome or ("FAILURE" if code == "DOCUMENT_INTEGRITY_FAILED" else "SUCCESS")
+        self.audit.append(db, event_code=code, outcome=outcome, actor_user_id=principal.user_id, actor_session_id=principal.session_id, active_role_code=principal.active_role_code, target_type="Document", target_public_id=row.public_id, request_id=request_id, metadata={"reason_code": reason} if reason else {})

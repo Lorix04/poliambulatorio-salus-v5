@@ -52,6 +52,7 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `QUALIFICATION_NOT_VALID` | 409 | practitioner/service/credential non valida | public service/practitioner solo a staff autorizzato |
 | `BOOKING_WINDOW_CLOSED` | 409 | cancel/reschedule patient <24h | `cutoff_at` aware |
 | `DOCUMENT_NOT_AVAILABLE` | 409 | `PENDING_UPLOAD`/`QUARANTINED`/`ARCHIVED` | stato solo se autorizzato |
+| `DOCUMENT_SOURCE_INVALIDATED` | 409 | apertura ordinaria di un allegato il cui referto è `ENTERED_IN_ERROR` (ADR-038 §4); si ripete solo come consultazione storica con `?acknowledge_invalidated=true` | nessuno; mai al Patient (che riceve 404) |
 | `PAYLOAD_TOO_LARGE` | 413 | upload >10MiB | `max_bytes` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | MIME/estensione/content non ammessi | `allowed_types` |
 | `RATE_LIMITED` | 429 | soglia sicurezza | `retry_after_seconds`, Retry-After |

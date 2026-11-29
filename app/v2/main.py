@@ -74,7 +74,8 @@ from app.v2.platform.config import (
 from app.v2.platform.database import create_session_factory, create_v2_engine
 from app.v2.platform.safety import require_safe_test_database
 from app.v2.shared.clock import Clock, SystemClock
-from app.v2.security.http import apply_security_headers, canonical_client_address
+from app.v2.security.http import apply_security_headers, canonical_client_address, is_trusted_peer
+from app.v2.security.proxies import Lookup, TrustedProxyResolver
 
 
 def _route_template(request: Request) -> str:
@@ -88,9 +89,11 @@ def create_app(
     *,
     clock: Clock | None = None,
     identity_delivery: IdentityDelivery | None = None,
+    proxy_lookup: Lookup | None = None,
 ) -> FastAPI:
     validated_settings = settings or load_settings()
     trusted_proxy_networks = validated_settings.trusted_proxy_networks()
+    trusted_proxy_hostnames = validated_settings.trusted_proxy_hostnames()
     if validated_settings.app_env is AppEnvironment.TEST:
         require_safe_test_database(validated_settings)
     active_clock = clock or SystemClock()
@@ -113,6 +116,15 @@ def create_app(
         component="api", environment=validated_settings.app_env.value
     )
     metrics_registry = MetricsRegistry()
+    proxy_resolver = TrustedProxyResolver(
+        trusted_proxy_networks,
+        trusted_proxy_hostnames,
+        lookup=proxy_lookup,
+        on_failure=lambda: operational_logger.emit(
+            logging.WARNING, "trusted_proxy_resolution", result="failed_closed", error_category="dns"
+        ),
+    )
+    untrusted_forwarding_reported = False
     identity_service = IdentityService(
         clock=active_clock,
         delivery=identity_delivery,
@@ -197,12 +209,19 @@ def create_app(
 
     @application.middleware("http")
     async def request_id_middleware(request: Request, call_next):
+        nonlocal untrusted_forwarding_reported
         started = perf_counter()
-        request.state.client_address = canonical_client_address(
-            request.client.host if request.client else None,
-            request.headers.get("X-Forwarded-For"),
-            trusted_proxy_networks,
-        )
+        peer = request.client.host if request.client else None
+        forwarded_for = request.headers.getlist("X-Forwarded-For")
+        # Proxy names are resolved only when a forwarded header must be evaluated (not for healthchecks).
+        proxy_networks = await proxy_resolver.networks() if forwarded_for else trusted_proxy_networks
+        request.state.client_address = canonical_client_address(peer, forwarded_for, proxy_networks)
+        if forwarded_for and not untrusted_forwarding_reported and not is_trusted_peer(peer, proxy_networks):
+            # Misconfiguration signal (e.g. TRUSTED_PROXIES not matching nginx): reported once, no address logged.
+            untrusted_forwarding_reported = True
+            operational_logger.emit(
+                logging.WARNING, "trusted_proxy_mismatch", result="untrusted_forwarded_header_ignored"
+            )
         try:
             request_id = normalized_request_id(request.headers.get("X-Request-ID"))
         except ValueError:

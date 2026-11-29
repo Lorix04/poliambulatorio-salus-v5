@@ -49,7 +49,7 @@ rappresenta. Il contratto RC1 resta recuperabile dal tag `v2.0.0-rc1`.
 
 | Path esistente (prefisso /api/v2) | Contratto implementato F30 |
 |---|---|
-| POST /auth/login | Credenziali e contesto di ingresso validato server-side; un solo ruolo corrente utilizzabile; nessuna scelta ruolo. Cookie solo dopo verifica di stato, ruolo e compatibilità del contesto. |
+| POST /auth/login | Credenziali e contesto di ingresso validato server-side; un solo ruolo corrente utilizzabile; nessuna scelta ruolo. Cookie solo dopo verifica di stato, ruolo e compatibilità del contesto. A throttle attivo `429 RATE_LIMITED` generico per ogni richiesta della finestra, password corretta inclusa; anche nginx può rispondere `429` con lo stesso corpo JSON (ADR-039). |
 | GET /auth/session | Principal minimo, contesto, ruolo passivo, capability del solo ruolo corrente, expiry e CSRF. Nessun elenco di ruoli alternativi. |
 | POST /auth/logout | Revoca current Session e audit nella stessa transazione; clear cookie. |
 | POST /auth/password-recovery | Risposta generica, rate limit, token/delivery sicuri invariati. |

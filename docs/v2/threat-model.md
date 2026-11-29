@@ -35,7 +35,7 @@ Minimizzazione, purpose-limited role, CareRelationship, field visibility, retent
 
 ## Residual risk e Advanced
 
-MFA, antivirus, RLS, WORM audit, external KMS/object storage, SIEM e distributed tracing sono difese Advanced. Il Core deve documentare il rischio residuo e non dichiarare tali controlli presenti. Prima della release: security review dei diagrammi di flusso, dependency scan, secret scan, test authorization completo e restore drill.
+MFA (requisito di C02 e del gate di produzione per i ruoli staff/amministrativi, ADR-040), antivirus, RLS, WORM audit, external KMS/object storage, SIEM e distributed tracing sono difese Advanced. Il Core deve documentare il rischio residuo e non dichiarare tali controlli presenti. Prima della release: security review dei diagrammi di flusso, dependency scan, secret scan, test authorization completo e restore drill.
 
 ## Delta F29 — controlli pianificati F30
 

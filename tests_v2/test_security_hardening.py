@@ -258,5 +258,7 @@ def test_deployment_proxy_and_frontend_header_configuration_is_fail_closed() -> 
     assert "SALUS_TRUSTED_PROXIES:?" in compose
     assert nginx.count("add_header Content-Security-Policy") == 2
     assert "unsafe-inline" not in nginx and "unsafe-eval" not in nginx
-    assert "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for" in nginx
+    # Lotto 3 F-B (ADR-039): the edge overwrites the client-supplied chain instead of appending to it.
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in nginx
+    assert "$proxy_add_x_forwarded_for" not in nginx
     assert 'https "max-age=31536000; includeSubDomains"' in nginx

@@ -12,7 +12,7 @@ Da FASE 2 `TRUSTED_ORIGINS` è obbligatoriamente interpretata come allowlist esa
 
 `AUDIT_IP_HMAC_KEY` e `AUTH_THROTTLE_HMAC_KEY` sono secret obbligatori distinti da 32 byte (64 hex). La rotazione sostituisce il secret e richiede restart/redeploy: i nuovi digest cambiano, i bucket throttle precedenti non vengono correlati e gli AuditEvent storici non vengono riscritti. Non esiste rotazione online multi-key in FASE 2.
 
-Da FASE 18 `TRUSTED_PROXIES` è una lista CIDR esplicita, vuota per default.
+Da FASE 18 `TRUSTED_PROXIES` è una lista CIDR esplicita, vuota per default; dal Lotto 3 accetta anche voci `dns:<servizio>` risolte con TTL breve (ADR-039 §4).
 Uvicorn non interpreta proxy header: il middleware usa il peer ASGI finché
 questo non appartiene a una rete fidata, quindi attraversa `X-Forwarded-For`
 da destra e sceglie il primo hop non fidato. Catene vuote o malformate ricadono
@@ -21,6 +21,15 @@ pseudonimizzazione Audit; nessun `Forwarded`/`X-Forwarded-For` client è fidato
 implicitamente. Le righe throttle scadute da oltre un giorno vengono eliminate
 opportunisticamente durante un failure login, senza cambiare il budget Core di
 5 failure in 15 minuti e senza impostare automaticamente `User.LOCKED`.
+
+Lotto 3 ([ADR-039](adr/ADR-039-authentication-throttle-and-trusted-proxy.md)):
+
+- nginx sovrascrive `X-Forwarded-For` con `$remote_addr` e rimuove `X-Real-IP` e `Forwarded`;
+- `TRUSTED_PROXIES` deve identificare solo nginx: per default `dns:frontend`, risolto dal backend con TTL breve; in alternativa l'indirizzo fisso di nginx, se fissato con un override; `0.0.0.0/0`, `::/0`, i prefissi IPv4 sotto `/8`, quelli IPv6 sotto `/32` e le voci IPv4-mapped vengono rifiutati all'avvio;
+- più righe `X-Forwarded-For` ricadono sul peer; IPv6 nativo è supportato;
+- `POST /api/v2/auth/login` ha in nginx un limite complementare per client (30 al minuto, burst 20) con lo stesso corpo `429 RATE_LIMITED` dell'API;
+- l'indirizzo esatto di nginx è affidabile solo se fissato: `compose.v2.yml` non fissa subnet né `ipv4_address`, va aggiunto un override di deployment;
+- con Docker Desktop tutti i client dell'host appaiono come gateway della rete `edge`: localmente throttle e limite nginx valgono, di fatto, per identificativo e globalmente; non è una protezione multiutente.
 
 Gli header Core sono CSP, `X-Content-Type-Options`, `Referrer-Policy`, frame
 protection e `Cache-Control: no-store` per API/documenti e SPA. La CSP SPA usa
@@ -143,8 +152,10 @@ directory temporanea esterna al clone e vengono eliminati insieme allo stack.
    SALUS_AUDIT_HMAC_KEY_FILE=<private>/audit_hmac_key
    SALUS_THROTTLE_HMAC_KEY_FILE=<private>/throttle_hmac_key
    SALUS_TRUSTED_ORIGINS=http://127.0.0.1:8080
-   SALUS_TRUSTED_PROXIES=172.16.0.0/12
+   SALUS_TRUSTED_PROXIES=dns:frontend
    ```
+
+   Nota Lotto 3 (ADR-039): `dns:frontend` fa risolvere al backend l'indirizzo del servizio nginx `frontend`, con TTL di 10 s e senza intervalli. Segue così la ricreazione dei container e fallisce in modo chiuso se il nome non si risolve. In passato l'esempio era `172.16.0.0/12`, che fidava tutti i container nell'intervallo: da non usare.
 
 4. Validare e costruire senza cache, quindi avviare lo stack con un project
    name univoco (qui `salus-fresh`):

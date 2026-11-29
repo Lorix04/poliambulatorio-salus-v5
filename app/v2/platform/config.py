@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import ipaddress
 from enum import StrEnum
@@ -14,6 +15,11 @@ from dotenv import dotenv_values
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL, make_url
+
+_IPV4_MAPPED = ipaddress.ip_network("::ffff:0:0/96")
+_MIN_TRUSTED_PREFIX_V4 = 8
+_MIN_TRUSTED_PREFIX_V6 = 32
+_PROXY_HOSTNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*")
 
 
 class ConfigurationError(RuntimeError):
@@ -138,19 +144,42 @@ class Settings(RuntimeDatabaseSettings):
             origins.add(origin)
         return frozenset(origins)
 
-    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
-        """Parse an explicit CIDR allowlist; forwarded headers otherwise stay untrusted."""
+    def _trusted_proxy_entries(
+        self,
+    ) -> tuple[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...], tuple[str, ...]]:
+        """Parse TRUSTED_PROXIES: explicit CIDRs and `dns:<hostname>` entries; anything else fails at startup."""
         networks = []
+        hostnames = []
         for candidate in self.trusted_proxies.split(","):
             candidate = candidate.strip()
             if not candidate:
                 continue
+            if candidate.startswith("dns:"):
+                hostname = candidate[4:]
+                if not _PROXY_HOSTNAME.fullmatch(hostname):
+                    raise ConfigurationError("TRUSTED_PROXIES contains an invalid proxy hostname")
+                hostnames.append(hostname.lower())
+                continue
             try:
-                networks.append(ipaddress.ip_network(candidate, strict=False))
+                network = ipaddress.ip_network(candidate, strict=False)
             except ValueError as exc:
                 raise ConfigurationError("TRUSTED_PROXIES contains an invalid network") from exc
-        return tuple(networks)
+            if network.prefixlen < (_MIN_TRUSTED_PREFIX_V4 if network.version == 4 else _MIN_TRUSTED_PREFIX_V6):
+                # /0 and near catch-all splits (e.g. 0.0.0.0/1,128.0.0.0/1) would trust (almost) every client.
+                raise ConfigurationError("TRUSTED_PROXIES must not trust every address")
+            if network.version == 6 and network.subnet_of(_IPV4_MAPPED):
+                # Client addresses are folded to IPv4 before matching, so such an entry could never match.
+                raise ConfigurationError("TRUSTED_PROXIES must list IPv4 networks in IPv4 form")
+            networks.append(network)
+        return tuple(networks), tuple(dict.fromkeys(hostnames))
 
+    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """Explicit CIDR allowlist; forwarded headers otherwise stay untrusted."""
+        return self._trusted_proxy_entries()[0]
+
+    def trusted_proxy_hostnames(self) -> tuple[str, ...]:
+        """Proxies identified by service name (`dns:frontend`), resolved at runtime with a short TTL (ADR-039)."""
+        return self._trusted_proxy_entries()[1]
 
 def _safe_validation_summary(exc: ValidationError) -> str:
     fields: list[str] = []

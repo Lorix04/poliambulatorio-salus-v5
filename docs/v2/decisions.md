@@ -1,5 +1,22 @@
 # Registro delle decisioni
 
+## Lotto 3 — decisioni dell'utente (2026-11-29)
+
+- Correzioni SEC-03 e F-B mantenute; nessun ritorno al comportamento precedente.
+- Opzione A di ADR-039 approvata come requisito infrastrutturale, **non** come soluzione definitiva: il requisito «nessun blocco di altri utenti» resta **PARTIAL**.
+- `TRUSTED_PROXIES` della configurazione distribuita: `dns:frontend` (ADR-039 §4).
+- MFA obbligatoria per i sei ruoli staff/amministrativi prima della produzione, Patient da valutare, autenticazione adattiva durante il blocco: [ADR-040](adr/ADR-040-mfa-and-adaptive-authentication-requirement.md), fase C02 e gate di produzione.
+- Audit aggregato delle richieste già bloccate approvato con condizioni: eventi individuali per login, failure elaborate, attivazione e revoche; riepilogo per finestra (ADR-039 §2).
+
+## Lotto 3 — 2026-11-29 (autenticazione, rate limiting, proxy fidati)
+
+[ADR-039](adr/ADR-039-authentication-throttle-and-trusted-proxy.md) attua la policy di throttle già documentata, senza cambiarla:
+- `429` generico per ogni richiesta della finestra dopo la quinta failure, password corretta inclusa, senza Argon2;
+- tentativi bloccati aggregati: attivazione individuale (`AUTH_THROTTLE_ACTIVATED`) e un riepilogo per finestra chiusa (`AUTH_THROTTLE_SUMMARY`);
+- nginx sovrascrive `X-Forwarded-For`; `TRUSTED_PROXIES` deve indicare solo il proxy: è una raccomandazione di configurazione, mentre il codice rifiuta solo `/0`, i prefissi IPv4 sotto `/8`, quelli IPv6 sotto `/32` e le voci IPv4-mapped; IPv6 supportato;
+- limite nginx complementare sul login;
+- precondizione: il bordo deve vedere indirizzi client distinti (non vale su Docker Desktop locale).
+
 ## Correzione V5 autorizzata — 2026-11-29 (C01.2 e C01.2 final)
 
 [ADR-037](adr/ADR-037-encounter-invalidation-and-current-projections.md) registra le decisioni approvate dall'utente:

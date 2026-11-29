@@ -63,7 +63,7 @@ try {
             ("SALUS_IMAGE_TAG=work-" + $c.ComposeName.Replace('salus-v5-work-','')),
             'SALUS_FRONTEND_PORT=127.0.0.1:18080',
             'SALUS_TRUSTED_ORIGINS=http://127.0.0.1:18080,http://localhost:18080',
-            'SALUS_TRUSTED_PROXIES=127.0.0.1/32',
+            'SALUS_TRUSTED_PROXIES=dns:frontend',
             ("SALUS_POSTGRES_PASSWORD_FILE=" + $relativeSecrets + "postgres_password"),
             ("SALUS_RUNTIME_PASSWORD_FILE=" + $relativeSecrets + "runtime_password"),
             ("SALUS_MIGRATION_DATABASE_URL_FILE=" + $relativeSecrets + "migration_database_url"),

@@ -16,6 +16,8 @@ IDENTITY_AUDIT_CODES = frozenset(
     {
         "LOGIN_SUCCESS",
         "LOGIN_FAILED",
+        "AUTH_THROTTLE_ACTIVATED",
+        "AUTH_THROTTLE_SUMMARY",
         "LOGOUT",
         # ROLE_CONTEXT_CHANGED is historical; no future writer.
         "USER_CREATED",
@@ -97,7 +99,10 @@ IDENTITY_AUDIT_CODES = frozenset(
 )
 AUDIT_OUTCOMES = frozenset({"SUCCESS", "FAILURE", "DENIED"})
 ALLOWED_METADATA_KEYS = frozenset(
-    {"reason_code", "role_code", "failure_category", "delivery_channel_kind", "session_count", "permission_code"}
+    {"reason_code", "role_code", "failure_category", "delivery_channel_kind", "session_count", "permission_code",
+     # ADR-039 §2 throttle activation / aggregated summary (no identifier, no address)
+     "blocking_layer", "bucket_ref", "blocked_count", "first_blocked_at", "last_blocked_at", "window_started_at",
+     "window_end"}
 )
 
 

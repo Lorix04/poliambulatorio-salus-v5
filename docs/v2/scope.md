@@ -19,7 +19,7 @@ Il Core produce un sistema dimostrabile end-to-end per una singola organizzazion
 
 ## ADVANCED
 
-Restano separati dal Core e richiedono esplicita promozione di scope: login OIDC/SSO, MFA, antivirus/ICAP sui documenti, object storage esterno, PostgreSQL Row-Level Security, scheduling multi-risorsa complesso, dashboard analitiche avanzate, notifiche e-mail/SMS, osservabilità distribuita, HA e autoscaling.
+Restano separati dal Core e richiedono esplicita promozione di scope: login OIDC/SSO, MFA (promossa a requisito di C02 e del gate di produzione per i ruoli staff/amministrativi da [ADR-040](adr/ADR-040-mfa-and-adaptive-authentication-requirement.md)), antivirus/ICAP sui documenti, object storage esterno, PostgreSQL Row-Level Security, scheduling multi-risorsa complesso, dashboard analitiche avanzate, notifiche e-mail/SMS, osservabilità distribuita, HA e autoscaling.
 
 ## FUTURE WORK
 

@@ -61,13 +61,14 @@ La migration Identity crea esattamente il seguente contratto, senza PostgreSQL E
 
 Nullability applicativa minima:
 
-- `LOGIN_FAILED` anonimo ammette actor User null e richiede Session null;
+- `LOGIN_FAILED` anonimo ammette actor User null e richiede Session null; `failure_category` vale `INVALID_CREDENTIALS` per ogni failure elaborata;
+- `AUTH_THROTTLE_ACTIVATED` (`DENIED`) registra l'attivazione del throttle sulla richiesta che raggiunge la soglia; `AUTH_THROTTLE_SUMMARY` (`DENIED`) riepiloga le richieste già bloccate quando la finestra si chiude (numero, prima/ultima occorrenza, finestra, `bucket_ref`, `blocking_layer`, motivazione). Le singole richieste bloccate non sono auditate una per una (ADR-039 §2). I rifiuti del limite nginx sono righe JSON senza indirizzi nel log operativo del frontend, non eventi di audit;
 - `LOGIN_SUCCESS` richiede actor User e Session; la stessa regola per `ROLE_CONTEXT_CHANGED` riguarda solo gli eventi HISTORICAL RC1;
 - `LOGOUT` richiede actor User e può riferire la Session che viene revocata.
 
 Non vengono introdotti CHECK DB per-evento: queste regole sono validate dal dominio e dai test. Gli indici FASE 2 sono `UNIQUE(public_id)`, `INDEX(occurred_at)`, `INDEX(event_code, occurred_at)`, `INDEX(actor_user_id, occurred_at)` e `INDEX(actor_session_id)`; indici JSONB/GiN sono rinviati alle query reali FASE 12.
 
-`metadata_json` contiene soltanto valori allowlisted e minimizzati, per esempio `reason_code`, `role_code`, `failure_category` e `delivery_channel_kind`. Sono vietati: password/hash, cookie/session token, CSRF, invite/reset token, Authorization header, request body, codice fiscale completo, e-mail/telefono non necessari, body clinico, bytes/path assoluto documenti, query SQL e stack trace. `source_ip_hash`, quando necessario, è HMAC-SHA-256 deterministico per finestra e uso dichiarati, con chiave `AUDIT_IP_HMAC_KEY`, domain `salus:audit-ip:v1` e framing non ambiguo; non usa password, non entra nei log e non abilita geolocation o device fingerprinting. La rotazione non riscrive gli eventi storici.
+`metadata_json` contiene soltanto valori allowlisted e minimizzati, per esempio `reason_code`, `role_code`, `failure_category` e `delivery_channel_kind`; dal Lotto 3 anche `blocking_layer`, `bucket_ref`, `blocked_count`, `first_blocked_at`, `last_blocked_at`, `window_started_at`, `window_end` (solo eventi del throttle; migrazione `20261129_0018`). Sono vietati: password/hash, cookie/session token, CSRF, invite/reset token, Authorization header, request body, codice fiscale completo, e-mail/telefono non necessari, body clinico, bytes/path assoluto documenti, query SQL e stack trace. `source_ip_hash`, quando necessario, è HMAC-SHA-256 deterministico per finestra e uso dichiarati, con chiave `AUDIT_IP_HMAC_KEY`, domain `salus:audit-ip:v1` e framing non ambiguo; non usa password, non entra nei log e non abilita geolocation o device fingerprinting. La rotazione non riscrive gli eventi storici.
 
 ## Append-only e privilegi DB
 

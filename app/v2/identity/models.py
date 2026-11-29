@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
     LargeBinary,
     SmallInteger,
     String,
@@ -253,7 +254,10 @@ class PasswordResetToken(EntityBase):
 
 class AuthThrottle(EntityBase):
     __tablename__ = "auth_throttles"
-    __table_args__ = (Index("ix_auth_throttles_window_end", "window_end"),)
+    __table_args__ = (
+        Index("ix_auth_throttles_window_end", "window_end"),
+        CheckConstraint("blocked_count >= 0", name="ck_auth_throttles_blocked_count"),
+    )
 
     bucket_hash: Mapped[bytes] = mapped_column(
         LargeBinary, nullable=False, unique=True
@@ -263,6 +267,10 @@ class AuthThrottle(EntityBase):
         DateTime(timezone=True), nullable=False
     )
     window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Aggregate of requests rejected while the window was over budget (ADR-039 §2); summarised on window close.
+    blocked_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    first_blocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_blocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AuditEvent(EntityBase):
@@ -275,7 +283,8 @@ class AuditEvent(EntityBase):
         CheckConstraint(
             "jsonb_typeof(metadata_json) = 'object' AND "
             "metadata_json - ARRAY['reason_code','role_code','failure_category',"
-            "'delivery_channel_kind','session_count','permission_code'] = '{}'::jsonb",
+            "'delivery_channel_kind','session_count','permission_code','blocking_layer','bucket_ref',"
+            "'blocked_count','first_blocked_at','last_blocked_at','window_started_at','window_end'] = '{}'::jsonb",
             name="ck_audit_events_metadata_allowlist",
         ),
         Index("ix_audit_events_occurred_at", "occurred_at"),

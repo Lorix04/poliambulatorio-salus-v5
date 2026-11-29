@@ -36,7 +36,9 @@ La release evidence registra Python 3.12 patch, PostgreSQL 17 patch, `btree_gist
 - authorization/contract/concurrency/idempotency/E2E/accessibility/performance passati;
 - UAT firmata e risk/waiver documentati;
 - runbook deploy/rollback/on-call, release note e support matrix pronti;
-- dataset demo sintetico e guard non-production verificati.
+- dataset demo sintetico e guard non-production verificati;
+- MFA obbligatoria e verificata per SYSADMIN, HEALTH_MANAGER, DOCTOR, NURSE, RECEPTION e AUDITOR, con decisione documentata per PATIENT ([ADR-040](adr/ADR-040-mfa-and-adaptive-authentication-requirement.md), fase C02);
+- requisito «nessun blocco di altri utenti provocabile da terzi» non più PARTIAL (ADR-039, ADR-040).
 
 ## Promozione
 

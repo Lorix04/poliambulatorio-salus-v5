@@ -55,7 +55,7 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `DOCUMENT_SOURCE_INVALIDATED` | 409 | apertura ordinaria di un allegato il cui referto è `ENTERED_IN_ERROR` (ADR-038 §4); si ripete solo come consultazione storica con `?acknowledge_invalidated=true` | nessuno; mai al Patient (che riceve 404) |
 | `PAYLOAD_TOO_LARGE` | 413 | upload >10MiB | `max_bytes` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | MIME/estensione/content non ammessi | `allowed_types` |
-| `RATE_LIMITED` | 429 | soglia sicurezza | `retry_after_seconds`, Retry-After |
+| `RATE_LIMITED` | 429 | soglia sicurezza (throttle login ADR-039; anche dal limite nginx sul login, stesso corpo JSON) | `retry_after_seconds`, Retry-After (oggi non emessi: `details` vuoto) |
 | `NOT_READY` | 503 | una capability installata richiesta dalla readiness non è disponibile | soli booleani `configuration`, `postgresql`, `alembic`; nessuna eccezione/DSN |
 | `DEPENDENCY_UNAVAILABLE` | 503 | DB/storage/worker essential unavailable | `retryable`, request ID; niente endpoint interno |
 | `INTERNAL_ERROR` | 500 | errore non classificato | solo request ID |

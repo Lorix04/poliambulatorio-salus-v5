@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import delete, event, select, text, update
@@ -50,6 +53,30 @@ ROLE_CODES = (
     "SYSADMIN",
 )
 STAFF_ROLE_CODES = frozenset(set(ROLE_CODES) - {"PATIENT", "SYSADMIN"})
+# identity-policy.md "Throttle autenticazione" / ADR-039: 5 failures per (identifier, client) bucket in 15 minutes.
+LOGIN_FAILURE_BUDGET = 5
+THROTTLE_ATTEMPT_CEILING = 32767  # auth_throttles.attempt_count is SMALLINT; blocked attempts saturate here
+THROTTLE_CLEANUP_BATCH = 500
+THROTTLE_BLOCKED_CEILING = 2_000_000_000  # auth_throttles.blocked_count is INTEGER
+
+
+def _utc_iso(instant: datetime) -> str:
+    return instant.astimezone(timezone.utc).isoformat()
+
+
+def _bucket_ref(bucket_hash: bytes, window_started_at: datetime, *, key: bytes) -> str:
+    """Keyed, per-window pseudonym of a throttle bucket for audit correlation (ADR-039 §2).
+
+    Activation and summary of the same window share it; different windows never do, so the audit trail cannot be used
+    to link one (identifier, client) pair across days (as the daily-rotated source_ip_hash).
+    """
+    message = b"salus:throttle-bucket-ref:v2|" + bucket_hash + b"|" + _utc_iso(window_started_at).encode()
+    return hmac.new(key, message, hashlib.sha256).hexdigest()[:32]
+
+
+def _storable_identifier(identifier: str) -> bool:
+    """Control characters (NUL included) can never belong to an account and PostgreSQL rejects NUL in text."""
+    return not any(ord(character) < 32 or ord(character) == 127 for character in identifier)
 
 
 def account_context(role_code: str) -> str:
@@ -265,22 +292,10 @@ class IdentityService:
             return False
         return True
 
-    def _record_failure(
-        self,
-        db: DbSession,
-        *,
-        identifier: str,
-        client_host: str | None,
-        actor_user: User | None,
-        request_id: str | None,
-        reason: str,
-    ) -> bool:
-        now = self.clock.now()
-        db.execute(
-            delete(AuthThrottle).where(
-                AuthThrottle.window_end < now - timedelta(days=1)
-            )
-        )
+    def _locked_throttle(
+        self, db: DbSession, *, identifier: str, client_host: str | None
+    ) -> tuple[bytes, AuthThrottle | None]:
+        """Serialize every login attempt of one (identifier, client) bucket and read its state first."""
         bucket_hash = self._throttle_key(identifier, client_host)
         lock_key = int.from_bytes(bucket_hash[:8], "big", signed=True)
         db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
@@ -289,6 +304,40 @@ class IdentityService:
             .where(AuthThrottle.bucket_hash == bucket_hash)
             .with_for_update()
         )
+        return bucket_hash, throttle
+
+    def _record_failure(
+        self,
+        db: DbSession,
+        *,
+        bucket_hash: bytes,
+        throttle: AuthThrottle | None,
+        client_host: str | None,
+        actor_user: User | None,
+        request_id: str | None,
+        reason: str,
+    ) -> bool:
+        now = self.clock.now()
+        # Opportunistic, bounded cleanup of stale buckets; rows locked by concurrent logins are skipped, never awaited.
+        stale = (
+            select(AuthThrottle)
+            .where(
+                AuthThrottle.window_end < now - timedelta(days=1),
+                AuthThrottle.bucket_hash != bucket_hash,
+            )
+            .limit(THROTTLE_CLEANUP_BATCH)
+            .with_for_update(skip_locked=True)
+        )
+        # Two steps on purpose: PostgreSQL may re-evaluate an IN (SELECT ... LIMIT ... SKIP LOCKED) subquery, so a
+        # single DELETE is not guaranteed to stay within the batch (observed in the full suite).
+        stale_rows = list(db.scalars(stale))
+        if stale_rows:
+            for stale_row in stale_rows:
+                self._summarize_window(db, stale_row)
+            db.flush()
+            db.execute(delete(AuthThrottle).where(AuthThrottle.bucket_hash.in_([r.bucket_hash for r in stale_rows])))
+            for stale_row in stale_rows:
+                db.expunge(stale_row)
         if throttle is None:
             throttle = AuthThrottle(
                 bucket_hash=bucket_hash,
@@ -298,9 +347,13 @@ class IdentityService:
             )
             db.add(throttle)
         elif throttle.window_end <= now:
+            self._summarize_window(db, throttle)  # close the previous window before reusing the bucket
             throttle.attempt_count = 1
             throttle.window_started_at = now
             throttle.window_end = now + timedelta(minutes=15)
+            throttle.blocked_count = 0
+            throttle.first_blocked_at = None
+            throttle.last_blocked_at = None
         else:
             throttle.attempt_count += 1
         self.audit.append(
@@ -314,8 +367,73 @@ class IdentityService:
             source_ip=client_host,
             metadata={"failure_category": reason},
         )
+        if throttle.attempt_count == LOGIN_FAILURE_BUDGET:
+            # Individual event for the activation of the rate limit (this request already answers 429).
+            self.audit.append(
+                db,
+                event_code="AUTH_THROTTLE_ACTIVATED",
+                outcome="DENIED",
+                actor_user_id=actor_user.id if actor_user else None,
+                target_type="User" if actor_user else None,
+                target_public_id=actor_user.public_id if actor_user else None,
+                request_id=request_id,
+                source_ip=client_host,
+                metadata={
+                    "failure_category": "RATE_LIMITED",
+                    "blocking_layer": "backend",
+                    "bucket_ref": self._bucket_ref(bucket_hash, throttle.window_started_at),
+                    "window_started_at": _utc_iso(throttle.window_started_at),
+                    "window_end": _utc_iso(throttle.window_end),
+                },
+            )
         db.flush()
-        return throttle.attempt_count >= 5
+        return throttle.attempt_count >= LOGIN_FAILURE_BUDGET
+
+    def _bucket_ref(self, bucket_hash: bytes, window_started_at: datetime) -> str:
+        # Keyed with the audit pseudonymisation key (same purpose as source_ip_hash); throttle key as fallback.
+        key = getattr(self.audit, "audit_ip_hmac_key", None) or self.auth_throttle_hmac_key
+        return _bucket_ref(bucket_hash, window_started_at, key=key)
+
+    def _summarize_window(self, db: DbSession, throttle: AuthThrottle) -> None:
+        """Append one AUTH_THROTTLE_SUMMARY for a closing window that rejected requests (ADR-039 §2)."""
+        if not throttle.blocked_count:
+            return
+        self.audit.append(
+            db,
+            event_code="AUTH_THROTTLE_SUMMARY",
+            outcome="DENIED",
+            metadata={
+                "failure_category": "RATE_LIMITED",
+                "blocking_layer": "backend",
+                "bucket_ref": self._bucket_ref(throttle.bucket_hash, throttle.window_started_at),
+                "blocked_count": throttle.blocked_count,
+                "first_blocked_at": _utc_iso(throttle.first_blocked_at) if throttle.first_blocked_at else None,
+                "last_blocked_at": _utc_iso(throttle.last_blocked_at) if throttle.last_blocked_at else None,
+                "window_started_at": _utc_iso(throttle.window_started_at),
+                "window_end": _utc_iso(throttle.window_end),
+            },
+        )
+
+    def _record_blocked(
+        self,
+        db: DbSession,
+        *,
+        throttle: AuthThrottle,
+        identifier: str,
+        client_host: str | None,
+        request_id: str | None,
+    ) -> None:
+        """Count a request rejected by an active lockout; it is aggregated, not audited one by one (ADR-039 §2)."""
+        del identifier, client_host, request_id  # aggregated: no per-request audit row
+        now = self.clock.now()
+        if throttle.attempt_count < THROTTLE_ATTEMPT_CEILING:
+            throttle.attempt_count += 1
+        if throttle.blocked_count < THROTTLE_BLOCKED_CEILING:
+            throttle.blocked_count += 1
+        if throttle.first_blocked_at is None:
+            throttle.first_blocked_at = now
+        throttle.last_blocked_at = now
+        db.flush()
 
     def login(
         self,
@@ -335,86 +453,106 @@ class IdentityService:
         failure: Exception | None = None
         result: LoginResult | None = None
         with db.begin():
-            user = db.scalar(select(User).where(User.normalized_email == lookup).with_for_update())
-            verified = False
-            replacement_hash: str | None = None
-            if user is not None and user.password_hash:
-                verified, replacement_hash = self.passwords.verify_and_update(
-                    password, user.password_hash
+            # SEC-03 (ADR-039): the bucket is locked and read BEFORE any credential check. While it is over the
+            # threshold every attempt - correct password included - gets the generic 429 without password hashing,
+            # is aggregated in the bucket (count, first/last) and summarised when the window closes (ADR-039 §2).
+            bucket_hash, throttle = self._locked_throttle(db, identifier=lookup, client_host=client_host)
+            if (
+                throttle is not None
+                and throttle.window_end > self.clock.now()
+                and throttle.attempt_count >= LOGIN_FAILURE_BUDGET
+            ):
+                self._record_blocked(
+                    db, throttle=throttle, identifier=lookup, client_host=client_host, request_id=request_id
                 )
-            if user is None or not user.password_hash:
-                self.passwords.dummy_verify(password)
-            if not verified or user is None or user.status != "ACTIVE":
-                limited = self._record_failure(
-                    db,
-                    identifier=lookup,
-                    client_host=client_host,
-                    actor_user=user,
-                    request_id=request_id,
-                    reason="INVALID_CREDENTIALS",
-                )
-                failure = RateLimitedError() if limited else UnauthenticatedError()
+                failure = RateLimitedError()
             else:
-                now = self.clock.now()
-                if replacement_hash is not None:
-                    user.password_hash = replacement_hash
-                    user.version += 1
-                    user.updated_at = now
-                rows = self._roles(db, user.id, now)
-                if len(rows) != 1 or account_context(rows[0][1].code) != requested_context:
+                user = (
+                    db.scalar(select(User).where(User.normalized_email == lookup).with_for_update())
+                    if _storable_identifier(lookup)
+                    else None  # review L3-S4: generic counted failure, not a 500
+                )
+                verified = False
+                replacement_hash: str | None = None
+                if user is not None and user.password_hash:
+                    verified, replacement_hash = self.passwords.verify_and_update(
+                        password, user.password_hash
+                    )
+                if user is None or not user.password_hash:
+                    self.passwords.dummy_verify(password)
+                if not verified or user is None or user.status != "ACTIVE":
                     limited = self._record_failure(
-                        db, identifier=lookup, client_host=client_host,
-                        actor_user=user, request_id=request_id,
+                        db,
+                        bucket_hash=bucket_hash,
+                        throttle=throttle,
+                        client_host=client_host,
+                        actor_user=user,
+                        request_id=request_id,
                         reason="INVALID_CREDENTIALS",
                     )
                     failure = RateLimitedError() if limited else UnauthenticatedError()
                 else:
-                    selected_link, selected_role = rows[0]
-
-                if failure is None:
-                    db.execute(
-                        delete(AuthThrottle).where(
-                            AuthThrottle.bucket_hash
-                            == self._throttle_key(lookup, client_host)
+                    now = self.clock.now()
+                    if replacement_hash is not None:
+                        user.password_hash = replacement_hash
+                        user.version += 1
+                        user.updated_at = now
+                    rows = self._roles(db, user.id, now)
+                    if len(rows) != 1 or account_context(rows[0][1].code) != requested_context:
+                        limited = self._record_failure(
+                            db, bucket_hash=bucket_hash, throttle=throttle, client_host=client_host,
+                            actor_user=user, request_id=request_id,
+                            reason="INVALID_CREDENTIALS",
                         )
-                    )
-                    raw_token, token_hash = issue_secret()
-                    csrf_token, _csrf_hash = issue_secret()
-                    staff_capable = selected_role.code != "PATIENT"
-                    idle_delta = timedelta(minutes=30 if staff_capable else 60)
-                    absolute_delta = timedelta(hours=8 if staff_capable else 24)
-                    identity_session = Session(
-                        user_id=user.id,
-                        active_user_role_id=selected_link.id,
-                        token_hash=token_hash,
-                        csrf_token=csrf_token,
-                        created_at=now,
-                        last_seen_at=now,
-                        idle_expires_at=now + idle_delta,
-                        absolute_expires_at=now + absolute_delta,
-                    )
-                    db.add(identity_session)
-                    db.flush()
-                    self.audit.append(
-                        db,
-                        event_code="LOGIN_SUCCESS",
-                        outcome="SUCCESS",
-                        actor_user_id=user.id,
-                        actor_session_id=identity_session.id,
-                        active_role_code=selected_role.code,
-                        target_type="User",
-                        target_public_id=user.public_id,
-                        request_id=request_id,
-                        source_ip=client_host,
-                    )
-                    context = self._session_context(
-                        identity_session,
-                        user,
-                        selected_link,
-                        selected_role,
-                        rows,
-                    )
-                    result = LoginResult(context=context, raw_session_token=raw_token)
+                        failure = RateLimitedError() if limited else UnauthenticatedError()
+                    else:
+                        selected_link, selected_role = rows[0]
+
+                    if failure is None:
+                        if throttle is not None:
+                            self._summarize_window(db, throttle)  # success after an expired window
+                        db.execute(
+                            delete(AuthThrottle).where(
+                                AuthThrottle.bucket_hash == bucket_hash
+                            )
+                        )
+                        raw_token, token_hash = issue_secret()
+                        csrf_token, _csrf_hash = issue_secret()
+                        staff_capable = selected_role.code != "PATIENT"
+                        idle_delta = timedelta(minutes=30 if staff_capable else 60)
+                        absolute_delta = timedelta(hours=8 if staff_capable else 24)
+                        identity_session = Session(
+                            user_id=user.id,
+                            active_user_role_id=selected_link.id,
+                            token_hash=token_hash,
+                            csrf_token=csrf_token,
+                            created_at=now,
+                            last_seen_at=now,
+                            idle_expires_at=now + idle_delta,
+                            absolute_expires_at=now + absolute_delta,
+                        )
+                        db.add(identity_session)
+                        db.flush()
+                        self.audit.append(
+                            db,
+                            event_code="LOGIN_SUCCESS",
+                            outcome="SUCCESS",
+                            actor_user_id=user.id,
+                            actor_session_id=identity_session.id,
+                            active_role_code=selected_role.code,
+                            target_type="User",
+                            target_public_id=user.public_id,
+                            request_id=request_id,
+                            source_ip=client_host,
+                        )
+                        context = self._session_context(
+                            identity_session,
+                            user,
+                            selected_link,
+                            selected_role,
+                            rows,
+                        )
+                        result = LoginResult(context=context, raw_session_token=raw_token)
         if failure is not None:
             raise failure
         assert result is not None

@@ -521,13 +521,22 @@ def test_audit_failure_rolls_back_link_and_prevents_delivery(identity_database, 
     with TestClient(application) as reception:
         context = _login(reception, "reception.scheduling@example.com")
         original = application.state.patient_service.audit.append
-        monkeypatch.setattr(application.state.patient_service.audit, "append", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("audit unavailable")))
-        with pytest.raises(RuntimeError):
-            reception.post(
-                f"/api/v2/patients/{fixture.patient_public_id}/portal-invitations",
-                headers={**ORIGIN, "X-CSRF-Token": context["csrf_token"]},
-                json={"reason_code": "ROLLBACK"},
-            )
+        failing_calls = []
+
+        def failing_append(*args, **kwargs):
+            failing_calls.append(1)
+            raise RuntimeError("audit unavailable")
+
+        monkeypatch.setattr(application.state.patient_service.audit, "append", failing_append)
+        # Lotto 4 / L3-BL-17: an unhandled failure is answered with the generic 500 envelope instead of propagating
+        # to the server (which logged SQL and values); the rollback and no-delivery guarantees below are unchanged.
+        response = reception.post(
+            f"/api/v2/patients/{fixture.patient_public_id}/portal-invitations",
+            headers={**ORIGIN, "X-CSRF-Token": context["csrf_token"]},
+            json={"reason_code": "ROLLBACK"},
+        )
+        assert response.status_code == 500 and response.json()["code"] == "INTERNAL_ERROR"
+        assert len(failing_calls) == 1  # the 500 comes from the injected audit failure, after the link was written
         monkeypatch.setattr(application.state.patient_service.audit, "append", original)
     assert delivery.deliveries == []
     with identity_database() as db:

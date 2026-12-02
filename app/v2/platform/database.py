@@ -35,6 +35,8 @@ def create_v2_engine(settings: Settings) -> Engine:
         settings.database_dsn(),
         pool_pre_ping=True,
         connect_args={"connect_timeout": 3},
+        # Lotto 4 / L3-BL-17: bound values (identifiers, clinical data, credentials) never appear in error text or logs.
+        hide_parameters=True,
     )
 
 

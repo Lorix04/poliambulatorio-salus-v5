@@ -19,7 +19,7 @@ from app.v2.organization.models import Organization, Patient
 from app.v2.patients.models import PatientAccountLink
 from app.v2.privacy.models import ConsentRecord, PrivacyNoticeVersion
 from app.v2.reports.models import Report, ReportVersion
-from app.v2.reports.service import released_report
+from app.v2.reports.service import RELEASED_VERSION_STATUSES, released_report
 from app.v2.shared.http import require_if_match
 
 
@@ -215,7 +215,13 @@ class PrivacyService:
                 .outerjoin(ReportVersion, ReportVersion.id == DocumentLink.report_version_id)
                 .outerjoin(Report, Report.id == ReportVersion.report_id)
                 .where(
-                    or_(DocumentLink.patient_id == patient.id, Report.patient_id == patient.id),
+                    or_(
+                        DocumentLink.patient_id == patient.id,
+                        # Lotto 4 / L3-BL-C1: only attachments of a released version (FINAL/AMENDED); a draft attachment,
+                        # also of a report invalidated before release, is not disclosed. Encounter-linked documents are
+                        # never shown to the Patient, so their accesses are not listed either (BY DESIGN).
+                        and_(Report.patient_id == patient.id, ReportVersion.status.in_(RELEASED_VERSION_STATUSES)),
+                    ),
                     DocumentLink.status == "ACTIVE",
                 )
             )

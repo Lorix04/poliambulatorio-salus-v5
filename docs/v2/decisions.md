@@ -1,5 +1,13 @@
 # Registro delle decisioni
 
+## Lotto 4 — 2026-11-30 (integrità del database, privacy, documenti, ripristino)
+
+[ADR-041](adr/ADR-041-database-integrity-privacy-document-security-lotto4.md):
+- privilegi minimi del ruolo runtime, con trigger sul catalogo RBAC (migrazione 0020, `search_path` fissato dalla 0021) e script dei privilegi dopo il restore;
+- un solo collegamento attivo per documento (0019); allegati di Encounter invalidati come quelli dei referti;
+- registro Patient senza allegati di versioni mai rilasciate; dinieghi di dossier ed Encounter auditati;
+- parametri SQL nascosti ed errori 500 senza traceback; nessun redirect dal `Host`, link di paginazione relativi.
+
 ## Lotto 3 — decisioni dell'utente (2026-11-29)
 
 - Correzioni SEC-03 e F-B mantenute; nessun ritorno al comportamento precedente.

@@ -36,6 +36,8 @@ Altri eventi realmente necessari ricevono un codice unico in questo catalogo pri
 
 List di summary amministrative non cliniche, health/readiness, metric scrape e lookup di sessione ordinario non richiedono evento per riga. Apertura Patient record sensibile, dossier, report body, document content ed export sono letture sensibili obbligatorie. Un denial è `ACCESS_DENIED` quando riguarda risorsa clinica, azione privilegiata o pattern sospetto, senza confermare l'esistenza della risorsa.
 
+Lotto 4 ([ADR-041](adr/ADR-041-database-integrity-privacy-document-security-lotto4.md)): le letture negate di dossier ed Encounter producono `ACCESS_DENIED`/`DENIED` con `permission_code=clinical.dossier.read`, `reason_code=OUT_OF_SCOPE` e il solo identificativo richiesto, in una transazione separata; il registro accessi del Patient non le mostra e non mostra gli accessi ad allegati di versioni mai rilasciate.
+
 ## Schema persistente minimale FASE 2
 
 La migration Identity crea esattamente il seguente contratto, senza PostgreSQL ENUM:

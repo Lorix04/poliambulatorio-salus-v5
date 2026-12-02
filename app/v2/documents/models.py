@@ -39,6 +39,8 @@ class DocumentLink(EntityBase):
         UniqueConstraint("document_id", "patient_id", name="uq_document_links_patient"),
         UniqueConstraint("document_id", "encounter_id", name="uq_document_links_encounter"),
         UniqueConstraint("document_id", "report_version_id", name="uq_document_links_report"),
+        # Lotto 4 / L2-BL-04 (migration 20261129_0019): one ACTIVE link per document.
+        Index("uq_document_links_one_active", "document_id", unique=True, postgresql_where=text("status = 'ACTIVE'")),
     )
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), nullable=False)
     patient_id: Mapped[int | None] = mapped_column(ForeignKey("patients_v2.id"))

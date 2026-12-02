@@ -319,6 +319,18 @@ propria invocazione. Il test operativo distrugge il target isolato dopo gli
 smoke read. Queste procedure non costituiscono PITR, HA o replica e non ne
 dichiarano l'implementazione.
 
+Lotto 4 ([ADR-041](adr/ADR-041-database-integrity-privacy-document-security-lotto4.md)): dump e restore usano
+`--no-privileges`, quindi il clone ripristinato non concede nulla al ruolo runtime e l'applicazione fallisce in modo
+chiuso. Dopo il restore verificato, il proprietario applica il modello canonico dei privilegi:
+
+```text
+SALUS_APPLY_RUNTIME_PRIVILEGES=1 python scripts/apply_runtime_privileges_v2.py \n  --target-database salus_restore_<suffix> --runtime-role <ruolo-runtime>
+```
+
+Lo script revoca tutto e concede esattamente `RUNTIME_TABLE_PRIVILEGES`, colonne di `audit_events` incluse. Non ricrea
+i default privileges: tabelle create in seguito restano senza privilegi runtime fino a una migrazione. La directory dei
+documenti deve essere privata (0700). Drill verificato nel progetto sacrificabile `salus-v5-destructive-l4`.
+
 ## Manutenzione
 
 Job idempotenti: session/token expiry, relationship expiry materialization, outbox, notification archive logico, document integrity e DB analyze. Nessun purge automatico di AuditEvent/Outbox/Notification o dati clinici è Core. Ogni job ha lock singola istanza o partitioning sicuro, timeout, retry e metriche. `seed.py` V1 non è un'operazione V2.

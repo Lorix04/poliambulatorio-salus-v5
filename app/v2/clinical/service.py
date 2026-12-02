@@ -36,6 +36,17 @@ from app.v2.organization.models import (
 from app.v2.shared.clock import Clock
 
 
+
+def _audit_denied_read(audit, db: DbSession, principal: Principal, target_type: str, public_id: UUID, request_id: str | None) -> None:
+    """Lotto 4 / L2-BL-03: a refused dossier or encounter read is audited (care-relationship-policy.md:55) in its own
+    transaction, with constant metadata and the requested identifier only: no clinical content, and the same 404 and
+    the same record whether the target exists elsewhere or not at all (no existence oracle)."""
+    with db.begin():
+        audit.append(db, event_code="ACCESS_DENIED", outcome="DENIED", actor_user_id=principal.user_id,
+                     actor_session_id=principal.session_id, active_role_code=principal.active_role_code,
+                     target_type=target_type, target_public_id=public_id, request_id=request_id,
+                     metadata={"permission_code": "clinical.dossier.read", "reason_code": "OUT_OF_SCOPE"})
+
 class EncounterService:
     def __init__(self, clock: Clock, audit: AuditWriter, appointments: AppointmentService, relationships: CareRelationshipService) -> None:
         self.clock = clock; self.audit = audit; self.appointments = appointments; self.relationships = relationships
@@ -122,6 +133,13 @@ class EncounterService:
         return list(db.scalars(statement.order_by(Encounter.created_at, Encounter.public_id).offset((page - 1) * page_size).limit(page_size))), total
 
     def read(self, db: DbSession, principal: Principal, public_id: UUID, *, request_id: str | None) -> Encounter:
+        try:
+            return self._read(db, principal, public_id, request_id=request_id)
+        except ResourceNotFoundError:
+            _audit_denied_read(self.audit, db, principal, "Encounter", public_id, request_id)
+            raise
+
+    def _read(self, db: DbSession, principal: Principal, public_id: UUID, *, request_id: str | None) -> Encounter:
         with db.begin():
             row = db.scalar(self._visible_statement(db, principal).where(Encounter.public_id == public_id))
             if row is None:
@@ -252,6 +270,13 @@ class ClinicalRecordService:
     def dossier(self, db: DbSession, principal: Principal, patient_public_id: UUID, *, request_id: str | None) -> dict[str, object]:
         if principal.organization_id is None or principal.active_role_code not in {"DOCTOR", "NURSE"}:
             raise ForbiddenError()
+        try:
+            return self._dossier(db, principal, patient_public_id, request_id=request_id)
+        except ResourceNotFoundError:
+            _audit_denied_read(self.audit, db, principal, "Patient", patient_public_id, request_id)
+            raise
+
+    def _dossier(self, db: DbSession, principal: Principal, patient_public_id: UUID, *, request_id: str | None) -> dict[str, object]:
         with db.begin():
             patient = db.scalar(select(Patient).where(Patient.public_id == patient_public_id, Patient.organization_id == principal.organization_id))
             capabilities = (

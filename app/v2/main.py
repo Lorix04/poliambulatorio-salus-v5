@@ -177,6 +177,8 @@ def create_app(
         version="2.0.0-core",
         lifespan=lifespan,
         responses=ERROR_RESPONSES,
+        # Lotto 4 / L3-BL-23: no automatic slash redirect (its Location was built from the client Host header).
+        redirect_slashes=False,
         docs_url=None if validated_settings.app_env is AppEnvironment.PRODUCTION_LIKE else "/docs",
         redoc_url=None if validated_settings.app_env is AppEnvironment.PRODUCTION_LIKE else "/redoc",
         openapi_url=None if validated_settings.app_env is AppEnvironment.PRODUCTION_LIKE else "/openapi.json",
@@ -242,7 +244,10 @@ def create_app(
         replace_request_id_header(request, request_id)
         try:
             response = await call_next(request)
-        except Exception:
+        except Exception as exc:
+            # Lotto 4 / L3-BL-17: answer the generic 500 here instead of re-raising to the ASGI server, which would log
+            # the full traceback (SQL text and any value PostgreSQL embeds in its message). Only the exception type is
+            # logged; the response carries the request id and the security headers like every other response.
             duration = perf_counter() - started
             route = _route_template(request)
             metrics_registry.observe_http(
@@ -252,8 +257,15 @@ def create_app(
                 logging.ERROR, "http_request", request_id=request_id,
                 method=request.method, route=route, status=500,
                 duration_ms=round(duration * 1000, 3), result="server_error",
+                error_category=type(exc).__name__,
             )
-            raise
+            response = JSONResponse(
+                status_code=500,
+                content={"code": "INTERNAL_ERROR", "message": "The request could not be completed", "details": {}},
+            )
+            response.headers["X-Request-ID"] = request_id
+            apply_security_headers(response.headers, validated_settings)
+            return response
         response.headers["X-Request-ID"] = request_id
         apply_security_headers(response.headers, validated_settings)
         duration = perf_counter() - started

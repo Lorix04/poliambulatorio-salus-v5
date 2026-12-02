@@ -26,7 +26,9 @@ def page_response(
     total: int,
 ) -> dict[str, object]:
     def url(target: int) -> str:
-        return str(request.url.include_query_params(page=target, page_size=page_size))
+        # Lotto 4 / L3-BL-23: relative link (path + query); never derived from the client Host header.
+        target_url = request.url.include_query_params(page=target, page_size=page_size)
+        return target_url.path + (f"?{target_url.query}" if target_url.query else "")
 
     return {
         "items": items,

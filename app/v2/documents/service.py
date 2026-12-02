@@ -83,12 +83,20 @@ class DocumentService:
         """Lotto 2 / MB-15: lock (FOR SHARE) the reports behind the document's ReportVersion links and tell whether one is
         ENTERED_IN_ERROR. A concurrent invalidation (FOR UPDATE on the report) waits for this transaction, so the
         decision and the bytes served belong to one consistent state."""
+        invalidated = False
+        # Lotto 4 / L2-BL-05: an attachment linked directly to an Encounter follows the same rule: the encounter is locked
+        # FOR SHARE, so a concurrent encounter invalidation (FOR UPDATE) waits. A document has exactly one target
+        # (ck_document_links_one_target + one ACTIVE link), so at most one of the two branches below takes a lock.
+        encounter_ids = [link.encounter_id for link in links if link.encounter_id]
+        if encounter_ids:
+            encounter_statuses = db.scalars(select(Encounter.status).where(Encounter.id.in_(encounter_ids)).order_by(Encounter.id).with_for_update(read=True))
+            invalidated = any(status == "ENTERED_IN_ERROR" for status in encounter_statuses)
         version_ids = [link.report_version_id for link in links if link.report_version_id]
-        if not version_ids:
-            return False
-        report_ids = select(ReportVersion.report_id).where(ReportVersion.id.in_(version_ids))
-        statuses = db.scalars(select(Report.status).where(Report.id.in_(report_ids)).order_by(Report.id).with_for_update(read=True))
-        return any(status == "ENTERED_IN_ERROR" for status in statuses)
+        if version_ids:
+            report_ids = select(ReportVersion.report_id).where(ReportVersion.id.in_(version_ids))
+            statuses = db.scalars(select(Report.status).where(Report.id.in_(report_ids)).order_by(Report.id).with_for_update(read=True))
+            invalidated = any(status == "ENTERED_IN_ERROR" for status in statuses) or invalidated
+        return invalidated
 
     def _download(self, db, principal, public_id, *, request_id=None, acknowledge_invalidated=False):
         if principal.active_role_code == "PATIENT":

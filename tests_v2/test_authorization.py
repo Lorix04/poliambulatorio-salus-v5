@@ -355,7 +355,10 @@ def test_reassignment_audit_failure_rolls_back_history_and_version(
         original_version = target.version
 
     class FailingAudit:
+        calls = 0
+
         def append(self, *_args, **_kwargs):
+            FailingAudit.calls += 1
             raise RuntimeError("synthetic audit failure")
 
     application = app(runtime_settings)
@@ -363,20 +366,23 @@ def test_reassignment_audit_failure_rolls_back_history_and_version(
         context = login(client, "admin@example.com").json()["data"]
         etag = client.get(f"/api/v2/admin/users/{target_public_id}").headers["etag"]
         application.state.identity_service.audit = FailingAudit()
-        with pytest.raises(RuntimeError, match="synthetic audit failure"):
-            client.post(
-                f"/api/v2/admin/users/{target_public_id}/roles",
-                headers={
-                    **ORIGIN,
-                    "X-CSRF-Token": context["csrf_token"],
-                    "If-Match": etag,
-                },
-                json={
-                    "role_code": "NURSE",
-                    "organization_public_id": str(organization_public_id),
-                    "reason_code": "ROLLBACK_TEST",
-                },
-            )
+        # Lotto 4 / L3-BL-17: an unhandled failure is answered with the generic 500 envelope instead of
+        # propagating to the server (which logged SQL and values); the rollback guarantees below are unchanged.
+        response = client.post(
+            f"/api/v2/admin/users/{target_public_id}/roles",
+            headers={
+                **ORIGIN,
+                "X-CSRF-Token": context["csrf_token"],
+                "If-Match": etag,
+            },
+            json={
+                "role_code": "NURSE",
+                "organization_public_id": str(organization_public_id),
+                "reason_code": "ROLLBACK_TEST",
+            },
+        )
+        assert response.status_code == 500 and response.json()["code"] == "INTERNAL_ERROR"
+        assert FailingAudit.calls == 1  # the 500 comes from the injected audit failure, after the writes were attempted
     with identity_database() as db:
         target = db.get(User, target_id)
         assignments = list(db.scalars(select(UserRole).where(UserRole.user_id == target_id)))

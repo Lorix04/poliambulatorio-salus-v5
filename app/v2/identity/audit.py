@@ -16,6 +16,16 @@ IDENTITY_AUDIT_CODES = frozenset(
     {
         "LOGIN_SUCCESS",
         "LOGIN_FAILED",
+        # C02 / ADR-042 D9: second factor lifecycle and verification
+        "MFA_CHALLENGE_STARTED",
+        "MFA_FACTOR_ENROLLED",
+        "MFA_FACTOR_REVOKED",
+        "MFA_CHALLENGE_SUCCEEDED",
+        "MFA_CHALLENGE_FAILED",
+        "MFA_RECOVERY_CODE_USED",
+        "MFA_RECOVERY_CODES_REGENERATED",
+        "MFA_FACTORS_RESET",
+        "LOGIN_VERIFIED_ALTERNATIVE",
         "AUTH_THROTTLE_ACTIVATED",
         "AUTH_THROTTLE_SUMMARY",
         "LOGOUT",

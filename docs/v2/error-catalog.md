@@ -28,7 +28,7 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 
 | Code | HTTP | Quando | Details consentiti / retry |
 |---|---:|---|---|
-| `UNAUTHENTICATED` | 401 | credenziali login non valide/non eleggibili o Session assente/invalida | body generico; non distingue unknown/wrong/LOCKED/SUSPENDED/DISABLED |
+| `UNAUTHENTICATED` | 401 | credenziali login non valide/non eleggibili o Session assente/invalida, compreso il token pendente ritirato dalla rotazione al completamento del secondo fattore (C02.1) | body generico; non distingue unknown/wrong/LOCKED/SUSPENDED/DISABLED |
 | `INVALID_CSRF` | 403 | token CSRF assente/non valido | nessun dettaglio; non retry automatico |
 | `INVALID_ORIGIN` | 403 | Origin/Referer/Fetch Metadata non ammesso o assente quando richiesto | nessun origin atteso nel body |
 | `FORBIDDEN` | 403 | capability nota negata o azione vietata su record già visibile | `required_capability` solo se non rivela risorsa |
@@ -45,8 +45,12 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `RESOURCE_ARCHIVED` | 409 | azione su entità archiviata | `resource_type`; nessun restore implicito |
 | `RESOURCE_CONFLICT` | 409 | vincolo unique/FK/check confligge con dati correnti | nessun nome constraint o dato esistente |
 | `SESSION_EXPIRED` | 401 | idle o absolute expiry raggiunta | nessun dettaglio temporale sensibile |
-| `SESSION_REVOKED` | 401 | Session revocata o token ruotato | risposta generica di nuova autenticazione |
+| `SESSION_REVOKED` | 401 | Session revocata | risposta generica di nuova autenticazione |
 | `INVALID_OR_EXPIRED_TOKEN` | 400 | invito/reset invalido/usato/scaduto | nessuna distinzione |
+| `MFA_REQUIRED` | 401 | sessione con sola password (CHALLENGE/ENROLLMENT) su un'API applicativa (C02, ADR-042 D4) | nessun dettaglio; il client torna al passo del secondo fattore |
+| `MFA_CODE_INVALID` | 401 | codice TOTP o di recupero non accettato, asserzione/registrazione WebAuthn non valida | nessun dettaglio; conta nel budget MFA (5 / 15 min, poi 429 e sessione pendente revocata) |
+| `MFA_LAST_FACTOR` | 409 | rimozione dell'unico fattore attivo di un account staff | nessun dettaglio; aggiungere prima un altro fattore |
+| `REAUTHENTICATION_REQUIRED` | 403 | modifica dei fattori o rigenerazione dei codici oltre 10 minuti dall'ultima autenticazione forte; C02.1: reset assistito del secondo fattore di un altro account (`POST /admin/users/{id}/mfa/reset`) con un'autenticazione forte dell'amministratore più vecchia di 10 minuti, verificato prima di cercare l'account | nessun dettaglio (né sull'account bersaglio); nuovo accesso (step-up), poi ritorno alla pagina di provenienza in allow-list |
 | `INVALID_REQUEST_ID` | 400 | correlation ID non conforme all'allowlist ASCII/limite 128 | nessun echo del valore rifiutato |
 | `METHOD_NOT_ALLOWED` | 405 | verbo HTTP non previsto dalla route | nessun dettaglio interno |
 | `QUALIFICATION_NOT_VALID` | 409 | practitioner/service/credential non valida | public service/practitioner solo a staff autorizzato |

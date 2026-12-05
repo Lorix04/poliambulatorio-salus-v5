@@ -13,7 +13,7 @@ from app.v2.identity.models import User
 from app.v2.main import create_app
 from app.v2.organization.models import Location, Organization, Patient
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, complete_mfa_for_tests, create_user
 from tests_v2.test_encounters import checked_in
 from tests_v2.test_organization import organization_fixture, scoped_user
 
@@ -30,11 +30,11 @@ def application(settings):
 
 
 def login(client: TestClient, email: str, context: str = "STAFF") -> dict:
-    response = client.post(
+    response = complete_mfa_for_tests(client, client.post(
         "/api/v2/auth/login",
         headers=ORIGIN,
         json={"email": email, "password": PASSWORD, "account_context": context},
-    )
+    ))
     assert response.status_code == 200, response.text
     return response.json()["data"]
 

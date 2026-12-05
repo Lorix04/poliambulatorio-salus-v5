@@ -27,6 +27,9 @@ from app.v2.platform.safety import (
 SAFE_URL = "postgresql+psycopg://owner:test-secret@localhost:5433/salus_test_ci"
 AUDIT_HMAC_KEY = "11" * 32
 THROTTLE_HMAC_KEY = "22" * 32
+# C02 / ADR-042: production_like requires a dedicated MFA key (fail-closed); the no-key fallback outside production_like
+# is covered by tests_v2/test_c02_mfa_crypto.py.
+MFA_KEY = "33" * 32
 
 
 def make_settings(**overrides: str | None) -> Settings:
@@ -37,6 +40,7 @@ def make_settings(**overrides: str | None) -> Settings:
         "SALUS_TEST_DATABASE": "1",
         "AUDIT_IP_HMAC_KEY": AUDIT_HMAC_KEY,
         "AUTH_THROTTLE_HMAC_KEY": THROTTLE_HMAC_KEY,
+        "MFA_ENCRYPTION_KEY": MFA_KEY,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)
@@ -196,6 +200,7 @@ def test_production_like_ignores_dotenv(
         "DATABASE_URL",
         "postgresql+psycopg://x:x@localhost/salus_production_like",
     )
+    monkeypatch.setenv("MFA_ENCRYPTION_KEY", MFA_KEY)
     assert load_settings(dotenv).sqlalchemy_url().database == "salus_production_like"
 
 

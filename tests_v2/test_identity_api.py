@@ -12,7 +12,7 @@ from app.v2.identity.security import digest_secret
 from app.v2.main import create_app
 from app.v2.platform.config import Settings
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, complete_mfa_for_tests, create_user
 
 
 AUDIT_HMAC_KEY = "11" * 32
@@ -42,11 +42,11 @@ def login(client: TestClient, email="mario.rossi@example.com", password=PASSWORD
             if "patient" in lowered or email == "mario.rossi@example.com"
             else "STAFF"
         )
-    return client.post(
+    return complete_mfa_for_tests(client, client.post(
         "/api/v2/auth/login",
         headers=ORIGIN,
         json={"email": email, "password": password, "account_context": context, **extra},
-    )
+    ))
 
 
 def test_single_role_login_restore_logout_and_audit(
@@ -246,6 +246,7 @@ def test_cookie_matrix_is_deterministic(environment, name, secure) -> None:
         DATABASE_URL="postgresql+psycopg://x:y@localhost/salus_dev",
         AUDIT_IP_HMAC_KEY=AUDIT_HMAC_KEY,
         AUTH_THROTTLE_HMAC_KEY=THROTTLE_HMAC_KEY,
+        MFA_ENCRYPTION_KEY="33" * 32,  # C02: required for production_like
     )
     response = Response()
     _set_session_cookie(response, settings, "opaque")

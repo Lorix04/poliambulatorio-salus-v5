@@ -25,7 +25,7 @@ def settings(environment, database, acknowledgement=None):
         _env_file=None, APP_ENV=environment,
         DATABASE_URL=f"postgresql+psycopg://u:p@localhost:5432/{database}",
         SALUS_TEST_DATABASE=acknowledgement,
-        AUDIT_IP_HMAC_KEY=KEY_A, AUTH_THROTTLE_HMAC_KEY=KEY_B,
+        AUDIT_IP_HMAC_KEY=KEY_A, AUTH_THROTTLE_HMAC_KEY=KEY_B, MFA_ENCRYPTION_KEY="33" * 32,
     )
 
 

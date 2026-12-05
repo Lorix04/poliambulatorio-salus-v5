@@ -114,6 +114,7 @@ function accountMenu(session, logout, { signal, showHeaderRole = true, compactHe
     ),
     h("div", { className: "account-menu__actions" },
       profileHref ? h("a", { className: "account-menu__action", href: profileHref, "data-route": true }, icon("user-round"), h("span", { text: "Il mio profilo" })) : null,
+      h("a", { className: "account-menu__action", href: "/app/account/security", "data-route": true, onClick: () => close() }, icon("shield-check"), h("span", { text: "Sicurezza account" })),
       h("button", { className: "account-menu__action", type: "button", onClick: () => { close(); logout(); } }, icon("log-out"), h("span", { text: "Esci" }))
     )
   );

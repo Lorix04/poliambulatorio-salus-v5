@@ -1,6 +1,8 @@
 import { alertBox, brand, h, setBusy, validationSummary } from "./components.mjs";
 import { icon } from "./icons.mjs";
 import { landingPath } from "./router.mjs";
+import { authErrorMessage, sessionNotice } from "./auth-errors.mjs";
+import { consumeReturnPath } from "./mfa-pages.mjs";
 
 export const LOGIN_CONTEXTS = Object.freeze({
   "/patient/login": ["PATIENT", "Portale Paziente", "Accedi", "Inserisci le tue credenziali per accedere al portale Salus."],
@@ -12,7 +14,7 @@ const ACCOUNT_CONTEXT = { patient: "PATIENT", staff: "STAFF", administration: "A
 
 function authBrandLockup(context) {
   const node = h("div", { className: "auth-card__brand" }, brand());
-  if (context === "administration") node.append(h("span", { className: "auth-card__brand-subtitle", text: "Administration" }));
+  if (context === "administration") node.append(h("span", { className: "auth-card__brand-subtitle", text: "Amministrazione" }));
   return node;
 }
 
@@ -23,6 +25,15 @@ function authCard(eyebrow, title, intro, { context = "patient", showBrand = fals
   return node;
 }
 function messageArea() { return h("div", { className: "auth-status", "aria-live": "polite", "aria-atomic": "true" }); }
+// C02: the error is announced and receives focus, so keyboard and screen-reader users land on what went wrong.
+function showFailure(status, message, ...extra) {
+  const alert = alertBox(message, "danger");
+  alert.setAttribute("tabindex", "-1");
+  alert.removeAttribute("role");          // announced once, by the focus move (no live region or alert role on top)
+  status.setAttribute("aria-live", "off");
+  status.replaceChildren(alert, ...extra.filter(Boolean));
+  alert.focus();
+}
 
 function authField({ label, id, name, type = "text", autocomplete, required = false, minlength, maxlength, placeholder = "", hint = "", iconName, readOnly = false }) {
   const hintId = hint ? `${id}-hint` : null;
@@ -56,8 +67,17 @@ function passwordRulesPanel(input) {
   const ruleIds = rules.map((_, index) => `${id}-${index + 1}`);
   const described = [input.getAttribute("aria-describedby"), ...ruleIds].filter(Boolean).join(" ");
   input.setAttribute("aria-describedby", described);
+  // C02: the length rule reflects what is typed (the only enforced rule); the other two are guidance, not checks.
+  const state = h("span", { className: "sr-only", text: ": non ancora soddisfatto" });
+  const lengthRule = h("p", { className: "auth-password-rule", dataset: { met: "false" } }, icon("circle"), h("span", { id: ruleIds[0] }, rules[0], state));
+  input.addEventListener("input", () => {
+    const met = [...input.value].length >= 15;
+    lengthRule.dataset.met = String(met);
+    lengthRule.firstChild.replaceWith(icon(met ? "circle-check-big" : "circle"));
+    state.textContent = met ? ": soddisfatto" : ": non ancora soddisfatto";
+  });
   return h("div", { id, className: "auth-password-rules auth-password-rules--inline", role: "group", "aria-label": "Requisiti password" },
-    ...rules.map((text, index) => h("p", {}, icon("circle-check-big"), h("span", { id: ruleIds[index], text }))),
+    lengthRule, ...rules.slice(1).map((text, index) => h("p", {}, icon("info"), h("span", { id: ruleIds[index + 1], text }))),
   );
 }
 
@@ -81,22 +101,21 @@ export function loginPage({ path, identity, navigate }) {
   const buttonLabel = context === "administration" ? "Accedi all’amministrazione" : "Accedi";
   const submit = h("button", { className: "button button--block auth-submit", type: "submit" }, h("span", { text: buttonLabel }), icon("arrow-right"));
   const form = h("form", { method: "post", novalidate: true, className: "auth-form" }, email.field, password.field);
-  if (context === "patient") {
-    const showPassword = h("label", { className: "checkbox auth-show-password" }, h("input", { type: "checkbox", name: "show_password" }), h("span", { text: "Mostra password" }));
-    const visibilityCheckbox = showPassword.querySelector("input");
-    visibilityCheckbox.addEventListener("change", () => password.setVisibility(visibilityCheckbox.checked));
-    password.toggle.addEventListener("click", () => { visibilityCheckbox.checked = password.input.type === "text"; });
-    form.append(showPassword);
-  }
   form.append(submit);
+  const notice = sessionNotice.take();
+  if (notice) status.append(alertBox(...notice));
   form.onsubmit = async (event) => {
     event.preventDefault(); form.querySelector(".error-summary")?.remove(); status.replaceChildren(); if (validationSummary(form)) return;
     setBusy(submit, true, "Accesso in corso…");
     try {
       const session = await identity.login(email.input.value, password.input.value, accountContext);
-      navigate(landingPath(session), { replace: true });
+      // a pending session goes to its second-factor step (which honours the return path); a full one may return now
+      const pending = session?.mfa_state && session.mfa_state !== "SATISFIED";
+      navigate(pending ? landingPath(session) : consumeReturnPath() || landingPath(session), { replace: true });
     } catch (error) {
-      status.append(alertBox(error.status === 429 ? "Troppi tentativi. Attendi prima di riprovare." : "Credenziali non valide o accesso non consentito per questa area.", "danger"));
+      // C02: a blocked password login offers the verified path (password + second factor), never a bypass.
+      const verified = error?.status === 429 ? h("a", { className: "button button--secondary button--block auth-verified-link", href: `${CONTEXT_PATH[context]}/login/verified`, "data-route": true }, icon("shield-check"), h("span", { text: "Accedi con verifica rafforzata" })) : null;
+      showFailure(status, authErrorMessage(error, "login"), verified);
     } finally { setBusy(submit, false); }
   };
   const links = h("div", { className: "auth-links" }, h("a", { href: `${CONTEXT_PATH[context]}/recovery`, "data-route": true, text: "Password dimenticata?" }));
@@ -180,6 +199,13 @@ export function accountActionPage({ route, identity }) {
     token = authField({ label: route.name === "activate" ? "Codice di attivazione" : "Codice ricevuto", id: "action-token", name: "token", autocomplete: "off", required: true, placeholder: "Codice di sicurezza", iconName: "key-round" });
     token.field.classList.add("auth-token-field");
     form.append(token.field);
+    try {
+      const fromLink = new URL(window.location.href).searchParams.get("token");
+      if (fromLink) {
+        token.input.value = fromLink;
+        window.history.replaceState(window.history.state, "", window.location.pathname);  // the code never stays in history
+      }
+    } catch { /* manual entry stays available */ }
   }
   if (route.name === "recovery") {
     email = authField({ label: "E-mail", id: "action-email", name: "email", type: "email", autocomplete: "email", required: true, placeholder: "nome.cognome@example.it", iconName: "mail" });
@@ -232,13 +258,7 @@ export function accountActionPage({ route, identity }) {
         form.hidden = true;
       }
     } catch (error) {
-      if (route.name === "recovery") {
-        status.append(alertBox(error?.status === 429
-          ? "Troppi tentativi. Attendi prima di riprovare."
-          : "Non è stato possibile inviare le istruzioni. Riprova più tardi.", "danger"));
-      } else {
-        status.append(alertBox("Non è stato possibile completare l’operazione. Controlla i dati o richiedi un nuovo codice.", "danger"));
-      }
+      showFailure(status, authErrorMessage(error, route.name === "recovery" ? "recover" : route.name));
     } finally {
       if (route.name === "recovery" || !form.hidden) setBusy(submit, false);
     }

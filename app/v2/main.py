@@ -40,6 +40,10 @@ from app.v2.notifications.api import router as notifications_router
 from app.v2.notifications.outbox import ProductOutbox
 from app.v2.notifications.service import NotificationService
 from app.v2.identity.api import router as identity_router
+from app.v2.identity.alternative_login import AlternativeLoginService
+from app.v2.identity.mfa import MfaService
+from app.v2.identity.mfa_api import router as mfa_router
+from app.v2.identity.mfa_crypto import mfa_keys
 from app.v2.identity.delivery import (
     IdentityDelivery,
     InMemoryIdentityDelivery,
@@ -131,6 +135,16 @@ def create_app(
         audit_ip_hmac_key=validated_settings.audit_ip_hmac_key_bytes(),
         auth_throttle_hmac_key=validated_settings.auth_throttle_hmac_key_bytes(),
     )
+    mfa_service = MfaService(
+        clock=active_clock,
+        audit=identity_service.audit,
+        keys=mfa_keys(validated_settings),
+        auth_throttle_hmac_key=validated_settings.auth_throttle_hmac_key_bytes(),
+        webauthn=validated_settings.webauthn_relying_party(),
+    )
+    if not mfa_service.keys.dedicated:
+        # ADR-042 D2: outside production_like a derived key is tolerated, but it is reported at every startup.
+        operational_logger.emit(logging.WARNING, "mfa_encryption_key", result="derived_fallback_key")
     authorization_service = AuthorizationService(identity_service.audit, active_clock)
     scheduling_locks = SchedulingLockManager()
     organization_service = OrganizationService(
@@ -189,6 +203,8 @@ def create_app(
     application.state.clock = active_clock
     application.state.identity_delivery = identity_delivery
     application.state.identity_service = identity_service
+    application.state.mfa_service = mfa_service
+    application.state.alternative_login = AlternativeLoginService(identity=identity_service, mfa=mfa_service)
     application.state.authorization_service = authorization_service
     application.state.organization_service = organization_service
     application.state.scheduling_service = scheduling_service
@@ -356,6 +372,7 @@ def create_app(
     application.include_router(observability_router)
     application.include_router(api_router)
     application.include_router(identity_router)
+    application.include_router(mfa_router)
     application.include_router(authorization_router)
     application.include_router(patients_router)
     application.include_router(organization_router)

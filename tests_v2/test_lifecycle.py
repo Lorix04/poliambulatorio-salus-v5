@@ -28,6 +28,7 @@ from app.v2.shared.clock import FrozenClock
 from tests_v2.identity_support import AUDIT_HMAC_KEY, NOW, PASSWORD
 from tests_v2.scheduling_support import build_scheduling_fixture
 from tests_v2.test_appointments import first_slot
+from tests_v2.identity_support import complete_mfa_for_tests
 
 
 def services():
@@ -249,11 +250,11 @@ def test_lifecycle_http_requires_if_match_and_uses_governance_permission(identit
         identity_delivery=InMemoryIdentityDelivery(),
     )
     with TestClient(app) as client:
-        login = client.post(
+        login = complete_mfa_for_tests(client, client.post(
             "/api/v2/auth/login",
             headers={"Origin": "http://testserver"},
             json={"email": "health_manager.scheduling@example.com", "password": PASSWORD, "account_context": "STAFF"},
-        )
+        ))
         assert login.status_code == 200
         csrf = login.json()["data"]["csrf_token"]
         headers = {"Origin": "http://testserver", "X-CSRF-Token": csrf}

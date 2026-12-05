@@ -441,3 +441,101 @@
 }
 
 .auth-card--action .auth-control__action--labeled { min-height: 44px; }
+
+/*
+ * C02 — second-factor steps, verified login and account security (ADR-040, ADR-042).
+ * Same Salus authentication language (card on the botanical stage); tokens only, 44px targets, no fixed heights.
+ */
+.auth-control__action { min-width: var(--touch-target); min-height: var(--touch-target); }
+.auth-control input:focus-visible { outline: var(--focus-width) solid var(--salus-focus); outline-offset: 1px; }
+.auth-status .alert:focus { outline: var(--focus-width) solid var(--salus-focus); outline-offset: var(--focus-offset); }
+.auth-verified-link { margin-top: var(--space-3); }
+.auth-password-rule[data-met="true"] { color: var(--salus-success-text); font-weight: var(--font-weight-semibold); }
+.auth-password-rule .icon { color: var(--salus-text-secondary); }
+.auth-password-rule[data-met="true"] .icon { color: var(--salus-success); }
+
+.auth-shell--mfa { height: auto; min-height: 100vh; min-height: 100dvh; overflow: visible; }
+.auth-shell--mfa .auth-stage {
+  grid-template-columns: minmax(0, 1fr); overflow: visible; background-color: var(--salus-canvas);
+  background-repeat: no-repeat; background-image: url("/assets/illustrations/auth-botanical-leaves.png"), url("/assets/illustrations/auth-organic-background.png");
+  background-position: left bottom, right bottom; background-size: 13rem 25rem, 32rem 23rem;
+}
+.auth-shell--mfa .auth-main { grid-column: 1 / -1; padding: var(--space-5) max(var(--space-4), calc((100vw - 40rem) / 2)); }
+.auth-shell--mfa .auth-artwork--actions { position: absolute; z-index: 0; inset: 0; pointer-events: none; }
+.auth-card--mfa { width: min(40rem, 100%); }
+.auth-card--mfa .auth-submit { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-3); }
+.mfa-body { display: grid; gap: var(--space-4); }
+.mfa-methods { display: grid; gap: var(--space-3); }
+.mfa-method {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-4); width: 100%;
+  min-height: 4.5rem; padding: var(--space-4); border: 1px solid var(--salus-border); border-radius: var(--radius-md);
+  background: var(--salus-surface); color: var(--salus-text); text-align: left; cursor: pointer;
+}
+.mfa-method:hover { border-color: var(--salus-primary); background: var(--salus-primary-surface); }
+.mfa-method:focus-visible, .mfa-link-button:focus-visible { outline: var(--focus-width) solid var(--salus-focus); outline-offset: var(--focus-offset); }
+.mfa-method strong { display: block; color: var(--salus-heading); }
+.mfa-method > span:nth-child(2) > span { display: block; color: var(--salus-text-secondary); font-size: var(--font-size-body-sm); }
+.mfa-method__icon { display: grid; width: 2.75rem; height: 2.75rem; place-items: center; border-radius: 50%; background: var(--salus-primary-surface); color: var(--salus-primary); }
+.mfa-note { margin: 0; color: var(--salus-text-secondary); font-size: var(--font-size-body-sm); }
+.mfa-panel { display: grid; gap: var(--space-4); }
+.mfa-panel h2, .mfa-recovery h2 { margin: 0; font-size: var(--font-size-title-sm); }
+.mfa-steps { display: grid; gap: var(--space-2); margin: 0; padding-left: 1.25rem; color: var(--salus-text); }
+.mfa-qr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding: var(--space-4); border: 1px solid var(--salus-border); border-radius: var(--radius-md); background: var(--salus-surface); }
+.mfa-qr img { width: 11.25rem; max-width: 100%; height: auto; aspect-ratio: 1; flex: none; image-rendering: pixelated; }
+.mfa-secret { display: grid; gap: var(--space-2); min-width: 0; }
+.mfa-secret span { color: var(--salus-text-secondary); font-size: var(--font-size-body-sm); }
+.mfa-secret code { overflow-wrap: anywhere; font-size: var(--font-size-body-lg); letter-spacing: .06em; }
+.mfa-code-field input { letter-spacing: .14em; font-variant-numeric: tabular-nums; }
+.mfa-link-button { min-height: var(--touch-target); border: 0; background: transparent; padding: 0; color: var(--salus-primary); font-weight: var(--font-weight-semibold); text-align: left; cursor: pointer; }
+.mfa-exit { margin-top: var(--space-4); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-3); }
+.mfa-recovery { display: grid; gap: var(--space-4); }
+.mfa-recovery:focus { outline: none; }
+.mfa-recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); margin: 0; padding: var(--space-4) var(--space-4) var(--space-4) 2.25rem; border: 1px dashed var(--salus-dashed-border); border-radius: var(--radius-md); background: var(--salus-canvas); }
+.mfa-recovery-codes code { font-size: var(--font-size-body-lg); letter-spacing: .05em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mfa-terminal { display: grid; gap: var(--space-3); }
+.mfa-link-button + .auth-form { margin-top: var(--space-3); }
+.mfa-recovery-actions, .account-security__actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.mfa-recovery-actions .button, .account-security__actions .button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch-target); }
+.mfa-recovery-note:empty { display: none; }
+.mfa-recovery-ack { display: flex; align-items: center; gap: var(--space-3); min-height: var(--touch-target); font-weight: var(--font-weight-semibold); }
+.mfa-choices { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: 0; border: 0; }
+.mfa-choices legend { margin-bottom: var(--space-2); font-weight: var(--font-weight-bold); }
+.mfa-choice { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch-target); }
+.mfa-choice input { flex: none; width: 1.25rem; height: 1.25rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--salus-primary); }
+.auth-card--administration .auth-card__brand { flex-wrap: wrap; }
+.auth-card--administration .auth-card__brand-subtitle { flex-basis: 100%; margin: 0; text-align: center; }
+
+.account-security { display: grid; gap: var(--space-5); max-width: 56rem; }
+.account-security__head h1 { margin-bottom: var(--space-2); }
+.account-security__body, .account-security__workspace { display: grid; gap: var(--space-4); }
+.account-security__workspace:empty { display: none; }
+.account-security__workspace > .mfa-panel, .account-security__workspace > .mfa-recovery, .account-security__workspace > .mfa-reauth {
+  padding: var(--space-5); border: 1px solid var(--salus-border); border-radius: var(--radius-lg); background: var(--salus-surface); box-shadow: var(--shadow-card);
+}
+.account-security__card { display: grid; gap: var(--space-4); padding: var(--space-5); border: 1px solid var(--salus-border); border-radius: var(--radius-lg); background: var(--salus-surface); box-shadow: var(--shadow-card); }
+.account-security__card h2 { margin: 0; font-size: var(--font-size-title-sm); }
+.account-security__status { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-4); }
+.account-security__status p { margin: var(--space-1) 0 0; color: var(--salus-text-secondary); }
+.mfa-state { display: grid; width: 3rem; height: 3rem; place-items: center; border-radius: 50%; background: var(--salus-warning-surface); color: var(--salus-warning-text); }
+.mfa-state--on { background: var(--salus-success-surface); color: var(--salus-success-text); }
+.mfa-factor-list { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.mfa-factor { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-4); padding: var(--space-4); border: 1px solid var(--salus-border); border-radius: var(--radius-md); }
+.mfa-factor__copy { display: grid; gap: var(--space-1); min-width: 0; }
+.mfa-factor__copy span { color: var(--salus-text-secondary); font-size: var(--font-size-body-sm); overflow-wrap: anywhere; }
+.mfa-factor .button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch-target); }
+.mfa-reauth { display: grid; gap: var(--space-3); justify-items: start; }
+.mfa-reauth .button { display: inline-flex; align-items: center; gap: var(--space-2); }
+.admin-mfa-reset { display: grid; gap: var(--space-3); justify-items: start; margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--salus-border); }
+.admin-mfa-reset h3, .admin-mfa-reset p { margin: 0; }
+
+@media (max-width: 47.99rem) {
+  /* C02 (before observation): the recovery card no longer floats in mid-page on phones */
+  .auth-shell--recovery .auth-main { place-items: start center; align-content: start; }
+  .auth-shell--mfa .auth-stage { background-image: none; }
+  .auth-shell--mfa .auth-main { padding: var(--space-4); }
+  .mfa-recovery-codes { grid-template-columns: minmax(0, 1fr); }
+  .mfa-qr { justify-content: center; }
+  .mfa-factor { grid-template-columns: auto minmax(0, 1fr); }
+  .mfa-factor .button { grid-column: 1 / -1; justify-content: center; }
+  .account-security__card, .account-security__workspace > * { padding: var(--space-4); }
+}

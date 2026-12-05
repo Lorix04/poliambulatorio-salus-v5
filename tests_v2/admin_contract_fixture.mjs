@@ -10,14 +10,19 @@ export async function setupAdmin() {
   const api={
     listAdminRoles:async()=>wrap(roles),
     listAdminUsers:async query=>{contract.calls.push({method:'users',query});const found=users.filter(u=>(!query.q||(u.display_name+' '+u.email).toLowerCase().includes(query.q.toLowerCase()))&&(!query.status||u.status===query.status)&&(!query.role_code||u.assignment.role_code===query.role_code));const size=Number(query.page_size),page=Number(query.page);return {payload:{items:found.slice((page-1)*size,page*size),page,page_size:size,total:found.length,links:{next:page*size<found.length?'next':null,prev:page>1?'prev':null}}};},
-    getAdminUser:async id=>({payload:{data:users.find(u=>u.public_id===id)},headers:new Headers({'ETag':'"qa-user"'})}),
+    // C02.1 review R4: contract.failGetAdminUser=true makes the next detail read fail once, like a transient outage.
+    getAdminUser:async id=>{if(contract.failGetAdminUser){contract.failGetAdminUser=false;throw Object.assign(Error('unavailable'),{status:503,code:'SERVICE_UNAVAILABLE'});}return {payload:{data:users.find(u=>u.public_id===id)},headers:new Headers({'ETag':'"qa-user"'})};},
     listAdminUserSessions:async()=>wrap([{public_id:'session1',last_seen_at:'2026-11-08T10:30:00Z',idle_expires_at:'2026-11-08T11:30:00Z',absolute_expires_at:'2026-11-09T10:30:00Z'}]),
     getProvisioningOptions:async()=>options,
     provisionStaffAccount:values=>{contract.calls.push({method:'provision',values});return new Promise((resolve,reject)=>{contract.resolve=()=>resolve({public_id:'created-qa',delivery_succeeded:true});contract.reject=(status=409)=>reject({status});});},
     changeAdminUserStatus:async()=>{throw Error('Unexpected mutative action in component test');},
-    revokeAdminUserSessions:async()=>{throw Error('Unexpected session revocation');}
+    revokeAdminUserSessions:async()=>{throw Error('Unexpected session revocation');},
+    // C02.1: assisted MFA reset; contract.mfaReset='reauth' answers like a stale administrator session (403).
+    resetAdminUserMfa:async(id,body)=>{contract.calls.push({method:'mfaReset',id,body});if(contract.mfaReset==='reauth')throw Object.assign(Error('stale'),{status:403,code:'REAUTHENTICATION_REQUIRED'});}
   };
+  contract.api=api;
   const session={active_role:{role_code:'SYSADMIN',role_display_name:'Amministratore',user_role_public_id:'qa-role'},principal:{display_name:'QA Administrator',email:'qa@demo.example.com'},account_context:'ADMINISTRATION',capabilities:['identity.user.read','identity.user.manage','identity.role.read','identity.session.manage']};
+  contract.session=session;
   contract.mount=name=>{
     const content=name==='users'?admin.administrationUsers({api}):name==='detail'?admin.administrationUserDetail({api,id:'u1'}):admin.administrationNewAccount({api,navigate:()=>{}});
     document.querySelector('#app').replaceChildren(shells.administrationShell({session,store:{hasCapability:cap=>session.capabilities.includes(cap)},api,path:'/administration/users'+(name==='users'?'':name==='detail'?'/u1':'/new'),logout:()=>{},content}));

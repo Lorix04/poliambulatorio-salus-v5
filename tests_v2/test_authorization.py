@@ -14,7 +14,7 @@ from app.v2.identity.models import AuditEvent, Permission, Role, RolePermission,
 from app.v2.main import create_app
 from app.v2.organization.models import Organization
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, complete_mfa_for_tests, create_user
 
 
 ORIGIN = {"Origin": "http://testserver"}
@@ -39,7 +39,7 @@ def login(client: TestClient, email: str):
         else "PATIENT"
     )
     payload = {"email": email, "password": PASSWORD, "account_context": context}
-    return client.post("/api/v2/auth/login", headers=ORIGIN, json=payload)
+    return complete_mfa_for_tests(client, client.post("/api/v2/auth/login", headers=ORIGIN, json=payload))
 
 
 def test_permission_catalog_is_deterministic_and_sysadmin_has_no_clinical_access(

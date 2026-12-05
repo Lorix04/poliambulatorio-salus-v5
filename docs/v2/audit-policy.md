@@ -38,6 +38,12 @@ List di summary amministrative non cliniche, health/readiness, metric scrape e l
 
 Lotto 4 ([ADR-041](adr/ADR-041-database-integrity-privacy-document-security-lotto4.md)): le letture negate di dossier ed Encounter producono `ACCESS_DENIED`/`DENIED` con `permission_code=clinical.dossier.read`, `reason_code=OUT_OF_SCOPE` e il solo identificativo richiesto, in una transazione separata; il registro accessi del Patient non le mostra e non mostra gli accessi ad allegati di versioni mai rilasciate.
 
+C02.1 ([ADR-042](adr/ADR-042-mfa-account-security-c02.md) «C02.1 — E1»): un reset assistito del secondo fattore rifiutato (`POST /admin/users/{id}/mfa/reset`) produce `ACCESS_DENIED`/`DENIED`:
+- `permission_code=identity.user.manage` e il solo identificativo richiesto;
+- `reason_code` vale `REAUTHENTICATION_REQUIRED` (autenticazione forte dell'amministratore più vecchia di 10 minuti), `SELF_RESET` (proprio account) oppure `OUT_OF_SCOPE`;
+- `OUT_OF_SCOPE` copre sia il bersaglio inesistente sia quello fuori perimetro, con lo stesso record;
+- il record è scritto in una transazione separata.
+
 ## Schema persistente minimale FASE 2
 
 La migration Identity crea esattamente il seguente contratto, senza PostgreSQL ENUM:
@@ -64,6 +70,10 @@ La migration Identity crea esattamente il seguente contratto, senza PostgreSQL E
 Nullability applicativa minima:
 
 - `LOGIN_FAILED` anonimo ammette actor User null e richiede Session null; `failure_category` vale `INVALID_CREDENTIALS` per ogni failure elaborata;
+- C02.1: nel percorso alternativo, variante codice, `LOGIN_FAILED` porta il motivo interno:
+  - `ALT_CODE` se il codice è errato;
+  - `ALT_CODE_FACTOR_ACCEPTED` se il codice (TOTP o di recupero) era valido ma è fallito un controllo successivo (password, e-mail, ruolo, contesto). È il segnale che qualcuno possiede il fattore ma non la password.
+  - La risposta al client è identica nei due casi;
 - `AUTH_THROTTLE_ACTIVATED` (`DENIED`) registra l'attivazione del throttle sulla richiesta che raggiunge la soglia; `AUTH_THROTTLE_SUMMARY` (`DENIED`) riepiloga le richieste già bloccate quando la finestra si chiude (numero, prima/ultima occorrenza, finestra, `bucket_ref`, `blocking_layer`, motivazione). Le singole richieste bloccate non sono auditate una per una (ADR-039 §2). I rifiuti del limite nginx sono righe JSON senza indirizzi nel log operativo del frontend, non eventi di audit;
 - `LOGIN_SUCCESS` richiede actor User e Session; la stessa regola per `ROLE_CONTEXT_CHANGED` riguarda solo gli eventi HISTORICAL RC1;
 - `LOGOUT` richiede actor User e può riferire la Session che viene revocata.
@@ -85,3 +95,23 @@ Auditor con `audit.read` legge metadata secondo scope e non corpo clinico. SysAd
 ## Test
 
 FASE 2 verifica rollback della mutation Identity quando l'insert audit fallisce, catalogo Identity, actor nullable, forbidden-key scan e privilegi INSERT senza UPDATE/DELETE/TRUNCATE. FASE 12 aggiunge denial masking, lettura report/documento, pagination/ordering, concurrent command, query senza recursion, export hash e assenza di Outbox per audit.
+
+## C02 — eventi del secondo fattore (ADR-042 D9)
+
+| Codice | Esito | Quando | Metadati |
+|---|---|---|---|
+| `MFA_CHALLENGE_STARTED` | SUCCESS | password corretta su un account con secondo fattore: sessione pendente creata | `reason_code` (CHALLENGE/ENROLLMENT) |
+| `MFA_FACTOR_ENROLLED` | SUCCESS | fattore TOTP o passkey attivato | `reason_code` (TOTP/WEBAUTHN), `session_count` (altre sessioni chiuse) |
+| `MFA_FACTOR_REVOKED` | SUCCESS | fattore rimosso dal titolare | `reason_code`, `session_count` |
+| `MFA_CHALLENGE_SUCCEEDED` | SUCCESS | secondo fattore verificato su sessione CHALLENGE | `reason_code` (metodo) |
+| `MFA_CHALLENGE_FAILED` | FAILURE | codice o asserzione non validi | `reason_code` (metodo) |
+| `MFA_RECOVERY_CODE_USED` | SUCCESS | codice di recupero consumato; nel percorso alternativo solo ad accesso riuscito (C02.1) | — |
+| `MFA_RECOVERY_CODES_REGENERATED` | SUCCESS | nuovi codici generati (i precedenti invalidati) | — |
+| `MFA_FACTORS_RESET` | SUCCESS | recupero assistito di un amministratore (C02.1: dopo step-up recente e attestazione della verifica d'identità fuori banda) | `reason_code` (DEVICE_LOST/FACTOR_COMPROMISED), `session_count`, `role_code` del bersaglio (C02.1: distingue il reset di un account privilegiato, es. un altro SYSADMIN) |
+| `LOGIN_VERIFIED_ALTERNATIVE` | SUCCESS | accesso con password + fattore forte durante il blocco (ADR-042 D6) | `reason_code` (metodo) |
+
+- `LOGIN_SUCCESS` è scritto solo ad autenticazione completa (dopo il secondo fattore quando richiesto).
+- `AUTH_THROTTLE_ACTIVATED` usa `blocking_layer` = `MFA`, `ALTERNATIVE` o `RECOVERY` per i nuovi budget. Le richieste rifiutate da un budget MFA già esaurito sono aggregate nel bucket (`blocked_count`), non auditate una per una.
+- `SESSION_REVOKED` riceve due nuovi `reason_code`:
+  - `NEW_LOGIN`: un nuovo login chiude la sessione presentata (F9);
+  - `STATUS_CHANGE`: cambio di stato amministrativo (F8).

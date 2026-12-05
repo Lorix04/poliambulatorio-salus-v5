@@ -158,3 +158,35 @@ Session, inserisce `LOGOUT`, committa e cancella il cookie.
 HISTORICAL RC1: login multi-role, `eligible_roles`, `ROLE_SELECTION_REQUIRED`,
 `/auth/context` e producer `ROLE_CONTEXT_CHANGED`. Sono assenti dal runtime F30;
 gli eventi storici persistiti restano leggibili dal catalogo audit.
+
+## C02 — MFA, step-up e recupero (ADR-042)
+
+- **MFA per ruolo.**
+  - Obbligatoria per SYSADMIN, HEALTH_MANAGER, DOCTOR, NURSE, RECEPTION e AUDITOR.
+  - Facoltativa per PATIENT; una volta attiva è richiesta a ogni accesso.
+- **Fattori.** TOTP (RFC 6238), passkey/WebAuthn (credenziale individuabile, UV preferita) e 10 codici di recupero monouso.
+- **Sessione pendente.**
+  - Dopo la password, la sessione resta CHALLENGE o ENROLLMENT per al massimo 10 minuti.
+  - Raggiunge solo `/auth/session`, `/auth/logout` e `/auth/mfa/*`.
+  - Le capability sono esposte solo dopo il secondo fattore.
+  - C02.1: quando la sessione diventa SATISFIED (TOTP, codice di recupero, passkey, prima iscrizione obbligatoria) token e CSRF sono rigenerati nella stessa transazione; i valori pendenti non sono più accettati (ADR-042 «C02.1 — E2»).
+- **Step-up.** Aggiungere o rimuovere fattori e rigenerare i codici richiede un'autenticazione forte negli ultimi 10 minuti (`REAUTHENTICATION_REQUIRED`). Ogni cambio di fattore chiude le altre sessioni dell'account.
+- **Fattori dello staff.**
+  - Lo staff conserva almeno un fattore.
+  - Il recupero assistito (`POST /admin/users/{id}/mfa/reset`) richiede `identity.user.manage`, non vale sul proprio account e revoca fattori, codici e sessioni.
+  - C02.1: richiede anche l'autenticazione forte recente dell'amministratore (10 minuti, `REAUTHENTICATION_REQUIRED`, verificata prima di cercare l'account), un motivo e l'attestazione `identity_verified: true` della verifica d'identità fuori banda. Un SYSADMIN può reimpostare un altro SYSADMIN con gli stessi controlli: decisione aperta C02-BL-18 (ADR-042 «C02.1 — E1»).
+- **Recupero password: cambio di contratto C02.**
+  - Il token si emette solo per account **ACTIVE**. Prima anche LOCKED e SUSPENDED: ora un amministratore decide per questi stati.
+  - Il reset è rifiutato se l'account non è più ACTIVE.
+  - Il cambio di stato revoca i token emessi.
+  - Budget: 3 richieste per (e-mail, client) e 10 per e-mail in 15 minuti, con risposta sempre 202.
+  - Il reset non modifica i fattori.
+- **Percorso alternativo durante il blocco ADR-039.**
+  - `POST /auth/login/verified` accetta password più passkey, codice TOTP o codice di recupero; mai la sola password.
+  - La variante passkey non è esauribile da terzi; la variante codice ha un budget per e-mail (PARTIAL).
+  - C02.1: nella variante codice un codice di recupero si consuma solo ad accesso riuscito; ogni tentativo costa una verifica di password (ADR-042 «C02.1 — E4»).
+  - C02.1: il limite nginx del percorso alternativo è separato da quello del login ordinario (ADR-042 «C02.1 — E3»).
+- **Nuovo login.** Chiude la sessione che il browser presentava (F9).
+- **Configurazione.**
+  - `MFA_ENCRYPTION_KEY`, obbligatoria in production_like.
+  - `WEBAUTHN_RP_ID`, facoltativo: altrimenti si usa l'unico host con nome di dominio in `TRUSTED_ORIGINS`; con soli IP le passkey non sono offerte.

@@ -64,6 +64,16 @@
 - Gli scarti sono registrati con il formato `salus_rate_limited` (JSON, nessun indirizzo, nessun header del client). `limit_req_log_level info` evita la riga dell'error log che contiene l'IP.
 - Varianti di percorso e metodo provate a runtime: nessuna esegue un login fuori dal limite.
 - IPv6: la chiave è l'indirizzo completo (rotazione nel `/64`, a backlog).
+- **Aggiornamento C02 / C02.1 (2026-12-05, [ADR-042](ADR-042-mfa-account-security-c02.md) §C02.1 E3).** Il primo punto di questa sezione è superato:
+  - C02 ha esteso il limite ai sei endpoint pre-autenticazione con credenziali (`/login`, `/login/verified`, `/login/verified/options`, `/password-recovery`, `/password-reset`, `/invitations/activate`), in un unico bucket per client.
+  - C02.1 (revisione esterna C02-EXT-03) divide il bucket per famiglia, perché la saturazione del login ordinario bloccava anche il percorso alternativo verificato (provato a runtime). Famiglie: `login`; `alternative` (`/login/verified` e `/options`); `account` (recupero, reset, attivazione). Ogni famiglia ha 30 al minuto, burst 20, chiave `$binary_remote_addr`.
+  - Un bucket aggregato sui sei endpoint (75 al minuto, burst 50) viene valutato per ultimo. Supera la somma di due famiglie qualsiasi, quindi due famiglie sature lasciano spazio alla terza (revisione di sicurezza C021-SR-03). Il margine è piccolo: con due famiglie sature dallo stesso indirizzo restano circa 15 richieste al minuto (75 − 60) e circa 9 richieste immediate (51 − 42) per la terza famiglia, condivise da tutti i client dietro quell'indirizzo. La prova runtime ha usato 12 richieste al minuto sul percorso alternativo; oltre 15 al minuto non è stato provato. Resta sotto la somma delle tre (90/60), quindi limita comunque il totale.
+  - nginx addebita una richiesta a tutte le zone o a nessuna: una richiesta scartata dalla sua famiglia non consuma l'aggregato. Verificato a runtime.
+  - **Rilassamento deliberato (C021-SR-04):** il tetto per client sui sei endpoint passa da 30/min (burst 20) a 75/min (burst 50). Il login ordinario resta a 30/20. Il lavoro Argon2 per client cresce di conseguenza. I limiti del backend restano la policy:
+    - login: 5 errori per identificativo e client in 15 minuti;
+    - percorso alternativo e recupero: budget di ADR-042 D5/D6.
+  - La riga di log `salus_rate_limited` porta il campo `family` (`login`, `alternative`, `account`), un'etichetta limitata. Non porta né la zona né l'indirizzo.
+  - **Residuo:** un flood deliberato della famiglia `alternative` dallo stesso indirizzo blocca il percorso alternativo degli altri utenti dietro lo stesso NAT. Nessun limite per indirizzo può impedirlo. La disponibilità dell'account non è dichiarata risolta (C02-BL-21).
 
 ## Sicurezza e disponibilità (decisione dell'utente: opzione A come requisito, PARTIAL mantenuto)
 - Con indirizzi client distinti, un terzo non blocca gli altri utenti: il bucket è per `(identificativo, client)` e il limite nginx è per client.

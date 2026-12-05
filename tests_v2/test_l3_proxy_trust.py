@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import random
+import re
 from pathlib import Path
 
 import httpx
@@ -170,15 +171,72 @@ def test_nginx_overwrites_forwarded_for_with_the_tcp_peer() -> None:
     assert "$proxy_add_x_forwarded_for" not in (ROOT / "infrastructure/nginx/default.conf").read_text(encoding="utf-8")
 
 
-def test_nginx_limits_login_attempts_per_client_inside_the_api_location() -> None:
-    # B4: complementary per-client limit on POST /api/v2/auth/login only. It must live inside `location /api/` (a
-    # separate location would not inherit the proxy_set_header overwrite) and answer the API's own 429 envelope.
-    nginx = (ROOT / "infrastructure/nginx/default.conf").read_text(encoding="utf-8")
+# C02.1 (C02-EXT-03): the six pre-authentication credential endpoints, each in exactly one family with its own per-client
+# bucket, so saturating the ordinary login no longer blocks the verified alternative path or the account endpoints
+# (reproduced at runtime before the fix); one aggregate bucket over all six keeps the total per-client work bounded.
+PREAUTH_FAMILIES = {
+    "POST/api/v2/auth/login": "login",
+    "POST/api/v2/auth/login/verified": "alternative",
+    "POST/api/v2/auth/login/verified/options": "alternative",
+    "POST/api/v2/auth/password-recovery": "account",
+    "POST/api/v2/auth/password-reset": "account",
+    "POST/api/v2/auth/invitations/activate": "account",
+}
+FAMILY_ZONES = {"login": "salus_login", "alternative": "salus_login_alternative", "account": "salus_account"}
+AGGREGATE_ZONE = "salus_preauth"
+
+
+def _nginx() -> str:
+    return (ROOT / "infrastructure/nginx/default.conf").read_text(encoding="utf-8")
+
+
+def _map(nginx: str, source: str, target: str) -> dict[str, str]:
+    header = f"map {source} {target} {{"
+    assert nginx.count(header) == 1, header
+    start = nginx.index(header) + len(header)
+    entries: dict[str, str] = {}
+    for line in nginx[start:nginx.index("}", start)].splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        assert line.endswith(";"), line
+        key, value = line[:-1].split(None, 1)
+        assert key.strip('"') not in entries, key
+        entries[key.strip('"')] = value.strip().strip('"')
+    return entries
+
+
+def _zones(nginx: str) -> dict[str, tuple[str, str, int]]:
+    """zone name -> (key variable, shared memory size, rate per minute)."""
+    found = re.findall(r"^limit_req_zone (\$\w+) zone=(\w+):(\d+m) rate=(\d+)r/m;$", nginx, flags=re.MULTILINE)
+    assert len(found) == nginx.count("limit_req_zone"), "unparsed limit_req_zone directive"
+    return {zone: (key, size, int(rate)) for key, zone, size, rate in found}
+
+
+def _limits(block: str) -> list[tuple[str, int]]:
+    """(zone, burst) of every limit_req in the block, in order; all must be nodelay."""
+    found = re.findall(r"^\s*limit_req zone=(\w+) burst=(\d+) nodelay;$", block, flags=re.MULTILINE)
+    assert len(found) == len(re.findall(r"^\s*limit_req zone=", block, flags=re.MULTILINE)), "unparsed limit_req"
+    return [(zone, int(burst)) for zone, burst in found]
+
+
+def test_nginx_limits_every_preauth_endpoint_per_client_inside_the_api_location() -> None:
+    # B4 + C02.1: complementary per-client limits on the six pre-authentication endpoints. They must live inside
+    # `location /api/` (a separate location would not inherit the proxy_set_header overwrite) and answer the API's own
+    # 429 envelope. No endpoint loses its limit ("non eliminare le protezioni del reverse proxy").
+    nginx = _nginx()
     block = _api_location()
-    assert '"POST/api/v2/auth/login" $binary_remote_addr;' in nginx
-    # 10m (~160k IPv4 states): when the zone is full nginx rejects NEW clients too, so keep it large.
-    assert "limit_req_zone $salus_login_limit_key zone=salus_login:10m rate=30r/m;" in nginx
-    assert "limit_req zone=salus_login burst=" in block and "nodelay;" in block
+    assert _map(nginx, "$request_method$uri", "$salus_preauth_family") == {"default": "", **PREAUTH_FAMILIES}
+    zones, limits = _zones(nginx), dict(_limits(block))
+    for family, zone in FAMILY_ZONES.items():
+        key = _map(nginx, "$salus_preauth_family", zones[zone][0])
+        assert key == {"default": "", family: "$binary_remote_addr"}, (zone, key)
+        # 10m (~160k IPv4 states): when the zone is full nginx rejects NEW clients too, so keep it large.
+        assert zones[zone][1] == "10m" and zones[zone][2] == 30 and limits[zone] == 20, zone
+    aggregate = _map(nginx, "$salus_preauth_family", zones[AGGREGATE_ZONE][0])
+    assert aggregate == {"": "", "default": "$binary_remote_addr"}  # every family, and nothing outside them
+    assert zones[AGGREGATE_ZONE][1] == "10m" and AGGREGATE_ZONE in limits
+    assert set(limits) == {*FAMILY_ZONES.values(), AGGREGATE_ZONE}
     assert "limit_req_status 429;" in block
     # Rejections would otherwise write the raw client IP to the error log (image level: notice); access_log is off.
     assert "limit_req_log_level info;" in block
@@ -190,13 +248,38 @@ def test_nginx_limits_login_attempts_per_client_inside_the_api_location() -> Non
     assert "location = /api/v2/auth/login" not in nginx
 
 
+def test_nginx_aggregate_limit_leaves_room_for_the_other_families() -> None:
+    # C02.1: rejected requests are not charged to the other zones, so a flood can drain the aggregate only up to the
+    # flooded families' own rates and bursts. The aggregate must exceed every family AND every pair of families (a
+    # third party behind the same NAT flooding login and password recovery must still leave room for the alternative
+    # path; security review C021-SR-03), and stay below the sum of all three to remain a real ceiling. Runtime too.
+    from itertools import combinations
+
+    zones, limits = _zones(_nginx()), _limits(_api_location())
+    order = [zone for zone, _ in limits]
+    assert order[-1] == AGGREGATE_ZONE  # evaluated after the family that answers first
+    bursts = dict(limits)
+    aggregate_rate, aggregate_burst = zones[AGGREGATE_ZONE][2], bursts[AGGREGATE_ZONE]
+    for size in (1, 2):
+        for group in combinations(FAMILY_ZONES.values(), size):
+            assert aggregate_rate > sum(zones[zone][2] for zone in group), group
+            assert aggregate_burst > sum(bursts[zone] for zone in group), group
+    assert aggregate_rate < sum(zones[zone][2] for zone in FAMILY_ZONES.values())
+    assert aggregate_burst < sum(bursts[zone] for zone in FAMILY_ZONES.values())
+
+
 def test_nginx_rate_limited_requests_are_recorded_without_client_addresses() -> None:
     # Closure decision 3: requests rejected by nginx never reach the backend; one IP-free JSON line per rejection.
+    # C02.1: the line names the endpoint family (a bounded label), not the zone that rejected the request.
     nginx = (ROOT / "infrastructure/nginx/default.conf").read_text(encoding="utf-8")
     start = nginx.index("log_format salus_rate_limited escape=json")
     log_format = nginx[start:nginx.index("';", start)]
-    for field in ('"blocking_layer":"nginx"', '"zone":"salus_login"', '"reason":"per_client_rate_exceeded"', "$time_iso8601"):
+    for field in ('"blocking_layer":"nginx"', '"family":"$salus_preauth_family"', '"reason":"per_client_rate_exceeded"',
+                  "$time_iso8601"):
         assert field in log_format
+    assert '"zone":"salus_login"' not in log_format
+    for forbidden in ("$uri", "$request", "$args"):
+        assert forbidden not in log_format
     for forbidden in ("$remote_addr", "$binary_remote_addr", "$http_x_forwarded_for", "$realip", "$http_cookie", "$request_body"):
         assert forbidden not in log_format
     named = nginx[nginx.index("location @salus_rate_limited {"):]

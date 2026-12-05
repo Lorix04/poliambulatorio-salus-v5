@@ -155,6 +155,9 @@ class Session(EntityBase):
         ),
         Index("ix_sessions_user_active", "user_id", "revoked_at"),
         Index("ix_sessions_idle_expires_at", "idle_expires_at"),
+        CheckConstraint(
+            "mfa_state IN ('SATISFIED','CHALLENGE','ENROLLMENT')", name="ck_sessions_mfa_state"
+        ),
     )
 
     user_id: Mapped[int] = mapped_column(
@@ -176,6 +179,105 @@ class Session(EntityBase):
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # C02 / ADR-042 D4: a password-verified session is not an application session until the required second factor
+    # is verified (CHALLENGE) or a first factor is enrolled (ENROLLMENT). Server default is the fail-closed CHALLENGE.
+    mfa_state: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="CHALLENGE"
+    )
+    mfa_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class MfaFactor(EntityBase):
+    """A second authentication factor (C02, ADR-042 D1): TOTP (encrypted seed) or WebAuthn credential."""
+
+    __tablename__ = "mfa_factors"
+    __table_args__ = (
+        CheckConstraint("kind IN ('TOTP','WEBAUTHN')", name="ck_mfa_factors_kind"),
+        CheckConstraint("status IN ('PENDING','ACTIVE','REVOKED')", name="ck_mfa_factors_status"),
+        CheckConstraint(
+            "kind <> 'TOTP' OR (totp_seed_ciphertext IS NOT NULL AND credential_id IS NULL)",
+            name="ck_mfa_factors_totp_payload",
+        ),
+        CheckConstraint(
+            "kind <> 'WEBAUTHN' OR (credential_id IS NOT NULL AND credential_public_key IS NOT NULL "
+            "AND totp_seed_ciphertext IS NULL)",
+            name="ck_mfa_factors_webauthn_payload",
+        ),
+        CheckConstraint("sign_count >= 0", name="ck_mfa_factors_sign_count"),
+        Index("ix_mfa_factors_user_status", "user_id", "status"),
+        Index(
+            "uq_mfa_factors_credential_id", "credential_id", unique=True,
+            postgresql_where=text("credential_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_mfa_factors_one_pending_totp", "user_id", unique=True,
+            postgresql_where=text("kind = 'TOTP' AND status = 'PENDING'"),
+        ),
+    )
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    totp_seed_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    credential_id: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    credential_public_key: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    sign_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    transports: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+
+class MfaRecoveryCode(EntityBase):
+    """Single-use recovery code, stored only as a keyed HMAC (C02, ADR-042 D1)."""
+
+    __tablename__ = "mfa_recovery_codes"
+    __table_args__ = (
+        UniqueConstraint("user_id", "code_hash", name="uq_mfa_recovery_codes_user_hash"),
+        Index("ix_mfa_recovery_codes_user_unused", "user_id", "used_at"),
+    )
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    code_hash: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MfaChallenge(EntityBase):
+    """Server-side WebAuthn challenge, single use, short-lived (C02, ADR-042 D1)."""
+
+    __tablename__ = "mfa_challenges"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('WEBAUTHN_REGISTRATION','WEBAUTHN_AUTHENTICATION','WEBAUTHN_ALTERNATIVE')",
+            name="ck_mfa_challenges_purpose",
+        ),
+        CheckConstraint("expires_at > created_at", name="ck_mfa_challenges_expiry"),
+        Index("ix_mfa_challenges_session", "session_id"),
+        Index("ix_mfa_challenges_expires_at", "expires_at"),
+    )
+
+    session_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("sessions.id", ondelete="RESTRICT"), nullable=True
+    )
+    user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
+    challenge: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Invitation(EntityBase):

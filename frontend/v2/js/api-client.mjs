@@ -31,11 +31,15 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     });
-    const payload = response.status === 204 ? null : await response.json();
+    let payload = null;
+    if (response.status !== 204) {
+      // C02: a proxy error page (502/504 HTML) is not JSON; it must surface as an ApiError, never as a SyntaxError.
+      try { payload = await response.json(); } catch (error) { if (response.ok) throw error; payload = null; }
+    }
     // Some transports finish parsing despite cancellation. Never publish stale data.
     signal?.throwIfAborted();
     if (!response.ok) {
-      if (response.status === 401 && !path.startsWith("/api/v2/auth/")) onUnauthorized();
+      if (response.status === 401 && !path.startsWith("/api/v2/auth/")) onUnauthorized(payload?.code);
       throw new ApiError(response.status, payload);
     }
     if (!unwrap) return { payload, headers: response.headers };
@@ -86,6 +90,25 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
       return blob;
     },
     login: (payload) => request("/api/v2/auth/login", { method: "POST", body: payload }),
+    // C02 / ADR-042: second factor of a pending session, factor management and the verified alternative login.
+    mfaVerify: (method, code) => request("/api/v2/auth/mfa/verify", { method: "POST", authenticated: true, body: { method, code } }),
+    totpEnroll: (label) => request("/api/v2/auth/mfa/totp/enroll", { method: "POST", authenticated: true, body: { label } }),
+    totpConfirm: (factorPublicId, code) => request("/api/v2/auth/mfa/totp/confirm", {
+      method: "POST", authenticated: true, body: { factor_public_id: factorPublicId, code },
+    }),
+    webauthnRegistrationOptions: () => request("/api/v2/auth/mfa/webauthn/registration/options", { method: "POST", authenticated: true, body: {} }),
+    webauthnRegister: (credential, label) => request("/api/v2/auth/mfa/webauthn/registration/verify", {
+      method: "POST", authenticated: true, body: { credential, label },
+    }),
+    webauthnAuthenticationOptions: () => request("/api/v2/auth/mfa/webauthn/authentication/options", { method: "POST", authenticated: true, body: {} }),
+    webauthnVerify: (credential) => request("/api/v2/auth/mfa/webauthn/authentication/verify", {
+      method: "POST", authenticated: true, body: { credential },
+    }),
+    listMfaFactors: () => request("/api/v2/auth/mfa/factors"),
+    revokeMfaFactor: (factorPublicId) => request(`/api/v2/auth/mfa/factors/${encodeURIComponent(factorPublicId)}`, { method: "DELETE", authenticated: true }),
+    regenerateRecoveryCodes: () => request("/api/v2/auth/mfa/recovery-codes", { method: "POST", authenticated: true, body: {} }),
+    verifiedLoginOptions: () => request("/api/v2/auth/login/verified/options", { method: "POST", body: {} }),
+    verifiedLogin: (payload) => request("/api/v2/auth/login/verified", { method: "POST", body: payload }),
     restore: () => request("/api/v2/auth/session"),
     logout: () => request("/api/v2/auth/logout", { method: "POST", authenticated: true }),
     activate: (token, newPassword) => request("/api/v2/auth/invitations/activate", {
@@ -179,6 +202,10 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     provisionStaffAccount: (body) => request("/api/v2/admin/staff-accounts", { method: "POST", authenticated: true, body }),
     changeAdminUserStatus: (id, body, etag) => request(`/api/v2/admin/users/${id}/status`, { method: "PATCH", authenticated: true, body, unwrap: false, extraHeaders: { "If-Match": etag } }),
     reassignAdminUser: (id, body, etag) => request(`/api/v2/admin/users/${id}/roles`, { method: "POST", authenticated: true, body, unwrap: false, extraHeaders: { "If-Match": etag } }),
+    // C02.1: the administrator attests the out-of-band identity check (identity_verified must be true server-side).
+    resetAdminUserMfa: (id, { reasonCode, identityVerified }) => request(`/api/v2/admin/users/${id}/mfa/reset`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode, identity_verified: identityVerified }, unwrap: false,
+    }),
     revokeAdminUserSessions: (id) => request(`/api/v2/admin/users/${id}/sessions/revoke`, { method: "POST", authenticated: true, unwrap: false }),
     listPatients: (values = {}) => request(`/api/v2/patients?${query(values)}`, { unwrap: false }),
     getPatient: (publicId) => request(`/api/v2/patients/${publicId}`, { unwrap: false }),

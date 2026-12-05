@@ -19,6 +19,9 @@ MUTANTS={
  'F45.1':('js/components.mjs','mountDialog(dialog); cancel.focus(); return dialog;','mountDialog(dialog); confirm.focus(); return dialog;'),
  'F45.2':('styles/base.css','text-size-adjust:100%','text-size-adjust:auto'),
  'F45.3':('styles/pages.css',None,None),
+ 'C021.1':('js/administration-pages.mjs',"error?.code==='REAUTHENTICATION_REQUIRED'","error?.code==='REAUTH_MUTANT'"),
+ 'C021.2':('js/mfa-pages.mjs','store.setSession(result.session);  // C02.1 first enrolment','/* mutant */  // C02.1 first enrolment'),
+ 'C021.3':('js/mfa-pages.mjs','error?.code === "REAUTHENTICATION_REQUIRED"','error?.code === "REAUTH_MUTANT"'),
 }
 HTML=b'<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/identity.css"></head><body><a class="skip-link" href="#main-content">Vai al contenuto</a><div id="app"></div><div id="overlay-root"></div></body></html>'
 def server(mutant):
@@ -68,7 +71,12 @@ def case(p,key):
   search.fill('inesistente');search.press('Enter');expect(p.get_by_role('heading',name='Nessun account',exact=True)).to_be_visible()
  elif key=='F44.3':
   mount(p,'detail');expect(p.locator('.admin-role-table tbody tr')).to_have_count(1);expect(p.locator('.admin-role-table')).to_contain_text('Reception');expect(p.locator('.admin-role-table')).to_contain_text('Sede demo');expect(p.get_by_role('link',name='Cambia assegnazione').first).to_have_attribute('href','/administration/users/u1/assignment')
-  cells=p.locator('.admin-sessions-table tbody tr td');expect(cells.nth(1)).to_have_text('8 nov 2026, 11:30');expect(cells.nth(2)).to_have_text('8 nov 2026, 12:30');expect(cells.nth(0)).to_have_text('Non disponibile dall’API');expect(cells.nth(3)).to_have_text('Non esposto dall’API')
+  # C02 / F44.3: commit b88aa9d (2026-11-25) deliberately removed the placeholder columns "Dispositivo / Browser" and
+  # "Ruolo attivo" (no API data behind them). The contract follows the shipped two-column table and keeps BOTH time
+  # assertions (Europe/Rome rendering of last_seen_at 10:30Z and idle_expires_at 11:30Z); placeholders must stay absent.
+  expect(p.locator('.admin-sessions-table thead th')).to_have_text(['Ultimo utilizzo','Scadenza'])
+  cells=p.locator('.admin-sessions-table tbody tr td');expect(cells).to_have_count(2);expect(cells.nth(0)).to_have_text('8 nov 2026, 11:30');expect(cells.nth(1)).to_have_text('8 nov 2026, 12:30')
+  expect(p.locator('.admin-sessions-table')).not_to_contain_text('Non disponibile dall’API');expect(p.locator('.admin-sessions-table')).not_to_contain_text('Non esposto dall’API')
   expect(p.get_by_role('button',name='Revoca tutte le sessioni',exact=True)).to_be_visible();assert not p.get_by_role('button',name='Revoca sessione',exact=True).count()
   p.evaluate('delete contract.users[0].assignment');mount(p,'detail');expect(p.locator('.admin-role-table')).to_contain_text('Non assegnato')
  elif key=='F44.4':
@@ -128,6 +136,107 @@ def case(p,key):
     trigger=p.locator('.account-menu__button');trigger.click();popover=p.locator('.account-menu__popover');expect(popover).to_be_visible();expect(popover.locator('.account-menu__identity')).to_contain_text({'PATIENT':'Paziente','RECEPTION':'Reception','DOCTOR':'Medico'}[role]);assert not popover.locator('select').count();p.keyboard.press('Escape');expect(trigger).to_be_focused()
     if role=='RECEPTION':p.evaluate("async()=>{const {mountMobile}=await import('/__mobile__.mjs');await mountMobile('RECEPTION',{emptyAgenda:true})}");expect(p.get_by_role('heading',name='Nessun appuntamento',exact=True)).to_be_visible()
     contained(p)
+ elif key=='C021.1':
+  # C02.1 / C02-EXT-01: the assisted MFA reset needs the administrator's attestation of the out-of-band identity check,
+  # and a stale administrator session (server: 403 REAUTHENTICATION_REQUIRED) leads to a focused "sign in again" action
+  # that returns to this exact user page; the generic "not allowed" message must not hide it.
+  uid='3f1c2a4e-8b7d-4c6a-9e5f-1a2b3c4d5e6f'
+  p.evaluate("""async uid=>{const admin=await import('/js/administration-pages.mjs');const shells=await import('/js/shells.mjs');
+   contract.users.push({...contract.users[0],public_id:uid,email:'reset.qa@demo.example.com',display_name:'Persona Reset'});
+   const content=admin.administrationUserDetail({api:contract.api,id:uid,logout:()=>contract.calls.push({method:'logout'})});
+   document.querySelector('#app').replaceChildren(shells.administrationShell({session:contract.session,store:{hasCapability:()=>true},api:contract.api,path:'/administration/users/'+uid,logout:()=>{},content}));}""",uid)
+  panel=p.locator('.admin-mfa-reset');expect(panel).to_be_visible();trigger=panel.get_by_role('button',name='Reimposta secondo fattore',exact=True)
+  box=panel.get_by_role('checkbox',name='Ho verificato l’identità della persona con un canale indipendente da questo account')
+  # C02.1 browser QA: the generic administration control height must not stretch the native checkbox into a bar
+  bb=box.bounding_box();assert bb and bb['height']<=24 and abs(bb['height']-bb['width'])<=4,('attestation checkbox stretched',bb)
+  trigger.click();expect(p.locator('dialog[open]')).to_have_count(0);expect(box).to_be_focused();expect(box).to_have_attribute('aria-invalid','true')
+  error=panel.locator('#admin-mfa-identity-error');expect(error).to_be_visible();assert 'admin-mfa-identity-error' in (box.get_attribute('aria-describedby') or '')
+  assert not [c for c in p.evaluate('contract.calls') if c['method']=='mfaReset']
+  box.check();expect(error).to_be_hidden();assert box.get_attribute('aria-invalid') is None
+  p.get_by_role('combobox',name='Motivo',exact=True).select_option('FACTOR_COMPROMISED');p.evaluate("()=>{contract.mfaReset='reauth'}");trigger.click()
+  dialog=p.get_by_role('dialog');expect(dialog).to_contain_text('Fattore compromesso');expect(dialog).to_contain_text('Verificata con un canale indipendente')
+  dialog.get_by_role('button',name='Reimposta',exact=True).click();expect(p.locator('dialog[open]')).to_have_count(0)
+  alert=panel.locator('.mfa-reauth');expect(alert).to_contain_text('ultimi 10 minuti');expect(alert).not_to_contain_text('non consentita')
+  again=alert.get_by_role('button',name='Accedi di nuovo',exact=True);expect(again).to_be_focused()
+  # C02.1 accessibility review (C021-A11Y-01): announced once, by the focus move; no live region nested in another,
+  # and the focused action carries the message as its accessible description
+  assert alert.get_attribute('role') is None and alert.locator('[role=alert],[role=status],[aria-live]').count()==0,'nested live region in the reauth notice'
+  expect(again).to_have_accessible_description(re.compile('ultimi 10 minuti'))
+  assert [c for c in p.evaluate('contract.calls') if c['method']=='mfaReset']==[{'method':'mfaReset','id':uid,'body':{'reasonCode':'FACTOR_COMPROMISED','identityVerified':True}}]
+  again.click();assert p.evaluate("contract.calls.some(c=>c.method==='logout')")
+  assert p.evaluate("[sessionStorage.getItem('salus.returnTo'),sessionStorage.getItem('salus.notice')]")==['/administration/users/'+uid,'reauthAdmin']
+  p.evaluate("()=>{contract.mfaReset='ok'}");trigger.click();p.get_by_role('dialog').get_by_role('button',name='Reimposta',exact=True).click();expect(p.locator('dialog[open]')).to_have_count(0)
+  expect(panel.locator('.mfa-reauth')).to_have_count(0);assert len([c for c in p.evaluate('contract.calls') if c['method']=='mfaReset'])==2
+  # C02.1 browser QA (C021-UI-03): the page reloads after a successful reset and nothing visible changes, so the outcome
+  # must be stated in a status message that receives the focus left by the closed dialog
+  done=panel.get_by_role('status').filter(has_text='Secondo fattore reimpostato');expect(done).to_be_visible();expect(done).to_be_focused()
+  # C02.1 accessibility review (C021-A11Y-02): the outline security actions keep readable text while hovered (WCAG 1.4.3)
+  for name in ['Reimposta secondo fattore','Sospendi account','Disabilita account']:
+   action=p.get_by_role('button',name=name,exact=True);action.hover()
+   ratio=contrast(*action.evaluate('e=>{const s=getComputedStyle(e);return [s.color,s.backgroundColor]}'));assert ratio>=4.5,('hover contrast',name,round(ratio,2))
+  # C02.1 independent review (R4): the one-shot success notice belongs to the page view that made the reset; when the
+  # reload after a reset fails, a later visit to the same account must not announce a reset it did not make
+  box.check();p.evaluate("()=>{contract.failGetAdminUser=true}");trigger.click();p.get_by_role('dialog').get_by_role('button',name='Reimposta',exact=True).click()
+  expect(p.locator('dialog[open]')).to_have_count(0);expect(p.locator('.service-error')).to_be_visible();assert len([c for c in p.evaluate('contract.calls') if c['method']=='mfaReset'])==3
+  p.evaluate("""async uid=>{const admin=await import('/js/administration-pages.mjs');const shells=await import('/js/shells.mjs');
+   const content=admin.administrationUserDetail({api:contract.api,id:uid,logout:()=>contract.calls.push({method:'logout'})});
+   document.querySelector('#app').replaceChildren(shells.administrationShell({session:contract.session,store:{hasCapability:()=>true},api:contract.api,path:'/administration/users/'+uid,logout:()=>{},content}));}""",uid)
+  expect(panel).to_be_visible();expect(p.locator('#admin-mfa-reset-done')).to_have_count(0)
+  for w,h in [(320,720),(390,844),(1440,900)]:p.set_viewport_size({'width':w,'height':h});contained(p)
+ elif key=='C021.2':
+  # C02.1 / C02-EXT-02: completing the first mandatory enrolment regenerates the session and CSRF tokens server-side.
+  # The page must adopt the returned session at once, so nothing done while the one-time recovery codes are shown, or
+  # after leaving them, carries the retired pending CSRF. Real modules and session store, controlled synthetic API.
+  p.evaluate("""async()=>{const mfa=await import('/js/mfa-pages.mjs');const {createSessionStore}=await import('/js/session-store.mjs');
+   const pending={mfa_state:'ENROLLMENT',mfa_methods:['TOTP'],account_context:'APP',csrf_token:'pending-csrf',active_role:{role_code:'DOCTOR'},capabilities:[]};
+   const rotated={...pending,mfa_state:'SATISFIED',csrf_token:'rotated-csrf'};
+   const store=createSessionStore();store.setSession(pending);window.mfaContract={store,navigations:[]};
+   const api={totpEnroll:async()=>({factor_public_id:'f1',secret:'AAAAAAAAAAAAAAAA',qr_svg_data_uri:'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E'}),
+     totpConfirm:async()=>({session:rotated,recovery_codes:['QA00-0000','QA00-0001']})};
+   const page=mfa.mfaSetupPage({session:pending,api,store,navigate:(path)=>{mfaContract.navigations.push(path);},logout:()=>{},setLeaveGuard:()=>{}});
+   document.querySelector('#app').replaceChildren(page.node);}""")
+  p.locator('.mfa-method',has_text='App di autenticazione').click()
+  p.locator('#mfa-totp-confirm').fill('123456');p.get_by_role('button',name='Conferma e attiva',exact=True).click()
+  expect(p.locator('.mfa-recovery')).to_be_visible()
+  assert p.evaluate('mfaContract.store.csrfToken()')=='rotated-csrf','codes shown while the store still holds the retired pending CSRF'
+  assert p.evaluate('mfaContract.navigations')==[]
+  p.locator('#mfa-recovery-ack').check();p.get_by_role('button',name='Entra in Salus',exact=True).click()
+  assert len(p.evaluate('mfaContract.navigations'))==1 and p.evaluate('mfaContract.store.csrfToken()')=='rotated-csrf'
+ elif key=='C021.3':
+  # C02.1 accessibility review (C021-A11Y-01, account-security variant): a stale session (server: 403
+  # REAUTHENTICATION_REQUIRED) on a sensitive action is announced once, as the description of the focused
+  # "Accedi di nuovo" action that returns to this page. Real module and CSS, controlled synthetic API.
+  p.evaluate("""async()=>{const mfa=await import('/js/mfa-pages.mjs');window.secContract={calls:[]};
+   const api={listMfaFactors:async()=>({required:true,recovery_codes_remaining:8,webauthn_available:false,factors:[
+      {public_id:'f1',kind:'TOTP',label:null,activated_at:'2026-12-01T09:00:00Z',last_used_at:null},
+      {public_id:'f2',kind:'TOTP',label:'Telefono di riserva',activated_at:'2026-12-02T09:00:00Z',last_used_at:null}]}),
+     regenerateRecoveryCodes:async()=>{secContract.calls.push('regenerate');throw Object.assign(Error('stale'),{status:403,code:'REAUTHENTICATION_REQUIRED'});}};
+   document.querySelector('#app').replaceChildren(mfa.accountSecurityPage({api,store:{},logout:()=>secContract.calls.push('logout'),setLeaveGuard:()=>{}}));}""")
+  regenerate=p.get_by_role('button',name='Genera nuovi codici',exact=True);expect(regenerate).to_be_enabled();regenerate.click()
+  p.get_by_role('dialog').get_by_role('button',name='Genera',exact=True).click();expect(p.locator('dialog[open]')).to_have_count(0)
+  notice=p.locator('.mfa-reauth');expect(notice).to_contain_text('ultimi 10 minuti')
+  assert notice.get_attribute('role') is None and notice.locator('[role=alert],[role=status],[aria-live]').count()==0,'nested live region in the reauth notice'
+  again=notice.get_by_role('button',name='Accedi di nuovo',exact=True);expect(again).to_have_accessible_description(re.compile('ultimi 10 minuti'));expect(again).to_be_focused()
+  again.click();assert p.evaluate('secContract.calls')==['regenerate','logout']
+  assert p.evaluate("[sessionStorage.getItem('salus.returnTo'),sessionStorage.getItem('salus.notice')]")==['/app/account/security','reauth']
+  # C02.1 independent review (N3): in the enrolment panel a stale session is not a wrong code. When the enrolment
+  # starts and when the code is confirmed, "Accedi di nuovo" takes the focus and the code field is not marked invalid.
+  p.evaluate("""async()=>{const mfa=await import('/js/mfa-pages.mjs');secContract.enrolStale=true;
+   const stale=()=>Object.assign(Error('stale'),{status:403,code:'REAUTHENTICATION_REQUIRED'});
+   const api={listMfaFactors:async()=>({required:true,recovery_codes_remaining:8,webauthn_available:false,factors:[
+      {public_id:'f1',kind:'TOTP',label:null,activated_at:'2026-12-01T09:00:00Z',last_used_at:null}]}),
+     totpEnroll:async()=>{if(secContract.enrolStale)throw stale();return {factor_public_id:'f9',secret:'AAAAAAAAAAAAAAAA',qr_svg_data_uri:'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E'};},
+     totpConfirm:async()=>{throw stale();}};
+   document.querySelector('#app').replaceChildren(mfa.accountSecurityPage({api,store:{},logout:()=>secContract.calls.push('logout'),setLeaveGuard:()=>{}}));}""")
+  p.get_by_role('button',name='Aggiungi app di autenticazione',exact=True).click()
+  notice=p.locator('.mfa-panel .mfa-reauth');expect(notice).to_contain_text('ultimi 10 minuti')
+  again=notice.get_by_role('button',name='Accedi di nuovo',exact=True);expect(again).to_be_focused();expect(again).to_have_accessible_description(re.compile('ultimi 10 minuti'))
+  p.evaluate("()=>{secContract.enrolStale=false}");p.locator('.mfa-panel').get_by_role('button',name='Indietro',exact=True).click()
+  p.get_by_role('button',name='Aggiungi app di autenticazione',exact=True).click()
+  code=p.locator('#mfa-totp-confirm');expect(code).to_be_focused();code.fill('123456');p.get_by_role('button',name='Conferma e attiva',exact=True).click()
+  notice=p.locator('.mfa-panel .mfa-reauth');expect(notice).to_contain_text('ultimi 10 minuti')
+  expect(notice.get_by_role('button',name='Accedi di nuovo',exact=True)).to_be_focused();assert code.get_attribute('aria-invalid') is None,'stale session presented as a wrong code'
+  for w,h in [(320,720),(390,844),(1440,900)]:p.set_viewport_size({'width':w,'height':h});contained(p)
  else:raise ValueError(key)
  return {'case':key,'status':'PASS','level':'Browser component: real modules/CSS, controlled API; no database'}
 def main():

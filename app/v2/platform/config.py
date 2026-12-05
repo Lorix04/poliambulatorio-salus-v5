@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import ipaddress
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
@@ -24,6 +25,22 @@ _PROXY_HOSTNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\
 
 class ConfigurationError(RuntimeError):
     """A safe startup error that never embeds configuration values."""
+
+
+@dataclass(frozen=True)
+class WebAuthnRelyingParty:
+    """C02 / ADR-042 D1: WebAuthn relying party (RP ID) and the exact origins allowed to complete its ceremonies."""
+
+    rp_id: str
+    origins: frozenset[str]
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return True
 
 
 class AppEnvironment(StrEnum):
@@ -95,6 +112,18 @@ class Settings(RuntimeDatabaseSettings):
     auth_throttle_hmac_key: SecretStr = Field(
         validation_alias="AUTH_THROTTLE_HMAC_KEY"
     )
+    # C02 / ADR-042: master key for TOTP seed encryption and recovery-code hashing. Required in production_like;
+    # elsewhere a purpose-bound key is derived from AUTH_THROTTLE_HMAC_KEY (see app/v2/identity/mfa_crypto.py).
+    mfa_encryption_key: SecretStr | None = Field(default=None, validation_alias="MFA_ENCRYPTION_KEY")
+    # C02 / ADR-042 D1: optional explicit WebAuthn RP ID; when unset it is derived from TRUSTED_ORIGINS.
+    webauthn_rp_id: str | None = Field(default=None, validation_alias="WEBAUTHN_RP_ID")
+
+    @field_validator("mfa_encryption_key", mode="before")
+    @classmethod
+    def validate_mfa_key(cls, value: object) -> SecretStr | None:
+        if value is None or value == "":
+            return None
+        return cls.validate_hmac_key(value)
 
     @field_validator("audit_ip_hmac_key", "auth_throttle_hmac_key", mode="before")
     @classmethod
@@ -115,7 +144,45 @@ class Settings(RuntimeDatabaseSettings):
             self.auth_throttle_hmac_key.get_secret_value(),
         ):
             raise ValueError("Identity HMAC keys must be distinct")
+        if self.mfa_encryption_key is not None and any(
+            secrets.compare_digest(self.mfa_encryption_key.get_secret_value(), other.get_secret_value())
+            for other in (self.audit_ip_hmac_key, self.auth_throttle_hmac_key)
+        ):
+            raise ValueError("MFA_ENCRYPTION_KEY must differ from the HMAC keys")
+        if self.app_env is AppEnvironment.PRODUCTION_LIKE and self.mfa_encryption_key is None:
+            raise ValueError("MFA_ENCRYPTION_KEY is required for production_like")
         return self
+
+    def webauthn_relying_party(self) -> WebAuthnRelyingParty | None:
+        """WebAuthn RP for the trusted origins, or None when no origin can host a credential (fail closed).
+
+        Browsers refuse an IP address as RP ID, so only origins with a domain name qualify. Without WEBAUTHN_RP_ID the
+        RP ID is the single domain-name host among TRUSTED_ORIGINS (none or several -> WebAuthn is not offered). An
+        explicit WEBAUTHN_RP_ID must be a domain name matching at least one trusted origin (equal or parent domain).
+        """
+        by_host: dict[str, set[str]] = {}
+        for origin in self.trusted_origin_set():
+            host = (urlsplit(origin).hostname or "").lower()
+            if host and not _is_ip_literal(host):
+                by_host.setdefault(host, set()).add(origin)
+        configured = (self.webauthn_rp_id or "").strip().lower()
+        if configured:
+            if _is_ip_literal(configured) or not _PROXY_HOSTNAME.fullmatch(configured):
+                raise ConfigurationError("WEBAUTHN_RP_ID must be a domain name")
+            origins = frozenset(
+                origin for host, values in by_host.items()
+                if host == configured or host.endswith("." + configured) for origin in values
+            )
+            if not origins:
+                raise ConfigurationError("WEBAUTHN_RP_ID does not match any TRUSTED_ORIGINS host")
+            return WebAuthnRelyingParty(configured, origins)
+        if len(by_host) != 1:
+            return None
+        ((host, values),) = by_host.items()
+        return WebAuthnRelyingParty(host, frozenset(values))
+
+    def mfa_encryption_key_bytes(self) -> bytes | None:
+        return None if self.mfa_encryption_key is None else bytes.fromhex(self.mfa_encryption_key.get_secret_value())
 
     def audit_ip_hmac_key_bytes(self) -> bytes:
         return bytes.fromhex(self.audit_ip_hmac_key.get_secret_value())

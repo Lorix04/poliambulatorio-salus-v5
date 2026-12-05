@@ -14,6 +14,7 @@ from app.v2.main import create_app
 from app.v2.shared.clock import FrozenClock
 from app.v2.shared.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import complete_mfa_for_tests
 
 
 ORIGIN = {"Origin": "http://testserver"}
@@ -23,6 +24,9 @@ ANONYMOUS_API_OPERATIONS = {
     ("POST", "/api/v2/auth/password-recovery"),
     ("POST", "/api/v2/auth/password-reset"),
     ("POST", "/api/v2/auth/invitations/activate"),
+    # C02 / ADR-042 D6: verified alternative login (password + strong factor) and its discoverable passkey challenge.
+    ("POST", "/api/v2/auth/login/verified"),
+    ("POST", "/api/v2/auth/login/verified/options"),
 }
 
 
@@ -52,10 +56,19 @@ def test_api_inventory_has_no_duplicate_or_unprotected_operation(runtime_setting
             key = (method, route.path)
             assert key not in seen
             seen.add(key)
-            if key in ANONYMOUS_API_OPERATIONS:
-                continue
             dependencies = dependency_names(route.dependant)
-            assert dependencies & {"authenticated_session", "authenticated_mutation"}, key
+            if key in ANONYMOUS_API_OPERATIONS:
+                # an anonymous write still needs the pre-authentication guard (JSON content type + trusted Origin)
+                assert method != "POST" or "enforce_pre_auth" in dependencies, key
+                continue
+            # C02 / ADR-042 D4: the pending-MFA-capable dependencies authenticate too, but are allowed ONLY under
+            # /api/v2/auth/ (session restore, logout, second-factor endpoints); every other route needs the full ones.
+            protecting = {"authenticated_session", "authenticated_mutation"}
+            if route.path.startswith("/api/v2/auth/"):
+                protecting |= {"mfa_session", "mfa_mutation"}
+            else:
+                assert not dependencies & {"mfa_session", "mfa_mutation"}, key
+            assert dependencies & protecting, key
 
 
 def test_openapi_snapshot_and_common_error_contract_are_current(runtime_settings):
@@ -134,11 +147,11 @@ def test_admin_user_pagination_over_one_hundred_has_no_duplicate_or_gap(
     for number in range(105):
         create_user(identity_database, email=f"user.{number:03d}@example.com")
     with TestClient(app(runtime_settings)) as client:
-        login = client.post(
+        login = complete_mfa_for_tests(client, client.post(
             "/api/v2/auth/login",
             headers=ORIGIN,
             json={"email": "admin.pagination@example.com", "password": PASSWORD, "account_context": "ADMINISTRATION"},
-        )
+        ))
         assert login.status_code == 200
         first = client.get("/api/v2/admin/users?page=1&page_size=100").json()
         second = client.get("/api/v2/admin/users?page=2&page_size=100").json()

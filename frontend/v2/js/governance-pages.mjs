@@ -67,7 +67,12 @@ function auditDayBoundary(day, daysLater = 0) {
   return new Date(localMidnight).toISOString();
 }
 
-const auditEvents = Object.freeze({PATIENT_READ:'Lettura dati paziente',ACCESS_DENIED:'Accesso negato',LOGIN_SUCCESS:'Accesso riuscito',LOGIN_FAILED:'Accesso fallito',USER_ROLE_ASSIGNED:'Assegnazione ruolo',USER_ROLE_REASSIGNED:'Cambio ruolo',REPORT_DOWNLOADED:'Download documento',REPORT_FINALIZED:'Referto finalizzato',AUDIT_QUERY:'Consultazione registro',AUDIT_EXPORT_CREATED:'Esportazione audit'});
+const auditEvents = Object.freeze({PATIENT_READ:'Lettura dati paziente',ACCESS_DENIED:'Accesso negato',LOGIN_SUCCESS:'Accesso riuscito',LOGIN_FAILED:'Accesso fallito',USER_ROLE_ASSIGNED:'Assegnazione ruolo',USER_ROLE_REASSIGNED:'Cambio ruolo',REPORT_DOWNLOADED:'Download documento',REPORT_FINALIZED:'Referto finalizzato',AUDIT_QUERY:'Consultazione registro',AUDIT_EXPORT_CREATED:'Esportazione audit',
+  // C02 / ADR-042 D9: second factor lifecycle and verified alternative login.
+  MFA_CHALLENGE_STARTED:'Password verificata, secondo fattore richiesto',MFA_FACTOR_ENROLLED:'Secondo fattore aggiunto',MFA_FACTOR_REVOKED:'Secondo fattore rimosso',MFA_CHALLENGE_SUCCEEDED:'Secondo fattore verificato',
+  MFA_CHALLENGE_FAILED:'Secondo fattore non valido',MFA_RECOVERY_CODE_USED:'Codice di recupero usato',MFA_RECOVERY_CODES_REGENERATED:'Codici di recupero rigenerati',
+  MFA_FACTORS_RESET:'Secondo fattore reimpostato da amministratore',LOGIN_VERIFIED_ALTERNATIVE:'Accesso con verifica rafforzata',
+  SESSION_REVOKED:'Sessioni revocate',AUTH_THROTTLE_ACTIVATED:'Blocco temporaneo dei tentativi'});
 const roleNames = Object.freeze({DOCTOR:'Medico',NURSE:'Infermiere',PATIENT:'Paziente',RECEPTION:'Reception',AUDITOR:'Auditor',HEALTH_MANAGER:'Health Manager',SYSADMIN:'Amministratore'});
 const targetNames = Object.freeze({PATIENT:'Paziente',REPORT:'Referto',SESSION:'Sessione',DOCUMENT:'Documento',USER:'Utente',ENCOUNTER:'Accesso clinico'});
 const scopeNames = Object.freeze({LONGITUDINAL:'Longitudinale',FOLLOW_UP:'Follow-up'});
@@ -110,6 +115,8 @@ export function auditorRegistry({api}, {exportMode=false}={}){
     control.setAttribute('aria-label', label);
     return field(label, control);
   };
+  // C02: the identity/MFA events are labelled (auditEvents) but not offered here: the scoped Auditor cannot see User-target
+  // events (fail-closed ownership scope, app/v2/audit/scope.py); offering them would add unreachable filters (C00 FE-88).
   const codes = ['LOGIN_SUCCESS','LOGIN_FAILED','ACCESS_DENIED','AUDIT_QUERY','AUDIT_EXPORT_CREATED','USER_ROLE_ASSIGNED','REPORT_FINALIZED'];
   const form=h('form',{className:'gov-filter-card'},mk('div','gov-filter-grid',field('Dal',start),field('Al',end),
     filterSelect('event_code','Evento',codes.map(code=>[code,nameOf(auditEvents,code)])),

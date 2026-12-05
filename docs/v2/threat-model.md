@@ -35,7 +35,7 @@ Minimizzazione, purpose-limited role, CareRelationship, field visibility, retent
 
 ## Residual risk e Advanced
 
-MFA (requisito di C02 e del gate di produzione per i ruoli staff/amministrativi, ADR-040), antivirus, RLS, WORM audit, external KMS/object storage, SIEM e distributed tracing sono difese Advanced. Il Core deve documentare il rischio residuo e non dichiarare tali controlli presenti. Prima della release: security review dei diagrammi di flusso, dependency scan, secret scan, test authorization completo e restore drill.
+MFA (attuata in C02 per i sei ruoli staff/amministrativi e facoltativa per i Patient, ADR-042), antivirus, RLS, WORM audit, external KMS/object storage, SIEM e distributed tracing sono difese Advanced. Il Core deve documentare il rischio residuo e non dichiarare tali controlli presenti. Prima della release: security review dei diagrammi di flusso, dependency scan, secret scan, test authorization completo e restore drill.
 
 ## Delta F29 — controlli pianificati F30
 
@@ -43,3 +43,23 @@ ADR-021 richiede prove context spoofing, collisione e-mail Patient non enumerati
 no auto-link Staff/Patient, race reassignment/login e no scope storico per target
 admin. GAP-01 safety binding e GAP-04 lookup provisioning non concedono PHI a
 SYSADMIN. Non sono test già eseguiti RC1.
+
+## Delta C02 — autenticazione a più fattori (ADR-042)
+
+| Minaccia | Controllo C02 | Rischio residuo dichiarato |
+|---|---|---|
+| Password rubata o indovinata (staff) | Secondo fattore obbligatorio; sessione pendente senza capability né API applicative; guardia SQL `mfa_state='SATISFIED'` | Prima iscrizione protetta dalla sola password (fiducia al primo uso), anche dopo un reset amministrativo |
+| Phishing del codice | Passkey preferita (legata al dominio); TOTP come alternativa | TOTP resta inoltrabile in tempo reale |
+| Replay di codice o asserzione | `totp_last_step`; challenge WebAuthn monouso a 5 minuti; contatore di firma crescente | — |
+| Forza bruta sul secondo fattore | Budget per utente 5/15 min, revoca della sessione pendente | — |
+| Blocco di un account da parte di terzi (NAT condiviso, SEC-03) | Percorso alternativo: passkey + password, con budget legato al titolare della credenziale; C02.1: limiti nginx separati per famiglia (login, percorso alternativo, account) più un aggregato, così un flood del login non chiude il percorso alternativo | Variante codice esauribile da chi conosce l'e-mail (PARTIAL); nessun percorso alternativo per account senza fattore; l'aggregato (75/min, burst 50) supera la somma di due famiglie qualsiasi, ma un indirizzo può saturare deliberatamente la famiglia del percorso alternativo, o tutte e tre e quindi l'aggregato; dietro un NAT il login ammette 21 richieste immediate e poi 1 ogni 2 s per tutti (C02-BL-21) |
+| Bilanciatore davanti a nginx senza `realip` (deployment) | nginx è oggi il bordo; `TRUSTED_PROXIES` solo `dns:frontend` (ADR-039) | Con un bilanciatore non configurato tutti i client hanno lo stesso indirizzo: i limiti per client diventano globali e un solo client blocca tutti (precondizione di produzione, L3-BL-09) |
+| Recupero password usato per aggirare l'MFA | Il reset non tocca i fattori; token solo per ACTIVE, revocati al cambio di stato; budget per e-mail e client, con il client controllato per primo | Un terzo con almeno 4 indirizzi distinti può esaurire il budget per e-mail (10/15 min) e ritardare un recupero legittimo |
+| Indovinare il codice avendo già la password | Budget MFA 5/15 min; variante codice chiusa mentre il budget MFA è esaurito | Fino a 10 tentativi ogni 15 minuti tra challenge e percorso alternativo (probabilità ≈ 3·10⁻⁵ per finestra) |
+| Sessione rubata che aggiunge un proprio fattore | Step-up di 10 minuti; chiusura delle altre sessioni a ogni cambio di fattore | Finestra di 10 minuti dopo un'autenticazione forte |
+| Cookie o CSRF della sessione pendente trapelati prima del secondo fattore (S-08) | C02.1: token e CSRF rigenerati al completamento; i valori pendenti sono rifiutati, anche da una richiesta concorrente servita dopo il completamento | La rotazione impedisce il riuso solo dopo il completamento legittimo. Prima, chi possiede il solo cookie pendente legge il CSRF con `GET /auth/session`: in ENROLLMENT può iscrivere un proprio fattore e ricevere la sessione ruotata (fiducia al primo uso, C02-BL-08); in CHALLENGE può esaurire il budget MFA (5 tentativi) e far revocare la sessione pendente (disponibilità) |
+| Amministratore con sessione lasciata aperta che reimposta il fattore di un altro account | C02.1: step-up di 10 minuti verificato prima di cercare l'account; motivo e attestazione della verifica d'identità fuori banda; audit con `role_code` del bersaglio | L'attestazione è dichiarativa; la procedura fuori banda non è definita (C02-BL-22) |
+| SYSADMIN compromesso o colluso che reimposta il fattore di un altro SYSADMIN | Step-up, motivo, attestazione, audit `MFA_FACTORS_RESET` con `role_code` SYSADMIN | Nessuna regola a due persone né procedura di emergenza: con la password dell'altro amministratore il reset più la prima iscrizione (fiducia al primo uso) danno il controllo dell'account. Decisione aperta C02-BL-18 |
+| Codice di recupero rubato usato nel percorso alternativo | Serve anche la password; budget `alt-code` 5/15 min per account | C02.1: una password errata non consuma più il codice, quindi chi lo possiede può provare password nel budget; nessun oracolo nuovo (il login ordinario conferma già la password) |
+| Sessione abbandonata nel browser | Un nuovo login revoca la sessione presentata (F9) | — |
+| Crescita della tabella challenge da chiamate anonime | Limite nginx per client | Nessuna pulizia periodica delle challenge scadute (backlog) |

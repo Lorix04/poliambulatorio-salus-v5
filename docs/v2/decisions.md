@@ -1,5 +1,16 @@
 # Registro delle decisioni
 
+## C02 — 2026-12-02 (autenticazione, MFA, sicurezza dell'account)
+
+[ADR-042](adr/ADR-042-mfa-account-security-c02.md):
+- **Fattori.** TOTP e passkey; codici di recupero monouso; seme cifrato AES-256-GCM con `MFA_ENCRYPTION_KEY`.
+- **Policy.** MFA obbligatoria per i sei ruoli staff, facoltativa per i Patient; sessione pendente senza accesso applicativo.
+- **Percorso alternativo durante il blocco.** Passkey robusta, variante codice PARTIAL.
+- **Recupero password.** Solo per account ACTIVE, con budget; nessun aggiramento dell'MFA.
+- **Gestione dei fattori.** Step-up di 10 minuti, chiusura delle altre sessioni al cambio di fattore, recupero assistito da amministratore.
+- **Sessioni.** Un nuovo login chiude la sessione presentata (F9); il cambio di stato è auditato (F8).
+- **Fase C11.** Aggiunta formalmente come collaudo integrato finale: `roadmap.md`, sezione «Collaudo V5 — fasi C00–C11».
+
 ## Lotto 4 — 2026-11-30 (integrità del database, privacy, documenti, ripristino)
 
 [ADR-041](adr/ADR-041-database-integrity-privacy-document-security-lotto4.md):

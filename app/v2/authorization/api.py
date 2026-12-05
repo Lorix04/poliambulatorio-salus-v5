@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, Field, AwareDatetime
-from sqlalchemy import exists, func, or_, select
+from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, StrictBool, field_validator
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.authorization.service import AuthorizationService, FieldPolicy, Principal
@@ -15,9 +16,10 @@ from app.v2.identity.errors import (
     ForbiddenError,
     InvalidStateError,
     PreconditionFailedError,
+    ReauthenticationRequiredError,
     ResourceNotFoundError,
 )
-from app.v2.identity.models import Role, Session, User, UserRole
+from app.v2.identity.models import PasswordResetToken, Role, Session, User, UserRole
 from app.v2.identity.service import AuthenticatedSession, STAFF_ROLE_CODES, _current_role_statement
 from app.v2.organization.models import Location, Organization, StaffMember
 from app.v2.shared.http import require_if_match, strong_etag
@@ -30,6 +32,25 @@ router = APIRouter(prefix="/api/v2/admin", tags=["Authorization V2"])
 class UserStatusRequest(BaseModel):
     status: str
     reason_code: str = Field(min_length=1, max_length=64)
+
+
+class MfaResetRequest(BaseModel):
+    """Assisted recovery of a lost second factor: the administrator records why the factors are reset and attests that
+    the account holder's identity was verified out of band."""
+
+    # C02.1 (C02-EXT-01): the out-of-band identity check cannot be verified by the server; the administrator must attest
+    # it explicitly (strict `true`), so an MFA_FACTORS_RESET event never exists without that attestation. The docstring
+    # above is the public OpenAPI description, hence no internal references there.
+    model_config = ConfigDict(extra="forbid")
+    reason_code: Literal["DEVICE_LOST", "FACTOR_COMPROMISED"]
+    identity_verified: StrictBool
+
+    @field_validator("identity_verified")
+    @classmethod
+    def _attested(cls, value: bool) -> bool:
+        if value is not True:
+            raise ValueError("the out-of-band identity check must be attested")
+        return value
 
 
 class UserRoleRequest(BaseModel):
@@ -296,6 +317,20 @@ def change_user_status(
             ).all()
             for session in sessions:
                 session.revoked_at = user.updated_at
+            # ADR-042 D7: a reset token issued before the status change can never be redeemed afterwards.
+            db.execute(
+                update(PasswordResetToken)
+                .where(PasswordResetToken.user_id == user.id, PasswordResetToken.status == "ISSUED")
+                .values(status="REVOKED", revoked_at=user.updated_at)
+            )
+            if sessions:  # F8: the revocation itself is audited, like the other revocation paths
+                request.app.state.identity_service.audit.append(
+                    db, event_code="SESSION_REVOKED", outcome="SUCCESS",
+                    actor_user_id=authenticated.user.id, actor_session_id=authenticated.session.id,
+                    active_role_code=authenticated.role.code, target_type="User",
+                    target_public_id=user.public_id, request_id=_request_id(request),
+                    metadata={"reason_code": "STATUS_CHANGE", "session_count": len(sessions)},
+                )
         code = {
             "LOCKED": "USER_LOCKED",
             "SUSPENDED": "USER_SUSPENDED",
@@ -452,5 +487,74 @@ def revoke_user_sessions(
             target_public_id=user.public_id, request_id=_request_id(request),
             metadata={"session_count": len(sessions), "reason_code": "ADMIN_REQUEST"},
         )
+    response.status_code = 204
+    return response
+
+
+def _audit_refused_reset(request: Request, db: DbSession, authenticated: AuthenticatedSession, target: UUID,
+                         reason_code: str) -> None:
+    """C02.1 (security review C021-SR-05; audit-policy.md: a refused privileged action is ACCESS_DENIED). Written in its
+    own transaction because the refusal rolls the request's transaction back. Only the requested identifier is stored,
+    and an unknown target gives the same record as one outside the administrator's scope (no existence oracle)."""
+    with db.begin():
+        request.app.state.identity_service.audit.append(
+            db, event_code="ACCESS_DENIED", outcome="DENIED",
+            actor_user_id=authenticated.user.id, actor_session_id=authenticated.session.id,
+            active_role_code=authenticated.role.code, target_type="User", target_public_id=target,
+            request_id=_request_id(request),
+            metadata={"permission_code": "identity.user.manage", "reason_code": reason_code},
+        )
+
+
+@router.post("/users/{user_public_id}/mfa/reset", status_code=204)
+def reset_user_mfa(
+    user_public_id: UUID,
+    payload: MfaResetRequest,
+    request: Request,
+    response: Response,
+    db: DbSession = Depends(_db),
+    authenticated: AuthenticatedSession = Depends(authenticated_mutation),
+) -> Response:
+    """C02 / ADR-042: revoke every second factor, recovery code and session of another account (assisted recovery)."""
+    principal = _authorization(request).require(
+        db, authenticated, "identity.user.manage", request_id=_request_id(request)
+    )
+    # C02.1 (C02-EXT-01): the ADMINISTRATOR must have authenticated strongly in the last 10 minutes (ADR-042 D8), checked
+    # before the target is looked up so that a stale session learns nothing about it.
+    try:
+        request.app.state.mfa_service.require_recent_authentication(authenticated.session)
+    except ReauthenticationRequiredError:
+        _audit_refused_reset(request, db, authenticated, user_public_id, "REAUTHENTICATION_REQUIRED")
+        raise
+    refusal: str | None = None
+    try:
+        with db.begin():
+            user = db.scalar(select(User).where(User.public_id == user_public_id).with_for_update())
+            if user is None:
+                refusal = "OUT_OF_SCOPE"
+                raise ResourceNotFoundError()
+            if user.id == principal.user_id:
+                refusal = "SELF_RESET"
+                raise ForbiddenError()  # no self-service bypass of the second factor through the administrative path
+            refusal = "OUT_OF_SCOPE"
+            _require_target_scope(db, principal, user.id)
+            refusal = None
+            target_role = db.scalar(select(Role.code).join(UserRole, UserRole.role_id == Role.id)
+                                    .where(UserRole.user_id == user.id, UserRole.is_current.is_(True)))
+            session_count = request.app.state.mfa_service.reset_user_factors(db, user=user)
+            metadata = {"reason_code": payload.reason_code, "session_count": session_count}
+            if target_role is not None:  # C02.1: a reset of a privileged account (e.g. another SYSADMIN) is distinct
+                metadata["role_code"] = target_role
+            request.app.state.identity_service.audit.append(
+                db, event_code="MFA_FACTORS_RESET", outcome="SUCCESS",
+                actor_user_id=authenticated.user.id, actor_session_id=authenticated.session.id,
+                active_role_code=authenticated.role.code, target_type="User",
+                target_public_id=user.public_id, request_id=_request_id(request),
+                metadata=metadata,
+            )
+    except (ResourceNotFoundError, ForbiddenError):
+        if refusal is not None:  # only the refusals decided above; the transaction is already rolled back
+            _audit_refused_reset(request, db, authenticated, user_public_id, refusal)
+        raise
     response.status_code = 204
     return response

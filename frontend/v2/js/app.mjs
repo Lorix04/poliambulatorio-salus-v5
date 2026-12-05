@@ -4,7 +4,9 @@ import { accountActionPage, loginPage } from "./auth-pages.mjs";
 import { createIdentityController } from "./identity-controller.mjs";
 import { createPatientPortalController } from "./patient-portal.mjs";
 import { createReceptionController } from "./reception.mjs";
-import { createRouter, landingPath } from "./router.mjs";
+import { createRouter, isPendingMfa, landingPath } from "./router.mjs";
+import { sessionNotice } from "./auth-errors.mjs";
+import { accountSecurityPage, mfaChallengePage, mfaSetupPage, verifiedLoginPage } from "./mfa-pages.mjs";
 import { createSchedulingController } from "./scheduling-appointments.mjs";
 import { createSessionStore } from "./session-store.mjs";
 import { authShell, patientShell, staffShell } from "./shells.mjs";
@@ -27,9 +29,21 @@ void LOGIN_CONTEXTS;
 const store = createSessionStore();
 const api = createApiClient({
   getCsrfToken: () => store.csrfToken(),
-  onUnauthorized: () => {
+  onUnauthorized: (code) => {
+    // C02: a pending session (second factor not yet verified) goes back to its MFA step, never to an app page.
+    if (code === "MFA_REQUIRED") {
+      identity.restore().then(() => {
+        const restored = store.snapshot().session;
+        // only a pending session goes back to its MFA step; anything else ends here (no navigation loop)
+        if (isPendingMfa(restored)) { router?.navigate(landingPath(restored), { replace: true, force: true }); return; }
+        store.clearAll(); sessionNotice.remember("expired");
+        router?.navigate(loginForSession(restored), { replace: true, force: true });
+      }).catch(() => { store.clearAll(); router?.navigate("/staff/login", { replace: true, force: true }); });
+      return;
+    }
     const target = loginForSession(store.snapshot().session);
     store.clearAll();
+    sessionNotice.remember("expired");
     router?.navigate(target, { replace: true, force: true });
   },
 });
@@ -47,7 +61,7 @@ function loginForSession(session) {
   if (session?.account_context === "ADMINISTRATION") return "/administration/login";
   return "/staff/login";
 }
-function roleCanOpen(route, session) { return route.role === "public" || route.role === session?.active_role?.role_code || (route.role === "STAFF_ANY" && session?.account_context === "STAFF" && session?.active_role?.role_code !== "RECEPTION"); }
+function roleCanOpen(route, session) { return route.role === "public" || route.role === "ANY" || route.role === session?.active_role?.role_code || (route.role === "STAFF_ANY" && session?.account_context === "STAFF" && session?.active_role?.role_code !== "RECEPTION"); }
 async function logout() {
   if (!router.canLeave()) return;
   const target = loginForSession(store.snapshot().session);
@@ -110,7 +124,8 @@ function renderContent(route, session, routeApi, signal, setLeaveGuard) {
     case "manager-privacy": return governancePrivacy(shared);
     case "manager-care-relationships": return governanceCareRelationships(shared);
     case "administration-users": return administrationUsers(shared);
-    case "administration-user": return administrationUserDetail({ ...shared, id: route.params.id });
+    case "administration-user": return administrationUserDetail({ ...shared, id: route.params.id, logout });
+    case "account-security": return accountSecurityPage({ ...shared, logout });
     case "administration-user-new": return administrationNewAccount(shared);
     case "administration-user-assignment": return administrationAssignment({ ...shared, id: route.params.id });
     case "administration-roles": return administrationRoles(shared);
@@ -125,16 +140,27 @@ async function handleRoute(route, { signal, focus, setLeaveGuard }) {
   const routeIdentity = createIdentityController({ api: routeApi, store });
   const session = store.snapshot().session;
   if (!route) { await router.navigate(session ? landingPath(session) : "/staff/login", { replace: true }); return; }
-  if (route.role === "public") {
-    if (session && route.name === "login") { await router.navigate(landingPath(session), { replace: true }); return; }
+  // C02 / ADR-042 D4: a password-only (pending) session reaches nothing but its second-factor step.
+  if (session && isPendingMfa(session) && route.role !== "MFA") { await router.navigate(landingPath(session), { replace: true }); return; }
+  if (route.role === "MFA") {
+    if (!session) { await router.navigate(`/${route.params.context}/login`, { replace: true }); return; }
+    if (!isPendingMfa(session) || landingPath(session) !== location.pathname) { await router.navigate(landingPath(session), { replace: true }); return; }
     const navigate = (...args) => { if (!signal.aborted) return router.navigate(...args); };
-    const view = route.name === "login" ? loginPage({ path: route.pattern, identity: routeIdentity, navigate }) : accountActionPage({ route, identity: routeIdentity, navigate });
+    const view = (route.name === "mfa-setup" ? mfaSetupPage : mfaChallengePage)({ session, api: routeApi, store, navigate, logout, setLeaveGuard });
+    root.replaceChildren(authShell(view.node, view.context, view.variant)); document.title = `${view.title} · Salus`;
+  } else if (route.role === "public") {
+    if (session && (route.name === "login" || route.name === "login-verified")) { await router.navigate(landingPath(session), { replace: true }); return; }
+    const navigate = (...args) => { if (!signal.aborted) return router.navigate(...args); };
+    const view = route.name === "login" ? loginPage({ path: route.pattern, identity: routeIdentity, navigate })
+      : route.name === "login-verified" ? verifiedLoginPage({ route, api: routeApi, store, navigate })
+        : accountActionPage({ route, identity: routeIdentity, navigate });
     root.replaceChildren(authShell(view.node, view.context, view.variant)); document.title = `${view.title} · Salus`;
   } else {
     if (!session) { const login = route.role === "PATIENT" ? "/patient/login" : route.role === "SYSADMIN" ? "/administration/login" : "/staff/login"; await router.navigate(login, { replace: true }); return; }
+    const patientArea = route.role === "PATIENT" || (route.role === "ANY" && session.active_role?.role_code === "PATIENT");
     if (!roleCanOpen(route, session)) { await router.navigate(landingPath(session), { replace: true }); return; }
     let shell;
-    { const content = renderContent(route, session, routeApi, signal, setLeaveGuard); const remaining = new Date(session.idle_expires_at).valueOf() - Date.now(); if (remaining > 0 && remaining <= 300000) content.prepend(alertBox("La sessione sta per scadere. Salva il lavoro e accedi di nuovo quando richiesto.", "warning")); shell = route.role === "PATIENT" ? patientShell({ session, store, api: routeApi, signal, path: location.pathname, logout, content }) : route.role === "STAFF_ANY" ? content : staffShell({ session, store, api: routeApi, signal, path: location.pathname, logout, content }); }
+    { const content = renderContent(route, session, routeApi, signal, setLeaveGuard); const remaining = new Date(session.idle_expires_at).valueOf() - Date.now(); if (remaining > 0 && remaining <= 300000) content.prepend(alertBox("La sessione sta per scadere. Salva il lavoro e accedi di nuovo quando richiesto.", "warning")); shell = patientArea ? patientShell({ session, store, api: routeApi, signal, path: location.pathname, logout, content }) : route.role === "STAFF_ANY" ? content : staffShell({ session, store, api: routeApi, signal, path: location.pathname, logout, content }); }
     root.replaceChildren(shell); document.title = `${root.querySelector("h1")?.textContent || "Salus"} · Salus`;
     const idleRemaining = new Date(session.idle_expires_at).getTime() - Date.now();
     if (Number.isFinite(idleRemaining) && idleRemaining > 0) {

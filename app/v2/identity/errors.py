@@ -33,6 +33,34 @@ class SessionRevokedError(IdentityError):
     status_code = 401
 
 
+class MfaRequiredError(IdentityError):
+    """C02 / ADR-042 D4: the session has verified the password only; the required second factor is pending."""
+
+    code = "MFA_REQUIRED"
+    status_code = 401
+
+
+class MfaCodeInvalidError(IdentityError):
+    """C02: the submitted second-factor code (TOTP or recovery code) was not accepted."""
+
+    code = "MFA_CODE_INVALID"
+    status_code = 401
+
+
+class MfaLastFactorError(IdentityError):
+    """C02: a staff account cannot remove its last active second factor (MFA is mandatory for staff roles)."""
+
+    code = "MFA_LAST_FACTOR"
+    status_code = 409
+
+
+class ReauthenticationRequiredError(IdentityError):
+    """C02 / ADR-042 D8: changing second factors needs an authentication completed within the last few minutes."""
+
+    code = "REAUTHENTICATION_REQUIRED"
+    status_code = 403
+
+
 class RateLimitedError(IdentityError):
     code = "RATE_LIMITED"
     status_code = 429
@@ -111,6 +139,10 @@ PUBLIC_MESSAGES = {
     "SESSION_EXPIRED": "The session has expired",
     "SESSION_REVOKED": "The session is no longer active",
     "RATE_LIMITED": "Too many attempts; try again later",
+    "MFA_REQUIRED": "Complete the second authentication factor to continue",
+    "MFA_CODE_INVALID": "The verification code is not valid",
+    "MFA_LAST_FACTOR": "The last second factor of a staff account cannot be removed",
+    "REAUTHENTICATION_REQUIRED": "Sign in again to change the second authentication factors",
     "INVALID_OR_EXPIRED_TOKEN": "The token is invalid or expired",
     "INVALID_STATE_TRANSITION": "The requested state transition is not allowed",
     "DOCUMENT_SOURCE_INVALIDATED": "The document belongs to an invalidated report; open it as an acknowledged historical consultation",

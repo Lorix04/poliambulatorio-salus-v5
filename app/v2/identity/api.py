@@ -5,14 +5,15 @@ from __future__ import annotations
 from collections.abc import Generator
 from datetime import datetime
 from urllib.parse import urlsplit
-from typing import Literal
+from typing import Any, Literal
+from uuid import UUID
 
 import secrets
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 from sqlalchemy.orm import Session as DbSession
 
-from app.v2.identity.errors import InvalidCsrfError, InvalidOriginError
+from app.v2.identity.errors import InvalidCsrfError, InvalidOriginError, InvalidStateError
 from app.v2.identity.service import (
     AuthenticatedSession,
     IdentityService,
@@ -29,6 +30,32 @@ class LoginRequest(BaseModel):
     email: str
     password: str
     account_context: Literal["PATIENT", "STAFF", "ADMINISTRATION"]
+
+
+class VerifiedLoginRequest(BaseModel):
+    """C02 / ADR-042 D6: password AND one strong factor in the same request; a password alone is a validation error."""
+
+    model_config = ConfigDict(extra="forbid")
+    email: str
+    password: str
+    account_context: Literal["PATIENT", "STAFF", "ADMINISTRATION"]
+    method: Literal["WEBAUTHN", "TOTP", "RECOVERY_CODE"]
+    challenge_id: UUID | None = None
+    credential: dict[str, Any] | None = None
+    code: str | None = Field(default=None, min_length=6, max_length=24)
+
+    @model_validator(mode="after")
+    def _exactly_one_strong_factor(self) -> "VerifiedLoginRequest":
+        if self.method == "WEBAUTHN":
+            if self.challenge_id is None or self.credential is None or self.code is not None:
+                raise ValueError("WEBAUTHN requires challenge_id and credential")
+        elif self.code is None or self.credential is not None or self.challenge_id is not None:
+            raise ValueError("TOTP and RECOVERY_CODE require code")
+        return self
+
+
+class EmptyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 class RecoveryRequest(BaseModel):
@@ -128,7 +155,11 @@ def _clear_session_cookie(response: Response, settings: Settings) -> None:
 
 
 def _context_data(
-    context: SessionContext, capabilities: frozenset[str] = frozenset()
+    context: SessionContext,
+    capabilities: frozenset[str] = frozenset(),
+    *,
+    mfa_state: str = "SATISFIED",
+    mfa_methods: tuple[str, ...] = (),
 ) -> dict[str, object]:
     def role_data(role):
         return {
@@ -147,7 +178,10 @@ def _context_data(
         "idle_expires_at": context.idle_expires_at.isoformat(),
         "absolute_expires_at": context.absolute_expires_at.isoformat(),
         "csrf_token": context.csrf_token,
-        "capabilities": sorted(capabilities),
+        # C02 / ADR-042 D4: no capability is disclosed before the required second factor is verified.
+        "capabilities": sorted(capabilities) if mfa_state == "SATISFIED" else [],
+        "mfa_state": mfa_state,
+        "mfa_methods": list(mfa_methods),
     }
 
 
@@ -186,6 +220,62 @@ def authenticated_mutation(
     return authenticated
 
 
+def mfa_session(
+    request: Request,
+    db: DbSession = Depends(_db),
+    service: IdentityService = Depends(_service),
+    settings: Settings = Depends(_settings),
+) -> AuthenticatedSession:
+    """C02 / ADR-042 D4: also accepts a password-only (pending) session. Used ONLY by GET /auth/session, logout and the
+    /auth/mfa/* endpoints; it never binds the per-transaction authorization guard."""
+    raw_token = request.cookies.get(cookie_name(settings))
+    return service.authenticate(db, raw_token=raw_token, touch=request.method == "GET", allow_pending=True)
+
+
+def mfa_mutation(
+    request: Request,
+    authenticated: AuthenticatedSession = Depends(mfa_session),
+    _origin: None = Depends(enforce_origin),
+) -> AuthenticatedSession:
+    supplied = request.headers.get("X-CSRF-Token")
+    if supplied is None or not secrets.compare_digest(supplied, authenticated.session.csrf_token):
+        raise InvalidCsrfError()
+    return authenticated
+
+
+def webauthn_offered(request: Request) -> bool:
+    """Passkeys are offered only when a relying party exists AND this page is served from its host (ADR-042 D1).
+
+    A browser refuses a ceremony whose RP ID is not the page host (or a parent domain): offering it elsewhere would be a
+    non-functional control. This only filters what is offered; every ceremony is still verified against the RP origins.
+    """
+    party = request.app.state.mfa_service.webauthn
+    if party is None:
+        return False
+    origin = request.headers.get("Origin")
+    host = urlsplit(origin).hostname if origin else urlsplit(f"//{request.headers.get('Host', '')}").hostname
+    host = (host or "").lower()
+    return host == party.rp_id or host.endswith("." + party.rp_id)
+
+
+def offered_mfa_methods(request: Request, methods: tuple[str, ...]) -> tuple[str, ...]:
+    """WEBAUTHN is offered only where it can work (ADR-042 D1, fail closed)."""
+    if not webauthn_offered(request):
+        return tuple(method for method in methods if method != "WEBAUTHN")
+    return methods
+
+
+def session_payload(request: Request, db: DbSession, authenticated: AuthenticatedSession) -> dict[str, object]:
+    state = authenticated.session.mfa_state
+    if state == "SATISFIED":
+        capabilities = request.app.state.authorization_service.capabilities_for_user_role(
+            db, authenticated.session.active_user_role_id
+        )
+        return _context_data(authenticated.context, capabilities)
+    methods = request.app.state.identity_service.mfa_methods_for(db, authenticated)
+    return _context_data(authenticated.context, mfa_state=state, mfa_methods=offered_mfa_methods(request, methods))
+
+
 @router.post("/login", dependencies=[Depends(enforce_pre_auth)])
 def login(
     payload: LoginRequest,
@@ -203,6 +293,20 @@ def login(
         client_host=_client_host(request),
         request_id=_request_id(request),
     )
+    service.end_presented_session(db, raw_token=request.cookies.get(cookie_name(settings)),
+                                  request_id=_request_id(request), client_host=_client_host(request))
+    _set_session_cookie(response, settings, result.raw_session_token)
+    if result.mfa_state != "SATISFIED":
+        return {"data": _context_data(result.context, mfa_state=result.mfa_state,
+                                      mfa_methods=offered_mfa_methods(request, result.mfa_methods))}
+    capabilities = request.app.state.authorization_service.capabilities_for_user_role(
+        db, result.context.active_role.user_role_public_id
+    )
+    return {"data": _context_data(result.context, capabilities)}
+
+
+def _application_login_response(request: Request, response: Response, db: DbSession, settings: Settings,
+                                result) -> dict[str, object]:
     _set_session_cookie(response, settings, result.raw_session_token)
     capabilities = request.app.state.authorization_service.capabilities_for_user_role(
         db, result.context.active_role.user_role_public_id
@@ -210,16 +314,46 @@ def login(
     return {"data": _context_data(result.context, capabilities)}
 
 
+@router.post("/login/verified/options", dependencies=[Depends(enforce_pre_auth)])
+def verified_login_options(
+    payload: EmptyBody,
+    request: Request,
+    db: DbSession = Depends(_db),
+) -> dict[str, object]:
+    if not webauthn_offered(request):
+        raise InvalidStateError()  # no challenge for a page whose host cannot be the relying party (ADR-042 D1)
+    return {"data": request.app.state.alternative_login.passkey_options(db)}
+
+
+@router.post("/login/verified", dependencies=[Depends(enforce_pre_auth)])
+def verified_login(
+    payload: VerifiedLoginRequest,
+    request: Request,
+    response: Response,
+    db: DbSession = Depends(_db),
+    settings: Settings = Depends(_settings),
+) -> dict[str, object]:
+    """Alternative path while the password throttle blocks the account (ADR-040, ADR-042 D6, L3-BL-LOCK)."""
+    service = request.app.state.alternative_login
+    common = {"email": payload.email, "password": payload.password, "requested_context": payload.account_context,
+              "client_host": _client_host(request), "request_id": _request_id(request)}
+    if payload.method == "WEBAUTHN":
+        result = service.login_with_passkey(db, challenge_id=payload.challenge_id, credential=payload.credential, **common)
+    else:
+        result = service.login_with_code(db, method=payload.method, code=payload.code, **common)
+    request.app.state.identity_service.end_presented_session(
+        db, raw_token=request.cookies.get(cookie_name(settings)), request_id=common["request_id"],
+        client_host=common["client_host"])
+    return _application_login_response(request, response, db, settings, result)
+
+
 @router.get("/session")
 def restore_session(
     request: Request,
     db: DbSession = Depends(_db),
-    authenticated: AuthenticatedSession = Depends(authenticated_session),
+    authenticated: AuthenticatedSession = Depends(mfa_session),
 ) -> dict[str, object]:
-    capabilities = request.app.state.authorization_service.capabilities_for_user_role(
-        db, authenticated.session.active_user_role_id
-    )
-    return {"data": _context_data(authenticated.context, capabilities)}
+    return {"data": session_payload(request, db, authenticated)}
 
 
 @router.post("/logout", status_code=204)
@@ -229,7 +363,7 @@ def logout(
     db: DbSession = Depends(_db),
     service: IdentityService = Depends(_service),
     settings: Settings = Depends(_settings),
-    authenticated: AuthenticatedSession = Depends(authenticated_mutation),
+    authenticated: AuthenticatedSession = Depends(mfa_mutation),
 ) -> Response:
     service.logout(
         db,
@@ -250,7 +384,7 @@ def password_recovery(
     service: IdentityService = Depends(_service),
 ) -> dict[str, dict[str, str]]:
     service.request_password_reset(
-        db, email=payload.email, request_id=_request_id(request)
+        db, email=payload.email, request_id=_request_id(request), client_host=_client_host(request)
     )
     return {"data": {"status": "ACCEPTED"}}
 

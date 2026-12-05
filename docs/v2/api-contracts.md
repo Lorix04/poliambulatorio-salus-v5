@@ -221,3 +221,33 @@ Per direct-object sensibili (`Patient`, `Encounter`, `Report`, `Document`), asse
 - `GET /api/v2/governance/services`: adds optional `q` (case-insensitive service name substring), `specialty` (exact displayed specialty name) and `status` (`ACTIVE` or `INACTIVE`). Filters run before pagination/count and retain the `catalog.manage` permission + organization constraint.
 
 **Release gate:** The static OpenAPI snapshot is updated for review; it must be regenerated and compared with the actual FastAPI OpenAPI document in a configured environment before release. The isolated tests use fake SQL sessions and do not confirm live DB migrations, security headers, timing or transport.
+
+## C02 — secondo fattore e accesso verificato (ADR-042)
+
+Tutti i POST richiedono JSON, Origin fidato e CSRF di sessione. Fanno eccezione i due endpoint anonimi `login/verified*`, che usano Origin e JSON come il login. I corpi usano `extra="forbid"`.
+
+| Metodo e percorso | Sessione | Corpo | Risposta |
+|---|---|---|---|
+| `POST /api/v2/auth/login` | — | invariato | `data` di sessione con `mfa_state` (`SATISFIED`/`CHALLENGE`/`ENROLLMENT`) e `mfa_methods`; `capabilities` vuoto finché non è SATISFIED |
+| `POST /api/v2/auth/mfa/totp/enroll` | ENROLLMENT o SATISFIED (step-up) | `{label?}` | 201 `{factor_public_id, secret, otpauth_uri, qr_svg_data_uri}` |
+| `POST /api/v2/auth/mfa/totp/confirm` | ENROLLMENT o SATISFIED (step-up) | `{factor_public_id, code}` | `{session, recovery_codes[]}`; i codici solo alla prima attivazione; da ENROLLMENT: nuovo cookie e nuovo `session.csrf_token` (C02.1) |
+| `POST /api/v2/auth/mfa/webauthn/registration/options` | ENROLLMENT o SATISFIED (step-up) | `{}` | `{public_key}` (PublicKeyCredentialCreationOptions JSON) |
+| `POST /api/v2/auth/mfa/webauthn/registration/verify` | ENROLLMENT o SATISFIED (step-up) | `{credential, label?}` | `{session, recovery_codes[]}`; da ENROLLMENT: nuovo cookie e nuovo `session.csrf_token` (C02.1) |
+| `POST /api/v2/auth/mfa/webauthn/authentication/options` | CHALLENGE | `{}` | `{public_key}` (PublicKeyCredentialRequestOptions JSON) |
+| `POST /api/v2/auth/mfa/webauthn/authentication/verify` | CHALLENGE | `{credential}` | sessione SATISFIED con nuovo cookie e nuovo `csrf_token` (C02.1) |
+| `POST /api/v2/auth/mfa/verify` | CHALLENGE | `{method: TOTP\|RECOVERY_CODE, code}` | sessione SATISFIED con nuovo cookie e nuovo `csrf_token` (C02.1) |
+| `GET /api/v2/auth/mfa/factors` | SATISFIED | — | `{factors[], recovery_codes_remaining, required, webauthn_available}`; nessun segreto o chiave |
+| `DELETE /api/v2/auth/mfa/factors/{id}` | SATISFIED (step-up) | — | elenco aggiornato; 409 `MFA_LAST_FACTOR` per l'ultimo fattore dello staff |
+| `POST /api/v2/auth/mfa/recovery-codes` | SATISFIED (step-up) | `{}` | 201 `{recovery_codes[]}` |
+| `POST /api/v2/auth/login/verified/options` | anonimo | `{}` | `{challenge_id, public_key}` (challenge individuabile) |
+| `POST /api/v2/auth/login/verified` | anonimo | `{email, password, account_context, method, challenge_id+credential \| code}` | sessione SATISFIED; 422 se manca il fattore; un codice di recupero si consuma solo ad accesso riuscito (C02.1) |
+| `POST /api/v2/admin/users/{id}/mfa/reset` | SATISFIED, `identity.user.manage`, autenticazione forte negli ultimi 10 minuti (C02.1) | `{reason_code: DEVICE_LOST\|FACTOR_COMPROMISED, identity_verified: true}` | 204; 403 `REAUTHENTICATION_REQUIRED` se l'autenticazione forte è più vecchia di 10 minuti (prima di cercare l'account); 403 sul proprio account; 404 se l'account non esiste o è fuori perimetro; 422 se manca il motivo o l'attestazione non è `true`. I rifiuti per sessione non recente, proprio account e account inesistente o fuori perimetro sono auditati come `ACCESS_DENIED` con `reason_code` (C02.1); il 403 per permesso mancante è auditato dal controllo di autorizzazione; i rifiuti CSRF e di origine seguono la regola comune degli altri endpoint |
+
+**Rotazione (C02.1, ADR-042 «C02.1 — E2»).** La risposta che completa una sessione pendente imposta il nuovo cookie di sessione e restituisce il nuovo `csrf_token`; il cookie e il CSRF pendenti sono rifiutati da quel momento (401 con il vecchio cookie, 403 `INVALID_CSRF` con il vecchio CSRF). Il rifiuto vale anche per una richiesta, logout compreso, autenticata con il cookie pendente prima del completamento e servita dopo: 401. Il client deve adottare la sessione restituita.
+
+**Errori** (`error-catalog.md`):
+- 401 `MFA_REQUIRED`, `MFA_CODE_INVALID`;
+- 403 `REAUTHENTICATION_REQUIRED`;
+- 409 `MFA_LAST_FACTOR`, `INVALID_STATE_TRANSITION` (metodo non disponibile o stato errato);
+- 400 `INVALID_OR_EXPIRED_TOKEN` (challenge scaduta o consumata);
+- 429 `RATE_LIMITED`.

@@ -77,6 +77,10 @@ RUNTIME_TABLE_PRIVILEGES: dict[str, frozenset[str]] = {
     "alembic_version": frozenset({"SELECT"}),
     "allergies": _SI, "medication_statements": _SI, "problems": _SI, "appointment_history": _SI,
     "appointments": _SIU, "audit_events": frozenset({"INSERT"}),
+    # C02 / ADR-042: MFA storage, soft revocation (runtime never deletes factors, codes or challenges).
+    "mfa_factors": _SIU,
+    "mfa_recovery_codes": _SIU,
+    "mfa_challenges": _SIU,
     "auth_throttles": frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"}),
     "availability_exceptions": _SIU, "availability_templates": _SIU, "care_relationships": _SIU, "clinical_codes": _SIU,
     "closure_days": _SIU, "consent_records": _SI, "document_links": _SIU, "documents": _SIU,

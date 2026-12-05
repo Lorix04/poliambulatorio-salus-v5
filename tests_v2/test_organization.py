@@ -30,7 +30,7 @@ from app.v2.organization.models import (
 )
 from app.v2.organization.service import OrganizationService
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, complete_mfa_for_tests, create_user
 
 
 ORIGIN = {"Origin": "http://testserver"}
@@ -46,11 +46,11 @@ def organization_app(settings, delivery=None):
 
 def login(client: TestClient, email: str) -> dict[str, object]:
     context = "ADMINISTRATION" if "admin" in email else "STAFF"
-    response = client.post(
+    response = complete_mfa_for_tests(client, client.post(
         "/api/v2/auth/login",
         headers=ORIGIN,
         json={"email": email, "password": PASSWORD, "account_context": context},
-    )
+    ))
     assert response.status_code == 200, response.text
     return response.json()["data"]
 

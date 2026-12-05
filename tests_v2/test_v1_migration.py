@@ -35,7 +35,7 @@ def _target_settings(owner_settings, database=TARGET_DB):
     return Settings(
         _env_file=None, APP_ENV="test", DATABASE_URL=url.render_as_string(hide_password=False),
         SALUS_TEST_DATABASE="1", ORGANIZATION_TIMEZONE="Europe/Rome",
-        AUDIT_IP_HMAC_KEY="11" * 32, AUTH_THROTTLE_HMAC_KEY="22" * 32,
+        AUDIT_IP_HMAC_KEY="11" * 32, AUTH_THROTTLE_HMAC_KEY="22" * 32, MFA_ENCRYPTION_KEY="33" * 32,
     )
 
 

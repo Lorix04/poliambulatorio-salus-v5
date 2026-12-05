@@ -41,6 +41,7 @@ from app.v2.scheduling.service import SchedulingService
 from app.v2.shared.clock import FrozenClock
 from tests_v2.identity_support import AUDIT_HMAC_KEY, NOW, PASSWORD
 from tests_v2.scheduling_support import build_scheduling_fixture
+from tests_v2.identity_support import complete_mfa_for_tests
 
 
 def services(clock=None):
@@ -590,11 +591,11 @@ def test_appointment_http_contract_idempotency_etag_and_if_match(
     )
     origin = {"Origin": "http://testserver"}
     with TestClient(app) as client:
-        login = client.post(
+        login = complete_mfa_for_tests(client, client.post(
             "/api/v2/auth/login",
             headers=origin,
             json={"email": "reception.scheduling@example.com", "password": PASSWORD, "account_context": "STAFF"},
-        )
+        ))
         assert login.status_code == 200, login.text
         csrf = login.json()["data"]["csrf_token"]
         headers = {**origin, "X-CSRF-Token": csrf, "Idempotency-Key": "http-booking"}

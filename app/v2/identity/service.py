@@ -17,6 +17,7 @@ from app.v2.identity.delivery import IdentityDelivery
 from app.v2.identity.errors import (
     InvalidStateError,
     InvalidTokenError,
+    MfaRequiredError,
     RateLimitedError,
     SessionExpiredError,
     SessionRevokedError,
@@ -25,6 +26,7 @@ from app.v2.identity.errors import (
 from app.v2.identity.models import (
     AuthThrottle,
     Invitation,
+    MfaFactor,
     PasswordResetToken,
     Role,
     Session,
@@ -55,6 +57,21 @@ ROLE_CODES = (
 STAFF_ROLE_CODES = frozenset(set(ROLE_CODES) - {"PATIENT", "SYSADMIN"})
 # identity-policy.md "Throttle autenticazione" / ADR-039: 5 failures per (identifier, client) bucket in 15 minutes.
 LOGIN_FAILURE_BUDGET = 5
+# C02 / ADR-042 D5 (L3-BL-18): password-recovery requests per account and client, and per account, in 15 minutes.
+RECOVERY_BUDGET_PER_CLIENT = 3
+RECOVERY_BUDGET_PER_ACCOUNT = 10
+RECOVERY_WINDOW = timedelta(minutes=15)
+# C02 / ADR-040, ADR-042 D3/D4: roles that always need a second factor, lifetime of a password-only (pending) session.
+MFA_REQUIRED_ROLE_CODES = frozenset({"SYSADMIN", "HEALTH_MANAGER", "DOCTOR", "NURSE", "RECEPTION", "AUDITOR"})
+PENDING_MFA_LIFETIME = timedelta(minutes=10)
+ENROLLABLE_MFA_METHODS = ("TOTP", "WEBAUTHN")
+
+
+def mfa_state_for(role_code: str, has_active_factor: bool) -> str:
+    """SATISFIED (no second factor needed now), CHALLENGE (verify an active factor) or ENROLLMENT (enrol a first one)."""
+    if has_active_factor:
+        return "CHALLENGE"
+    return "ENROLLMENT" if role_code in MFA_REQUIRED_ROLE_CODES else "SATISFIED"
 THROTTLE_ATTEMPT_CEILING = 32767  # auth_throttles.attempt_count is SMALLINT; blocked attempts saturate here
 THROTTLE_CLEANUP_BATCH = 500
 THROTTLE_BLOCKED_CEILING = 2_000_000_000  # auth_throttles.blocked_count is INTEGER
@@ -77,6 +94,12 @@ def _bucket_ref(bucket_hash: bytes, window_started_at: datetime, *, key: bytes) 
 def _storable_identifier(identifier: str) -> bool:
     """Control characters (NUL included) can never belong to an account and PostgreSQL rejects NUL in text."""
     return not any(ord(character) < 32 or ord(character) == 127 for character in identifier)
+
+
+def session_lifetimes(role_code: str) -> tuple[timedelta, timedelta]:
+    """(idle, absolute) lifetime of an application session: staff 30 min / 8 h, Patient 60 min / 24 h."""
+    staff_capable = role_code != "PATIENT"
+    return timedelta(minutes=30 if staff_capable else 60), timedelta(hours=8 if staff_capable else 24)
 
 
 def account_context(role_code: str) -> str:
@@ -112,7 +135,7 @@ def _guard_authenticated_transaction(db, transaction, connection) -> None:
             "JOIN role_permissions rp ON rp.role_id=r.id "
             "JOIN permissions p ON p.id=rp.permission_id "
             "WHERE s.id=:session_id AND s.user_id=:user_id "
-            "AND s.active_user_role_id=:assignment_id AND s.revoked_at IS NULL "
+            "AND s.active_user_role_id=:assignment_id AND s.revoked_at IS NULL AND s.mfa_state='SATISFIED' "
             "AND ur.is_current AND ur.active AND r.active "
             "AND ur.role_id=:role_id "
             "AND ur.organization_id IS NOT DISTINCT FROM :organization_id "
@@ -166,6 +189,8 @@ class SessionContext:
 class LoginResult:
     context: SessionContext
     raw_session_token: str
+    mfa_state: str = "SATISFIED"
+    mfa_methods: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +201,9 @@ class AuthenticatedSession:
     context: SessionContext
     organization_id: int | None
     location_id: int | None
+    # C02.1 (C02-EXT-02): digest of the token THIS request presented. A later locked re-read of the session row refreshes
+    # `session` in place, so a rotation committed meanwhile is detected by comparing the row with this value.
+    presented_token_digest: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,18 +537,24 @@ class IdentityService:
                         selected_link, selected_role = rows[0]
 
                     if failure is None:
-                        if throttle is not None:
-                            self._summarize_window(db, throttle)  # success after an expired window
-                        db.execute(
-                            delete(AuthThrottle).where(
-                                AuthThrottle.bucket_hash == bucket_hash
+                        active_kinds = sorted(set(db.scalars(
+                            select(MfaFactor.kind).where(MfaFactor.user_id == user.id, MfaFactor.status == "ACTIVE")
+                        )))
+                        mfa_state = mfa_state_for(selected_role.code, bool(active_kinds))
+                        if mfa_state == "SATISFIED":
+                            if throttle is not None:
+                                self._summarize_window(db, throttle)  # success after an expired window
+                            # ADR-042 D5: the bucket is reset only by a complete authentication.
+                            db.execute(
+                                delete(AuthThrottle).where(
+                                    AuthThrottle.bucket_hash == bucket_hash
+                                )
                             )
-                        )
                         raw_token, token_hash = issue_secret()
                         csrf_token, _csrf_hash = issue_secret()
-                        staff_capable = selected_role.code != "PATIENT"
-                        idle_delta = timedelta(minutes=30 if staff_capable else 60)
-                        absolute_delta = timedelta(hours=8 if staff_capable else 24)
+                        idle_delta, absolute_delta = session_lifetimes(selected_role.code)
+                        if mfa_state != "SATISFIED":
+                            idle_delta = absolute_delta = PENDING_MFA_LIFETIME
                         identity_session = Session(
                             user_id=user.id,
                             active_user_role_id=selected_link.id,
@@ -530,9 +564,27 @@ class IdentityService:
                             last_seen_at=now,
                             idle_expires_at=now + idle_delta,
                             absolute_expires_at=now + absolute_delta,
+                            mfa_state=mfa_state,
                         )
                         db.add(identity_session)
                         db.flush()
+                        if mfa_state != "SATISFIED":
+                            # review S-03: the correct password of a second-factor account leaves a trace even when
+                            # the second factor is never attempted (LOGIN_SUCCESS only follows the second factor)
+                            self.audit.append(
+                                db, event_code="MFA_CHALLENGE_STARTED", outcome="SUCCESS", actor_user_id=user.id,
+                                actor_session_id=identity_session.id, active_role_code=selected_role.code,
+                                target_type="User", target_public_id=user.public_id, request_id=request_id,
+                                source_ip=client_host, metadata={"reason_code": mfa_state},
+                            )
+                            methods = (
+                                tuple(active_kinds) + ("RECOVERY_CODE",) if mfa_state == "CHALLENGE"
+                                else ENROLLABLE_MFA_METHODS
+                            )
+                            context = self._session_context(identity_session, user, selected_link, selected_role, rows)
+                            result = LoginResult(context=context, raw_session_token=raw_token,
+                                                 mfa_state=mfa_state, mfa_methods=methods)
+                    if failure is None and result is None:
                         self.audit.append(
                             db,
                             event_code="LOGIN_SUCCESS",
@@ -552,14 +604,26 @@ class IdentityService:
                             selected_role,
                             rows,
                         )
-                        result = LoginResult(context=context, raw_session_token=raw_token)
+                        result = LoginResult(context=context, raw_session_token=raw_token, mfa_state="SATISFIED")
         if failure is not None:
             raise failure
         assert result is not None
         return result
 
+    def mfa_methods_for(self, db: DbSession, authenticated: AuthenticatedSession) -> tuple[str, ...]:
+        """Methods offered to a pending session: enrolment choices, or the active factor kinds plus recovery codes."""
+        if authenticated.session.mfa_state == "ENROLLMENT":
+            return ENROLLABLE_MFA_METHODS
+        with db.begin():
+            kinds = sorted(set(db.scalars(
+                select(MfaFactor.kind).where(
+                    MfaFactor.user_id == authenticated.user.id, MfaFactor.status == "ACTIVE"
+                )
+            )))
+        return tuple(kinds) + ("RECOVERY_CODE",)
+
     def authenticate(
-        self, db: DbSession, *, raw_token: str | None, touch: bool
+        self, db: DbSession, *, raw_token: str | None, touch: bool, allow_pending: bool = False
     ) -> AuthenticatedSession:
         if not raw_token:
             raise UnauthenticatedError()
@@ -631,14 +695,44 @@ class IdentityService:
                         role,
                         rows,
                     )
-                    authenticated = AuthenticatedSession(
-                        identity_session, user, role, context,
-                        link.organization_id, link.location_id,
-                    )
+                    if identity_session.mfa_state != "SATISFIED" and not allow_pending:
+                        # ADR-042 D4: a password-only session reaches nothing but the MFA endpoints and logout.
+                        failure = MfaRequiredError()
+                    else:
+                        authenticated = AuthenticatedSession(
+                            identity_session, user, role, context,
+                            link.organization_id, link.location_id,
+                            digest_secret(raw_token),
+                        )
         if failure is not None:
             raise failure
         assert authenticated is not None
         return authenticated
+
+    def end_presented_session(
+        self, db: DbSession, *, raw_token: str | None, request_id: str | None, client_host: str | None
+    ) -> None:
+        """F9 (ADR-042 D8): after a successful login, the session the browser was still presenting is ended.
+
+        The browser replaces the cookie anyway; without this the abandoned session (application or pending MFA) would
+        stay usable by whoever copied the old cookie until it expires."""
+        if not raw_token:
+            return
+        with db.begin():
+            previous = db.scalar(
+                select(Session)
+                .where(Session.token_hash == digest_secret(raw_token), Session.revoked_at.is_(None))
+                .with_for_update()
+            )
+            if previous is None:
+                return
+            previous.revoked_at = self.clock.now()
+            self.audit.append(
+                db, event_code="SESSION_REVOKED", outcome="SUCCESS", actor_user_id=previous.user_id,
+                actor_session_id=previous.id, target_type="Session", target_public_id=previous.public_id,
+                request_id=request_id, source_ip=client_host,
+                metadata={"reason_code": "NEW_LOGIN", "session_count": 1},
+            )
 
     def logout(
         self,
@@ -649,7 +743,13 @@ class IdentityService:
         client_host: str | None,
     ) -> None:
         with db.begin():
-            identity_session = db.get(Session, authenticated.session.id, with_for_update=True)
+            identity_session = db.get(Session, authenticated.session.id, with_for_update=True, populate_existing=True)
+            # C02.1 (security review C021-SR-06): a logout that authenticated with a pending token the session no longer
+            # has (rotated by a completion committed meanwhile) is rejected like any other use of the old cookie.
+            if identity_session is None or not hmac.compare_digest(
+                identity_session.token_hash, authenticated.presented_token_digest
+            ):
+                raise UnauthenticatedError()
             identity_session.revoked_at = self.clock.now()
             self.audit.append(
                 db,
@@ -708,8 +808,48 @@ class IdentityService:
                 request_id=request_id,
             )
 
+    def _recovery_over_budget(self, db: DbSession, *, lookup: str, client_host: str | None,
+                              request_id: str | None) -> bool:
+        """Count one recovery request in the (account, client) and (account) buckets; True when either is over budget.
+
+        The public answer stays the uniform 202 (no enumeration); an over-budget request simply issues no token.
+        The per-client bucket is checked first and a request it refuses never reaches the per-account bucket.
+        The first request over a budget is audited (AUTH_THROTTLE_ACTIVATED, blocking_layer RECOVERY)."""
+        over = False
+        now = self.clock.now()
+        # Without a client address (direct service use) the per-client bucket would be the account bucket itself.
+        scopes = [(None, RECOVERY_BUDGET_PER_ACCOUNT)]
+        if client_host is not None:
+            scopes.insert(0, (client_host, RECOVERY_BUDGET_PER_CLIENT))
+        for client, budget in scopes:
+            bucket = hash_auth_throttle(f"recovery:{lookup}", client, key=self.auth_throttle_hmac_key)
+            db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": int.from_bytes(bucket[:8], "big", signed=True)})
+            row = db.scalar(select(AuthThrottle).where(AuthThrottle.bucket_hash == bucket).with_for_update())
+            if row is None:
+                row = AuthThrottle(bucket_hash=bucket, attempt_count=1, window_started_at=now,
+                                   window_end=now + RECOVERY_WINDOW)
+                db.add(row)
+            elif row.window_end <= now:
+                row.attempt_count, row.window_started_at, row.window_end = 1, now, now + RECOVERY_WINDOW
+            elif row.attempt_count < THROTTLE_ATTEMPT_CEILING:
+                row.attempt_count += 1
+            if row.attempt_count == budget + 1:
+                self.audit.append(
+                    db, event_code="AUTH_THROTTLE_ACTIVATED", outcome="DENIED", request_id=request_id,
+                    source_ip=client_host,
+                    metadata={"failure_category": "RATE_LIMITED", "blocking_layer": "RECOVERY",
+                              "reason_code": "PASSWORD_RECOVERY"},
+                )
+            if row.attempt_count > budget:
+                # review S-01: refused here, so the next (per-account) bucket is not charged - one client alone
+                # cannot exhaust the account budget and block the owner's recovery from another address
+                over = True
+                break
+        db.flush()
+        return over
+
     def request_password_reset(
-        self, db: DbSession, *, email: str, request_id: str | None
+        self, db: DbSession, *, email: str, request_id: str | None, client_host: str | None = None
     ) -> bool:
         # Production-like deployments without an approved delivery adapter fail
         # closed before account lookup while preserving the public 202 contract.
@@ -721,10 +861,14 @@ class IdentityService:
             return False
         pending: _PendingDelivery | None = None
         with db.begin():
+            if self._recovery_over_budget(db, lookup=normalized.lookup_key, client_host=client_host,
+                                          request_id=request_id):
+                return False
             user = db.scalar(
                 select(User).where(User.normalized_email == normalized.lookup_key)
             )
-            if user is not None and user.status in {"ACTIVE", "LOCKED", "SUSPENDED"}:
+            # ADR-042 D7 (F5): only an ACTIVE account can recover its password; an administrator decides the others.
+            if user is not None and user.status == "ACTIVE":
                 now = self.clock.now()
                 db.execute(
                     update(PasswordResetToken)
@@ -775,7 +919,9 @@ class IdentityService:
             if reset is None or reset.status != "ISSUED" or reset.expires_at <= now:
                 raise InvalidTokenError()
             user = db.get(User, reset.user_id, with_for_update=True)
-            if user is None or user.password_hash is None:
+            if user is None or user.status != "ACTIVE":
+                raise InvalidTokenError()  # ADR-042 D7: the account left ACTIVE after the token was issued
+            if user.password_hash is None:
                 raise InvalidStateError()
             if self.passwords.verify(new_password, user.password_hash):
                 raise InvalidStateError()

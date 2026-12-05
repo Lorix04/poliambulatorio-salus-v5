@@ -39,6 +39,18 @@ La release evidence registra Python 3.12 patch, PostgreSQL 17 patch, `btree_gist
 - dataset demo sintetico e guard non-production verificati;
 - MFA obbligatoria e verificata per SYSADMIN, HEALTH_MANAGER, DOCTOR, NURSE, RECEPTION e AUDITOR, con decisione documentata per PATIENT ([ADR-040](adr/ADR-040-mfa-and-adaptive-authentication-requirement.md), fase C02);
 - requisito «nessun blocco di altri utenti provocabile da terzi» non più PARTIAL (ADR-039, ADR-040).
+  - Stato C02: la variante passkey del percorso alternativo è robusta (ADR-042 D6). La variante codice e gli account senza fattore restano PARTIAL, quindi il punto resta aperto.
+- MFA: implementata e testata in C02 (ADR-042). Il gate resta aperto fino all'approvazione del commit C02 e alla prova runtime documentata nei report C02.
+  - C02.1 (chiusura della revisione esterna, ADR-042 «C02.1»):
+    - step-up dell'amministratore e attestazione per il reset assistito;
+    - rotazione di token e CSRF al completamento;
+    - limiti nginx per famiglia;
+    - ordine dei controlli nella variante codice.
+
+    Restano aperti, tra gli altri: il provisioning della chiave MFA (C02-BL-01, bloccante per la produzione e per lo stack di default), la cerimonia passkey nel browser (C11, C02-BL-06), la prova con autenticatore fisico (C11, C02-BL-19), la policy UV WebAuthn (C02-BL-20), la fiducia al primo uso della prima iscrizione (C02-BL-08), la disponibilità dell'account (C02-BL-21) e la decisione sul reset tra SYSADMIN (C02-BL-18). L'elenco autorevole è il backlog obbligatorio C02.1 (`C02_1_MANDATORY_BACKLOG.md`), distribuito nel pacchetto di consegna C02.1 e conservato nella cartella locale `artifacts/qa-salus-v5-claude-c02_1-20261205/`, che non è versionata.
+- **Precondizione di deployment (C02.1, ADR-039 §5):** i limiti nginx per famiglia e l'aggregato sono per client solo finché nginx è il bordo. Davanti a un bilanciatore:
+  - serve una configurazione `set_real_ip_from`/`real_ip_header` progettata e testata;
+  - senza, tutti gli utenti condividono un bucket e un solo client li blocca tutti (L3-BL-09).
 
 ## Promozione
 

@@ -8,7 +8,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.v2.identity.models import (
-    AuditEvent, AuthThrottle, Invitation, PasswordResetToken,
+    AuditEvent, AuthThrottle, Invitation, MfaChallenge, MfaFactor, MfaRecoveryCode, PasswordResetToken,
     Role, Session as IdentitySession, User, UserRole,
 )
 from app.v2.identity.security import PasswordService, normalize_email
@@ -49,7 +49,7 @@ def clear_identity_data(factory: sessionmaker[Session]) -> None:
             EncounterParticipant, CareRelationship, Encounter,
             ResourceOccupancy, AppointmentHistory, IdempotencyRecord, Appointment,
             AvailabilityException, AvailabilityTemplate, ClosureDay, ScheduleBlock,
-            LegacyProvenance, MigrationBatch, ConsentRecord, PrivacyNoticeVersion, Notification, OutboxEvent, AuditEvent, PasswordResetToken, Invitation, PatientAccountLink, IdentitySession,
+            LegacyProvenance, MigrationBatch, ConsentRecord, PrivacyNoticeVersion, Notification, OutboxEvent, AuditEvent, PasswordResetToken, Invitation, PatientAccountLink, MfaChallenge, MfaRecoveryCode, MfaFactor, IdentitySession,
             AuthThrottle, PractitionerService, ProfessionalCredential,
             PractitionerRole, Practitioner, StaffMember, Patient, Room,
             HealthcareService, ClinicalCode, Specialty, UserRole, Location,
@@ -95,3 +95,29 @@ def create_user(
                 )
             )
         return user.id
+
+
+def complete_mfa_for_tests(client, response):
+    """C02 TEST FIXTURE ONLY - never available to the application.
+
+    Tests that exercise staff features (not MFA) log in with a password; since C02 a staff password opens only a pending
+    session (ADR-042 D4). This helper marks that pending session as MFA-satisfied directly in the test database, restores
+    the normal staff lifetimes and returns the GET /auth/session response (same shape as a satisfied login: csrf_token,
+    capabilities). The real second-factor flows are covered end to end by tests_v2/test_c02_*.py."""
+    from datetime import timedelta as _timedelta
+
+    from app.v2.identity.security import digest_secret
+
+    if response.status_code != 200:
+        return response
+    data = response.json().get("data") or {}
+    if data.get("mfa_state", "SATISFIED") == "SATISFIED":
+        return response
+    token = next(value for name, value in response.cookies.items() if name.endswith("salus_session"))
+    with client.app.state.session_factory.begin() as db:
+        row = db.scalar(select(IdentitySession).where(IdentitySession.token_hash == digest_secret(token)))
+        row.mfa_state = "SATISFIED"
+        row.mfa_verified_at = row.created_at
+        row.idle_expires_at = row.created_at + _timedelta(minutes=30)
+        row.absolute_expires_at = row.created_at + _timedelta(hours=8)
+    return client.get("/api/v2/auth/session")

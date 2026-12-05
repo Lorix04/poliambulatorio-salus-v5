@@ -7,6 +7,29 @@
 | V5-CARE-001 | Snapshot sede manuale/automatica e nessun grant legacy ambiguo | ADR-036; migration 0016; clinical/care_relationships.py | test_care_site_scope.py; HTTP manual-scope RED/GREEN |
 | V5-CARE-002 | Stesso confine su dossier, governance, revoca e comandi | relationship_scope; EncounterService._locked_visible | location-scope e manager-command RED/GREEN; security-http. Il comando di invalidazione da parte del manager è stato rimosso da ADR-037 (C01.2) |
 
+## Collaudo V5 locale — delta autorizzato 2026-12-02 (C02, ADR-042)
+
+| ID | Requisito | Implementazione | Evidenza |
+|---|---|---|---|
+| V5-C02-001 | MFA obbligatoria per i sei ruoli staff, facoltativa Patient; sessione pendente senza capability né API applicative | identity/service.py, api.py, migrazione 0022 | test_c02_mfa_login.py, test_c02_mfa_schema.py |
+| V5-C02-002 | TOTP con anti-replay, codici di recupero monouso, budget MFA | identity/mfa.py, mfa_crypto.py, mfa_api.py | test_c02_mfa_totp.py, test_c02_mfa_crypto.py |
+| V5-C02-003 | Passkey/WebAuthn: registrazione, asserzione, challenge monouso, contatore, RP derivato | mfa.py, config.py | test_c02_mfa_webauthn.py (autenticatore software) |
+| V5-C02-004 | Gestione fattori, step-up, ultimo fattore staff, recupero assistito | mfa.py, authorization/api.py | test_c02_mfa_management.py |
+| V5-C02-005 | Percorso alternativo verificato durante il blocco (L3-BL-LOCK) | identity/alternative_login.py | test_c02_alternative_login.py (variante codice PARTIAL fissata da test) |
+| V5-C02-006 | Recupero password: ACTIVE, budget, revoca al cambio stato, MFA invariata (L3-BL-18) | service.py, authorization/api.py, nginx | test_c02_recovery_hardening.py |
+| V5-C02-007 | Nuovo login chiude la sessione presentata (F9); revoca auditata al cambio stato (F8) | service.py, api.py | test_c02_session_hardening.py, test_c02_recovery_hardening.py |
+| V5-C02-008 | UI: passo MFA, configurazione, Sicurezza account, accesso verificato, reset amministrativo, errori per codice | frontend/v2/js/mfa-pages.mjs e moduli collegati | frontend_c02_mfa.test.mjs; QA browser nei report C02 |
+| V5-C02-009 | F44.3 allineato alla tabella sessioni a due colonne (b88aa9d) con le asserzioni orarie | tests_v2/browser_f44_f45_contracts.py | controllo PASS, mutante rilevato |
+
+## Collaudo V5 locale — chiusura revisione esterna 2026-12-05 (C02.1, ADR-042 «C02.1»)
+
+| ID | Requisito | Implementazione | Evidenza |
+|---|---|---|---|
+| V5-C021-001 | Il reset assistito del secondo fattore richiede l'autenticazione forte recente dell'amministratore (10 min, prima del lookup), motivo e attestazione `identity_verified: true`; nessun reset del proprio account; perimetro; audit con `role_code` e `ACCESS_DENIED` sui rifiuti | authorization/api.py, identity/mfa.py; administration-pages.mjs, router.mjs | test_c02_1_admin_mfa_reset.py; contratto browser C021.1 (mutante); runtime driver C02.1 (ADMIN_STALE) |
+| V5-C021-002 | Token e CSRF rigenerati al completamento (TOTP, codice di recupero, passkey, prima iscrizione); vecchi valori rifiutati, anche nel logout in gara; una sola sessione utilizzabile | identity/mfa.py, mfa_api.py, service.py; mfa-pages.mjs | test_c02_1_session_rotation.py; contratto browser C021.2 (mutante); runtime driver C02.1 (ROTATION) |
+| V5-C021-003 | Limiti nginx per famiglia (login, alternative, account) più un aggregato maggiore della somma di due famiglie qualsiasi; log con famiglia e senza indirizzo | infrastructure/nginx/default.conf | test_l3_proxy_trust.py, test_c02_recovery_hardening.py; probe runtime C02.1 (prima/dopo, due famiglie) |
+| V5-C021-004 | Variante codice: il codice di recupero si consuma solo ad accesso riuscito; una verifica di password per tentativo; motivo d'audit distinto per un codice valido con password errata | identity/alternative_login.py | test_c02_1_alternative_code_order.py; runtime driver C02.1 (ALT_CODE_ORDER) |
+
 ## Collaudo V5 locale — delta autorizzato 2026-11-29 (C01.2, ADR-037)
 
 | ID | Requisito | Implementazione | Evidenza |
@@ -36,7 +59,7 @@
 | V5-L2-006 | B6: dinieghi di lettura referto/documento auditati senza contenuto clinico; registro paziente solo accessi riusciti | reports/service.py _deny; documents/service.py download; privacy/service.py | test_l2_clinical_authorization.py; test_l2_review_fixes.py; DB `C04_` |
 | V5-L3-001 | SEC-03: bucket letto sotto lock prima della verifica; 429 a soglia anche con password corretta, senza Argon2; tentativi bloccati contati (saturazione) e auditati una volta per finestra; pulizia SKIP LOCKED limitata in due passi; identificativi con caratteri di controllo come fallimento generico contato (ADR-039) | identity/service.py login, _locked_throttle, _record_failure, _record_blocked | test_l3_auth_throttle.py; matrice runtime `LOTTO_3_RATE_LIMIT_TEST_MATRIX.csv` |
 | V5-L3-002 | F-B: nginx sovrascrive X-Forwarded-For e rimuove X-Real-IP/Forwarded; IPv6 nativo; righe XFF duplicate → peer; hop IPv6 con scope → peer; TRUSTED_PROXIES senza /0, prefissi IPv4 < /8 o IPv6 < /32, né IPv4-mapped; /health e /ready con le stesse direttive (ADR-039) | infrastructure/nginx/default.conf; security/http.py canonical_client_address; main.py; platform/config.py trusted_proxy_networks | test_l3_proxy_trust.py; test_security_hardening.py; matrice runtime `LOTTO_3_TRUSTED_PROXY_MATRIX.csv` |
-| V5-L3-003 | B4: limite nginx complementare per client su POST /api/v2/auth/login con envelope 429 RATE_LIMITED (ADR-039) | infrastructure/nginx/default.conf | test_l3_proxy_trust.py; runtime `LOTTO_3_RATE_LIMIT_TEST_MATRIX.csv` |
+| V5-L3-003 | B4: limite nginx complementare per client su POST /api/v2/auth/login con envelope 429 RATE_LIMITED (ADR-039); esteso in C02 ai sei endpoint pre-autenticazione e diviso per famiglia in C02.1 (V5-C021-003) | infrastructure/nginx/default.conf | test_l3_proxy_trust.py; runtime `LOTTO_3_RATE_LIMIT_TEST_MATRIX.csv` |
 | V5-L3-004 | Proxy fidato identificabile nella configurazione distribuita: `dns:<servizio>` risolto con TTL, fail-closed, segnalazione senza IP di XFF da peer non fidato; default Setup/demo coerenti con Compose (ADR-039 §4) | security/proxies.py; platform/config.py; main.py; Setup_Salus_V5.ps1; operations-plan.md | test_l3_proxy_resolution.py; runtime `LOTTO_3_TRUSTED_PROXY_MATRIX.csv` |
 | V5-L3-005 | Audit aggregato del throttle: `AUTH_THROTTLE_ACTIVATED` individuale, `AUTH_THROTTLE_SUMMARY` per finestra chiusa (conteggio, prima/ultima, finestra, bucket_ref, livello, motivo); riga JSON senza IP per i rifiuti nginx (ADR-039 §2) | identity/service.py; identity/audit.py; audit/service.py; migrations 20261129_0018; nginx default.conf | test_l3_throttle_audit.py; test_l3_proxy_trust.py; runtime `LOTTO_3_RATE_LIMIT_TEST_MATRIX.csv` |
 | V5-L3-006 | MFA obbligatoria per i sei ruoli staff/amministrativi prima della produzione, Patient da valutare, percorso alternativo verificato durante il blocco (requisito, non implementato) | ADR-040; release-plan.md | — (C02) |

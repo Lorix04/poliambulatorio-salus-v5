@@ -23,5 +23,6 @@ load_secret() {
 load_secret DATABASE_URL
 load_secret AUDIT_IP_HMAC_KEY
 load_secret AUTH_THROTTLE_HMAC_KEY
+load_secret MFA_ENCRYPTION_KEY
 
 exec "$@"

@@ -1,5 +1,7 @@
 import { alertBox, backLink, confirmationDialog, dataTable, emptyState, formatDate, h, labelWithCode, loadingState, pagination, serviceError, setBusy, staleDataAlert, statusBadge, summaryList, validationSummary } from './components.mjs';
 import { icon } from './icons.mjs';
+import { authErrorMessage, sessionNotice } from './auth-errors.mjs';
+import { rememberReturnPath } from './mfa-pages.mjs';
 
 const root = (name) => h('main', { className: `page-main administration-main administration-main--${name}`, id:'main-content', tabindex:'-1' });
 const link = (href,label,style='button button--secondary') => h('a',{href,'data-route':true,className:style,text:label});
@@ -62,13 +64,60 @@ function accountContext(row) {
   ['Ruolo',row.assignment?.role_name || 'Non assegnato']
  ];
 }
-function statusControl(api,id,row,etag,load){
+const MFA_RESET_REASONS=[['DEVICE_LOST','Dispositivo o codici persi'],['FACTOR_COMPROMISED','Fattore compromesso']];
+// C02.1 (C02-EXT-01): the administrator attests the out-of-band identity check (required by the server too) and, when the
+// server asks for a recent sign-in (REAUTHENTICATION_REQUIRED), signs in again and comes back to this exact account page.
+// C02.1 browser QA (C021-UI-03): the page re-renders after a successful reset and nothing visible changes, so the next
+// render of the panel states the outcome once (role=status) and takes the focus left by the closed dialog. The one-shot
+// flag lives in the page view that made the reset (review R4), so a later visit never announces a reset it did not make.
+function mfaResetControl(api,id,row,load,logout,resetNotice){
+ const reason=h('select',{id:'admin-mfa-reason',name:'reason_code'},...MFA_RESET_REASONS.map(([value,label])=>h('option',{value,text:label})));
+ const attest=h('input',{id:'admin-mfa-identity',name:'identity_verified',type:'checkbox'});
+ const attestError=h('p',{className:'field__error',id:'admin-mfa-identity-error',hidden:true,text:'Conferma di aver verificato l’identità della persona prima di reimpostare il secondo fattore.'});
+ const clearAttestError=()=>{attestError.hidden=true;attest.removeAttribute('aria-invalid');attest.removeAttribute('aria-describedby');};
+ attest.addEventListener('change',()=>{if(attest.checked)clearAttestError();});
+ const outcome=h('div',{className:'admin-mfa-reset__outcome'});
+ if(resetNotice.pending){resetNotice.pending=false;const done=alertBox('Secondo fattore reimpostato. Fattori, codici di recupero e sessioni dell’account sono stati revocati: al prossimo accesso la persona dovrà configurare un nuovo secondo fattore.','success');done.id='admin-mfa-reset-done';done.tabIndex=-1;outcome.append(done);}
+ const reauthenticate=()=>{rememberReturnPath(`/administration/users/${id}`);sessionNotice.remember('reauthAdmin');logout?.();};
+ let dialog=null;
+ const showReauth=(error)=>{
+  // announced once, as the description of the focused action (C021-A11Y-01: no live region nested in another)
+  const message=alertBox(authErrorMessage(error,'adminReset'),'warning');message.id='admin-mfa-reauth-message';message.removeAttribute('role');
+  const again=h('button',{type:'button',className:'button',onClick:reauthenticate,'aria-describedby':message.id},icon('log-out'),h('span',{text:'Accedi di nuovo'}));
+  outcome.replaceChildren(h('div',{className:'mfa-reauth'},message,again));
+  // the dialog returns focus to its trigger when it closes; move it to the next action only afterwards
+  dialog?.addEventListener('close',()=>again.focus(),{once:true});
+ };
+ const trigger=button('Reimposta secondo fattore',()=>{
+  if(!attest.checked){attestError.hidden=false;attest.setAttribute('aria-invalid','true');attest.setAttribute('aria-describedby','admin-mfa-identity-error');attest.focus();return;}
+  outcome.replaceChildren();
+  dialog=confirmationDialog({
+   title:'Reimpostare il secondo fattore?',danger:true,confirmLabel:'Reimposta',
+   message:'Fattori, codici di recupero e sessioni dell’account saranno revocati; al prossimo accesso la persona dovrà configurare un nuovo secondo fattore.',
+   contextRows:[...accountContext(row),['Motivo',reason.selectedOptions[0]?.textContent||''],['Identità','Verificata con un canale indipendente']],
+   errorMessage:(error)=>error.status===403?'Operazione non consentita per questo account.':'Reimpostazione non completata. Verifica lo stato dell’account e riprova.',
+   onConfirm:async()=>{
+    try{await api.resetAdminUserMfa(id,{reasonCode:reason.value,identityVerified:true});}
+    catch(error){if(error?.code==='REAUTHENTICATION_REQUIRED'){showReauth(error);return;}throw error;}
+    resetNotice.pending=true;
+    dialog?.addEventListener('close',()=>document.getElementById('admin-mfa-reset-done')?.focus(),{once:true});
+    await load();
+   }
+  });
+ },'button admin-warning-outline','key-round');
+ return h('div',{className:'admin-mfa-reset'},h('h3',{text:'Secondo fattore'}),h('p',{text:'Recupero assistito: usalo quando la persona ha perso tutti i fattori e i codici di recupero. Procedi solo dopo aver verificato la sua identità con un canale indipendente da questo account.'}),
+  h('label',{className:'field',for:'admin-mfa-reason'},h('span',{text:'Motivo'}),reason),
+  h('div',{className:'admin-mfa-reset__attest'},h('label',{className:'checkbox',for:'admin-mfa-identity'},attest,h('span',{text:'Ho verificato l’identità della persona con un canale indipendente da questo account'})),attestError),
+  trigger,outcome);
+}
+function statusControl(api,id,row,etag,load,session,logout,resetNotice){
  return h('section',{className:'admin-card admin-security'},h('div',{className:'admin-section-head'},h('span',{className:'admin-symbol'},icon('shield')),h('div',{},h('h2',{text:'Sicurezza account'}),h('p',{text:'Queste azioni influenzano l’accesso dell’utente al sistema.'}))),h('div',{className:'admin-security-actions'},h('p',{className:'admin-warning'},icon('triangle-alert'),h('span',{text:'La sospensione interrompe temporaneamente l’accesso. La disabilitazione rende l’account inutilizzabile. Le azioni disponibili dipendono dallo stato corrente.'})),...
  ({ACTIVE:[{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],SUSPENDED:[{status:'ACTIVE',label:'Riattiva account'},{status:'DISABLED',label:'Disabilita account'}],LOCKED:[{status:'ACTIVE',label:'Riattiva account'},{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],INVITED:[{status:'DISABLED',label:'Disabilita account'}],DISABLED:[]}[row.status]||[]).map(({status,label})=>button(label,()=>confirmationDialog({
   title:`${label}?`,message:'Confermando l’operazione, le sessioni saranno revocate quando previsto dal sistema.',
   contextRows:[...accountContext(row),['Nuovo stato',badge(status).textContent]],
   danger:status!=='ACTIVE',onConfirm:async()=>{await api.changeAdminUserStatus(id,{status,reason_code:'ADMIN_REQUEST'},etag);await load();}
- }),`button ${status==='DISABLED'?'admin-danger-outline':'admin-warning-outline'}`))));
+ }),`button ${status==='DISABLED'?'admin-danger-outline':'admin-warning-outline'}`)),
+ row.public_id!==session?.principal?.public_id&&row.status!=='INVITED'&&row.status!=='DISABLED'?mfaResetControl(api,id,row,load,logout,resetNotice):null));
 }
 function sessionBlock(api,id,row,loadParent){
  const panel=section('Sessioni attive','clock','Sessioni attualmente attive per questo account.');const body=h('div',{},loadingState());panel.append(body);let page=1;
@@ -85,15 +134,16 @@ function sessionBlock(api,id,row,loadParent){
  }catch(err){body.replaceChildren(serviceError(err,load));}}
  load();return panel;
 }
-export function administrationUserDetail({api,id}){
+export function administrationUserDetail({api,id,session,logout}){
  let sessionHeadingFocused=false;
+ const resetNotice={pending:false};
  const node=root('detail');const body=h('div',{className:'admin-detail-body'},loadingState());node.append(body);
  async function load(){body.replaceChildren(loadingState());try{const result=await api.getAdminUser(id);const row=result.payload.data;const etag=result.headers?.get('ETag');const assignment=row.assignment;
  const intro=h('header',{className:'admin-detail-heading'},backLink('/administration/users','Utenti'),h('div',{className:'admin-detail-title'},h('h1',{text:row.display_name||row.email}),badge(row.status)),h('p',{className:'page-intro',text:'Dettagli dell’account e gestione di ruoli, sessioni e sicurezza.'}));
  const personal=section('Informazioni account','users',null,[h('div',{className:'admin-user-summary'},h('div',{className:'admin-profile'},avatar(row,true),h('div',{},h('strong',{text:row.display_name||row.email}),h('p',{text:row.email}),row.employee_code?h('small',{text:`Codice: ${row.employee_code}`}):null)),h('div',{className:'admin-summary-piece'},icon('calendar-days'),h('div',{},h('span',{text:'Creato il'}),h('strong',{text:date(row.created_at)}))),h('div',{className:'admin-summary-piece'},icon('user-round'),h('div',{},h('span',{text:'Stato account'}),badge(row.status))))]);
  const rolePanel=section('Ruoli assegnati','users','Perimetro dell’assegnazione corrente.',[h('div',{className:'admin-role-toolbar'},link(`/administration/users/${id}/assignment`,'Cambia assegnazione','button admin-primary-link')),table([{label:'Organizzazione',render:()=>labelWithCode(assignment?.organization,assignment?.organization_code)||'Nessuna specifica'},{label:'Sede',render:()=>labelWithCode(assignment?.location,assignment?.location_code)||'Nessuna specifica'},{label:'Ruolo',render:()=>assignment?.role_name||'Non assegnato'},{label:'Stato',render:()=>badge(row.status)}],[row],'admin-role-table')]);
  const sessions = sessionBlock(api,id,row,load);
- body.replaceChildren(intro,personal,rolePanel,sessions,statusControl(api,id,row,etag,load));
+ body.replaceChildren(intro,personal,rolePanel,sessions,statusControl(api,id,row,etag,load,session,logout,resetNotice));
  if (new URLSearchParams(location.search).get('view') === 'sessions' && !sessionHeadingFocused) {
    sessionHeadingFocused=true;
    const heading=sessions.querySelector('h2');

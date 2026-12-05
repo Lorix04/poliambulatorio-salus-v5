@@ -21,7 +21,7 @@ from app.v2.main import create_app
 from app.v2.organization.models import Patient
 from app.v2.patients.models import PatientAccountLink
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, complete_mfa_for_tests, create_user
 from tests_v2.scheduling_support import build_scheduling_fixture
 
 
@@ -39,7 +39,7 @@ def _app(settings, delivery, clock=None):
 
 def _login(client, email):
     context = "PATIENT" if "patient" in email else "STAFF"
-    response = client.post(
+    response = complete_mfa_for_tests(client, client.post(
         "/api/v2/auth/login",
         headers=ORIGIN,
         json={
@@ -47,7 +47,7 @@ def _login(client, email):
             "password": PASSWORD,
             "account_context": context,
         },
-    )
+    ))
     assert response.status_code == 200, response.text
     return response.json()["data"]
 

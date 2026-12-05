@@ -3,6 +3,9 @@ import { icon } from "./icons.mjs";
 export const ROUTES = Object.freeze([
   ["/patient/login", "login", "public"], ["/staff/login", "login", "public"], ["/administration/login", "login", "public"],
   ["/:context/activate", "activate", "public"], ["/:context/recovery", "recovery", "public"], ["/:context/reset", "reset", "public"],
+  // C02 / ADR-042: verified alternative login (public), second-factor steps of a pending session, own account security.
+  ["/:context/login/verified", "login-verified", "public"], ["/:context/mfa", "mfa-challenge", "MFA"], ["/:context/mfa/setup", "mfa-setup", "MFA"],
+  ["/app/account/security", "account-security", "ANY"],
   ["/app/reception/today", "reception-today", "RECEPTION"], ["/app/reception/agenda", "reception-agenda", "RECEPTION"],
   ["/app/reception/patients", "reception-patients", "RECEPTION"], ["/app/reception/patients/new", "reception-patient-new", "RECEPTION"],
   ["/app/reception/patients/:id", "reception-patient-detail", "RECEPTION"], ["/app/reception/book", "reception-book", "RECEPTION"],
@@ -47,7 +50,24 @@ export function matchRoute(pathname) {
   return null;
 }
 
+export function contextBase(session) {
+  if (session?.account_context === "PATIENT") return "/patient";
+  if (session?.account_context === "ADMINISTRATION") return "/administration";
+  return "/staff";
+}
+
+// C02: a pending session (password verified, second factor not yet) has exactly one place to go.
+export function isPendingMfa(session) { return Boolean(session?.mfa_state) && session.mfa_state !== "SATISFIED"; }
+
+// After "sign in again" (step-up for factor changes) the user returns to an exact, allow-listed in-app path only.
+// C02.1: also the exact page of one account (lower-case UUID), where an administrator signs in again before an MFA reset.
+const RETURN_PATHS = Object.freeze(["/app/account/security"]);
+const ADMIN_USER_PATH = /^\/administration\/users\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export function safeReturnPath(candidate) { return typeof candidate === "string" && (RETURN_PATHS.includes(candidate) || ADMIN_USER_PATH.test(candidate)) ? candidate : null; }
+
 export function landingPath(session) {
+  if (session?.mfa_state === "CHALLENGE") return `${contextBase(session)}/mfa`;
+  if (session?.mfa_state === "ENROLLMENT") return `${contextBase(session)}/mfa/setup`;
   const role = session?.active_role?.role_code;
   if (role === "PATIENT") return "/app/patient/home";
   if (role === "RECEPTION") return "/app/reception/today";

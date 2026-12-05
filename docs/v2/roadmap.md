@@ -821,7 +821,19 @@ push richiedono final release gate indipendente e autorizzazione separata.
 
 ## ADVANCED — solo dopo Core Freeze
 
-Ogni voce richiede mini-scope, ADR/traceability, DoR completo e autorizzazione separata: Delegation, Payments, Waitlist, e-mail/SMS, ServiceRequest, ProcedureConsent, CorrectionRequest, export clinico esteso, CSV import, Patient Merge, Data Quality workflow, Security Incident workflow, FHIR, MFA/OIDC, RLS, antivirus/object storage e HA. Nessuna voce Advanced diventa dipendenza Core retroattiva.
+Ogni voce richiede mini-scope, ADR/traceability, DoR completo e autorizzazione separata: Delegation, Payments, Waitlist, e-mail/SMS, ServiceRequest, ProcedureConsent, CorrectionRequest, export clinico esteso, CSV import, Patient Merge, Data Quality workflow, Security Incident workflow, FHIR, OIDC, RLS, antivirus/object storage e HA. Nessuna voce Advanced diventa dipendenza Core retroattiva. L'MFA non è più Advanced: è stata promossa da ADR-040 e attuata in C02 (ADR-042, sezione «Collaudo V5 — fasi C00–C11»).
+
+## Collaudo V5 — fasi C00–C11
+
+Audit per ruolo e collaudo di V5. Il dettaglio di C00–C10 è in `C00_ROLE_AUDIT_ROADMAP.md` (artefatto locale del collaudo); qui si fissa la sequenza e la fase finale.
+
+| Fase | Ambito |
+|---|---|
+| C01 | Ambiente QA, smoke e prove dinamiche dei finding High |
+| C02 | Autenticazione (3 contesti), shell condivise, MFA (ADR-040, ADR-042), percorso alternativo durante il blocco, recupero dell'account |
+| C03–C09 | RECEPTION, PATIENT, DOCTOR, NURSE, HEALTH_MANAGER, SYSADMIN, AUDITOR |
+| C10 | UI/UX globale, sicurezza globale, QA finale |
+| **C11** | **Collaudo integrato finale** (aggiunto il 2026-12-02 su richiesta dell'utente): percorsi end-to-end tra ruoli con le correzioni C01–C10 integrate; regressione completa (backend, frontend, lane Playwright); QA reale nel browser dei 7 ruoli a 7 larghezze con MFA attiva, inclusa la cerimonia passkey reale (C02-BL-06); restore drill; scansione di sicurezza; verifica della Definition of Release Ready. La produzione resta BLOCKED fino alla decisione dell'utente. |
 
 ## FUTURE WORK
 

@@ -72,7 +72,7 @@ def test_release_metadata_is_minimal_and_has_single_alembic_head(tmp_path: Path)
     sbom.write_text("{}\n", encoding="utf-8")
     metadata = build_metadata(ROOT, "b" * 40, sbom)
     assert metadata["postgres_image"] == "postgres:17.11"
-    assert metadata["alembic_heads"] == ["20261202_0022"]
+    assert metadata["alembic_heads"] == ["20261206_0024"]
     encoded = json.dumps(metadata)
     for forbidden in ("password", "DATABASE_URL", "patient", "document bytes"):
         assert forbidden not in encoded

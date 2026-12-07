@@ -231,4 +231,3 @@ def test_invalid_relying_party_configuration_fails_closed(runtime_settings, rp_i
     settings = runtime_settings.model_copy(update={"trusted_origins": "https://salus.example.invalid", "webauthn_rp_id": rp_id})
     with pytest.raises(ConfigurationError):
         settings.webauthn_relying_party()
-

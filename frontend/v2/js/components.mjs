@@ -5,7 +5,7 @@ const STATUS = Object.freeze({
   FINAL: ["Disponibile", "success"], AMENDED: ["Corretto", "info"], ENTERED_IN_ERROR: ["Invalidato", "danger"],
   PRELIMINARY: ["Preliminare", "warning"], CORRECTED: ["Valore corretto", "info"], SUPERSEDED: ["Sostituito", ""],
   ENCOUNTER_INVALIDATED: ["Da accesso invalidato", ""], VERIFICATION_REQUIRED: ["Da verificare", "warning"],
-  CLINICAL_ACCESS_INVALIDATED: ["Accesso clinico invalidato", "warning"], VISIT_RECORD_INVALIDATED: ["Registrazione della visita invalidata", "warning"],
+  CLINICAL_ACCESS_INVALIDATED: ["Accesso clinico invalidato", "warning"], ADMINISTRATIVELY_CLOSED: ["Chiusa amministrativamente", ""], VISIT_RECORD_INVALIDATED: ["Registrazione della visita invalidata", "warning"],
   PLANNED: ["Pianificato", "info"], IN_PROGRESS: ["In corso", "warning"], COMPLETED: ["Completato", "success"],
   ACTIVE: ["Attivo", "success"], INACTIVE: ["Inattivo", "warning"], ARCHIVED: ["Archiviato", ""],
   INVITED: ["Invitato", "info"], LOCKED: ["Bloccato", "danger"], SUSPENDED: ["Sospeso", "warning"], DISABLED: ["Disabilitato", "danger"],
@@ -144,25 +144,40 @@ export function mountDialog(dialog, trigger = document.activeElement) {
   dialog.showModal();
   return dialog;
 }
-export function confirmationDialog({ title, message, confirmLabel = "Conferma", danger = false, contextRows = [], reasonLabel = "", onConfirm, errorMessage }) {
+export function confirmationDialog({ title, message, confirmLabel = "Conferma", danger = false, contextRows = [], reasonLabel = "", acknowledgeLabel = "", onConfirm, errorMessage }) {
   const body = h("div", { className: "dialog__body" }, h("span", { className: `state-dialog__icon${danger ? " state-dialog__icon--danger" : ""}`, "aria-hidden": "true" }, icon(danger ? "trash" : "triangle-alert")), h("h2", { text: title }), h("p", { text: message }));
   if (contextRows.length) body.append(h("dl", { className: "state-dialog__summary" }, ...contextRows.flatMap(([label, value]) => [h("dt", { text: label }), h("dd", { text: value })])));
   if (reasonLabel) body.append(h("div", { className: "state-dialog__reason" }, h("strong", { text: "Motivo" }), h("p", { text: reasonLabel })));
+  // Optional explicit acknowledgement (e.g. identity checked at the desk): confirm stays disabled until it is ticked.
+  const acknowledge = acknowledgeLabel ? h("input", { type: "checkbox", id: "state-confirm-acknowledge" }) : null;
+  if (acknowledge) body.append(h("label", { className: "state-dialog__acknowledge", for: acknowledge.id }, acknowledge, h("span", { text: acknowledgeLabel })));
   const dialog = h("dialog", { className: `state-dialog${danger ? " state-dialog--danger" : ""}`, "aria-labelledby": "state-confirm-title" }, body, h("div", { className: "dialog__actions" }));
   body.querySelector("h2").id = "state-confirm-title";
   const cancel = h("button", { className: "button button--secondary", type: "button", text: "Indietro", onClick: () => dialog.close() });
   const confirm = h("button", { className: `button${danger ? " button--danger" : ""}`, type: "button", text: confirmLabel, onClick: async () => {
     setBusy(confirm, true);
+    if (acknowledge) acknowledge.disabled = true;
     try { await onConfirm(); if (dialog.open) dialog.close(); }
     catch (error) {
       if (dialog.isConnected) {
         const fallback = error.status === 412 ? "I dati sono cambiati. Chiudi e ricarica la pagina." : "Operazione non completata. Verifica lo stato aggiornato prima di riprovare.";
         dialog.querySelector(".alert")?.remove();
-        dialog.firstChild.append(alertBox(errorMessage?.(error) ?? fallback, "danger"));
+        const failure = alertBox(errorMessage?.(error) ?? fallback, "danger"); failure.tabIndex = -1;
+        dialog.firstChild.append(failure);
       }
     }
-    finally { setBusy(confirm, false); }
+    finally {
+      setBusy(confirm, false);
+      if (acknowledge) { acknowledge.disabled = false; confirm.disabled = !acknowledge.checked; }
+      // C03 a11y A1: disabling the focused confirm moved focus to <body>; after a failure the error takes it (no-op otherwise).
+      if (dialog.open && !dialog.contains(document.activeElement)) dialog.querySelector(".alert")?.focus();
+    }
   } });
+  if (acknowledge) {
+    confirm.disabled = !acknowledge.checked;
+    // A busy confirm stays disabled whatever happens to the tick (no second POST during the request).
+    acknowledge.addEventListener("change", () => { if (confirm.getAttribute("aria-busy") === "true") return; confirm.disabled = !acknowledge.checked; });
+  }
   dialog.lastChild.append(cancel, confirm); mountDialog(dialog); cancel.focus(); return dialog;
 }
 

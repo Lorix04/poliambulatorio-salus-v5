@@ -1359,3 +1359,72 @@ html:has(.patient-header--home) .notification-drawer h2 {
     padding-inline: .25rem;
   }
 }
+
+/* C03.1 U3 - phone overview. Real Chrome on rc12, 375 px: stacked header actions, 288 px of counters, the "Da accogliere"
+   heading at 696 px and queue rows about 450 px tall, with 11 px text. Two actions side by side, one-line counters,
+   compact queue cards (overview and closure queue), nothing below 12 px. */
+@media (max-width: 47.99rem) {
+  .reception-dashboard > .page-header .page-intro { font-size: .875rem; }
+  .reception-dashboard > .page-header > .cluster { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: .5rem; }
+  .reception-dashboard > .page-header > .cluster .button { min-height: 2.75rem; padding-inline: .4rem; gap: .35rem; font-size: .875rem; white-space: normal; text-align: center; }
+  .reception-dashboard > .page-header > .cluster .button > .icon { display: none; }
+  .reception-dashboard .reception-metric { grid-template-columns: 2.25rem minmax(0, 1fr); gap: .65rem; padding: .6rem .85rem; }
+  .reception-dashboard .reception-metric__icon { width: 2.25rem; height: 2.25rem; }
+  .reception-dashboard .reception-metric__icon > .icon { width: 1.1rem; height: 1.1rem; }
+  .reception-dashboard .reception-metric > div { grid-template-columns: auto minmax(0, 1fr); column-gap: .4rem; align-items: baseline; }
+  .reception-dashboard .reception-metric span:not(.reception-metric__icon) { margin-top: 0; }
+  .reception-dashboard .reception-metric small { grid-column: 1 / -1; }
+  .reception-dashboard .reception-dashboard__appointments { padding: .85rem; }
+  .reception-dashboard small, .reception-dashboard .reception-avatar, .reception-dashboard .badge { font-size: .75rem; }
+  .reception-table--queue tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem .75rem;align-items:center;padding:.75rem .85rem}
+  .reception-table--queue td { display: block; padding: 0; border: 0; }
+  .reception-table--queue td::before { display: none; }
+  .reception-table--queue td[data-label="Ora"], .reception-table--queue td[data-label="Data e ora"] { grid-column: 1; grid-row: 1; }
+  .reception-table--queue td[data-label="Ora"] strong { font-size: 1.1rem; }
+  .reception-table--queue td[data-label="Stato"] { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: flex-end; gap: .15rem; text-align: end; }
+  .reception-table--queue td[data-label="Paziente"] { grid-column: 1 / -1; padding-bottom: .45rem; border-bottom: 1px solid var(--salus-border); }
+  .reception-table--queue td[data-label="Prestazione"], .reception-table--queue td[data-label="Professionista"] { grid-column: 1 / -1; display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .5rem; align-items: baseline; }
+  .reception-table--queue td[data-label="Prestazione"]::before, .reception-table--queue td[data-label="Professionista"]::before { display: block; font-size: .75rem; }
+  .reception-table--queue td[data-label="Azioni"] { grid-column: 1 / -1; }
+  .reception-table--queue .reception-row-actions .button { width: 100%; justify-content: center; min-height: 2.75rem; }
+  .reception-table--queue .badge, .reception-table--queue .reception-late, .reception-table--queue small { font-size: .75rem; }
+}
+
+/* C03.1 U4 - agenda table. Real Chrome on rc12, 1024 px with the sidebar: Paziente 128 px and words broken mid-word
+   ("dimostrativ|a", "Pren|otata"). overflow-wrap:anywhere lowered every cell's min-content, so the table squeezed columns
+   below word width; break-word only breaks over-long tokens. Priority columns: Ora, Paziente, Prestazione, Stato, Azioni;
+   between 56.25rem and 80rem the Stanza column folds into the Prestazione cell and the "In evidenza" rail goes below. */
+.reception-table--agenda .reception-room-inline { display: none; }
+@media (min-width: 56.251rem) {
+  .reception-agenda-page .reception-table--agenda td{overflow-wrap:break-word}
+  .reception-agenda-page .reception-table--agenda .reception-person__copy strong { overflow-wrap: break-word; }
+  .reception-agenda-page .reception-table--agenda td[data-label="Paziente"] { min-width: 12.5rem; }
+  .reception-agenda-page .reception-table--agenda td[data-label="Stato"] { min-width: 7.5rem; }
+}
+@media (min-width: 56.251rem) and (max-width: 80rem) {
+  .reception-agenda-page .reception-agenda-layout { grid-template-columns: minmax(0, 1fr); }
+  .reception-agenda-page .reception-table--agenda th, .reception-agenda-page .reception-table--agenda td { padding-inline: .6rem; }
+  .reception-agenda-page .reception-table--agenda th { width: auto; }
+  .reception-agenda-page .reception-table--agenda th:nth-child(5), .reception-agenda-page .reception-table--agenda td:nth-child(5) { display: none; }
+  .reception-agenda-page .reception-table--agenda .reception-room-inline { display: block; }
+}
+@media (min-width: 80.001rem) {
+  .reception-agenda-page .reception-table--agenda th:nth-child(1) { width: 7%; }
+  .reception-agenda-page .reception-table--agenda th:nth-child(2) { width: 24%; }
+  .reception-agenda-page .reception-table--agenda th:nth-child(3) { width: 18%; }
+  .reception-agenda-page .reception-table--agenda th:nth-child(4) { width: 16%; }
+  .reception-agenda-page .reception-table--agenda th:nth-child(5) { width: 13%; }
+  .reception-agenda-page .reception-table--agenda th:nth-child(6) { width: 12%; }
+  .reception-agenda-page .reception-table--agenda th:nth-child(7) { width: 10%; }
+}
+
+/* C03.1 U6 - visit data on the phone. Real Chrome on rc12, 390 px: the Sede value sat 12 px below the two-line date value
+   beside it, because the stretched row gave its extra height to the label track. */
+@media (max-width: 47.99rem) {
+  .reception-appointment-page .reception-appointment-summary-list > div{align-content:start}
+}
+
+/* C03.1 U9 - the selected booking slot. Text ("Selezionato"), tint, side bar and aria-pressed already mark it; the filled
+   button makes the choice readable at a glance, as for the primary action. */
+.reception-slot-row.is-selected .button.reception-slot-select{background:var(--salus-primary);border-color:var(--salus-primary);color:var(--salus-on-primary)}
+.reception-slot-row.is-selected .button.reception-slot-select:hover { background: var(--salus-strong); }

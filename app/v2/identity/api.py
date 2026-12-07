@@ -192,8 +192,11 @@ def authenticated_session(
     settings: Settings = Depends(_settings),
 ) -> AuthenticatedSession:
     raw_token = request.cookies.get(cookie_name(settings))
+    # C03.1 / ADR-045 D6 (review SEC-C031-01): an unattended background read (unread badge refresh) opts out of the idle
+    # extension; a client can only shorten its own session this way, never extend it.
+    background = request.headers.get("X-Salus-Background") == "1"
     authenticated = service.authenticate(
-        db, raw_token=raw_token, touch=request.method == "GET"
+        db, raw_token=raw_token, touch=request.method == "GET" and not background
     )
     db.info["salus_authenticated_binding"] = (
         authenticated.user.id,
@@ -265,13 +268,38 @@ def offered_mfa_methods(request: Request, methods: tuple[str, ...]) -> tuple[str
     return methods
 
 
+def _workplace(db: DbSession, active_user_role_id: int) -> dict[str, object]:
+    """C03-F01: who and where the staff operator is working (one query). location_name None = every site of the
+    organization (UserRole.location_id NULL). Display only: authorization stays server-side on the same UserRole."""
+    from sqlalchemy import and_, select
+
+    from app.v2.identity.models import UserRole
+    from app.v2.organization.models import Location, Organization, StaffMember  # local: organization depends on identity
+
+    row = db.execute(
+        select(Organization.name, Location.name, StaffMember.first_name, StaffMember.last_name)
+        .select_from(UserRole)
+        .outerjoin(Organization, Organization.id == UserRole.organization_id)
+        .outerjoin(Location, Location.id == UserRole.location_id)
+        .outerjoin(StaffMember, and_(StaffMember.user_id == UserRole.user_id,
+                                     StaffMember.organization_id == UserRole.organization_id))
+        .where(UserRole.id == active_user_role_id)
+    ).first()
+    organization_name, location_name, first_name, last_name = row if row is not None else (None, None, None, None)
+    display_name = " ".join(part for part in (first_name, last_name) if part) or None
+    return {"display_name": display_name, "organization_name": organization_name, "location_name": location_name}
+
+
 def session_payload(request: Request, db: DbSession, authenticated: AuthenticatedSession) -> dict[str, object]:
     state = authenticated.session.mfa_state
     if state == "SATISFIED":
         capabilities = request.app.state.authorization_service.capabilities_for_user_role(
             db, authenticated.session.active_user_role_id
         )
-        return _context_data(authenticated.context, capabilities)
+        data = _context_data(authenticated.context, capabilities)
+        if authenticated.context.active_role.role_code != "PATIENT":
+            data["workplace"] = _workplace(db, authenticated.session.active_user_role_id)
+        return data
     methods = request.app.state.identity_service.mfa_methods_for(db, authenticated)
     return _context_data(authenticated.context, mfa_state=state, mfa_methods=offered_mfa_methods(request, methods))
 

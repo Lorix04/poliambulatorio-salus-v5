@@ -12,7 +12,8 @@ from datetime import timedelta
 from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.v2.appointments.models import Appointment
+from app.v2.appointments.models import Appointment, AppointmentHistory
+from app.v2.identity.models import Role, User, UserRole
 from app.v2.notifications.models import Notification, OutboxEvent
 from app.v2.organization.models import Practitioner, StaffMember
 from app.v2.patients.models import PatientAccountLink
@@ -93,8 +94,8 @@ class OutboxWorker:
                 if event is None or event.status != "PROCESSING":
                     return
                 self._validate_payload(event)
-                recipients = self._recipients(db, event)
-                title, message = self._content(event.event_type)
+                recipients = self._recipients(db, event, self.clock.now())
+                title, message = self._content(event.event_type, event.recipient_scope)
                 for user_id in recipients:
                     db.execute(
                         insert(Notification)
@@ -196,13 +197,16 @@ class OutboxWorker:
             raise ValueError("invalid appointment event payload")
 
     @staticmethod
-    def _recipients(db, event):
+    def _recipients(db, event, now):
         if event.aggregate_type == "Appointment":
             appointment = db.scalar(
                 select(Appointment).where(Appointment.public_id == event.aggregate_public_id)
             )
             if appointment is None:
                 raise LookupError("aggregate unavailable")
+            if event.recipient_scope == "RECEPTION":
+                # C03.1 F26 (review N1): Reception users only, never the Patient or the practitioner.
+                return OutboxWorker._reception_recipients(db, event, appointment, now)
             users = set(
                 db.scalars(
                     select(PatientAccountLink.user_id).where(
@@ -242,7 +246,46 @@ class OutboxWorker:
         raise LookupError("unsupported aggregate")
 
     @staticmethod
-    def _content(event_type):
+    def _reception_recipients(db, event, appointment, now):
+        """Review N2: the role-validity predicate of AuthorizationService (current, active, active role, validity
+        window) plus an ACTIVE user, the appointment's organization and an org-wide or same-site assignment, resolved
+        when the event is processed (a role revoked meanwhile receives nothing)."""
+        if event.event_type == "APPOINTMENT_CLOSURE_REQUIRED":
+            closed = db.scalar(select(AppointmentHistory.id).where(
+                AppointmentHistory.appointment_id == appointment.id,
+                AppointmentHistory.event_code == "ADMINISTRATIVELY_CLOSED",
+            ))
+            if appointment.status != "CHECKED_IN" or closed is not None:
+                return []  # review N3: closed (or no longer pending) before processing, no stale notification
+        return list(db.scalars(
+            select(UserRole.user_id)
+            .join(Role, Role.id == UserRole.role_id)
+            .join(User, User.id == UserRole.user_id)
+            .where(
+                Role.code == "RECEPTION",
+                Role.active.is_(True),
+                UserRole.is_current.is_(True),
+                UserRole.active.is_(True),
+                (UserRole.valid_from.is_(None) | (UserRole.valid_from <= now)),
+                (UserRole.valid_until.is_(None) | (now < UserRole.valid_until)),
+                User.status == "ACTIVE",
+                UserRole.organization_id == appointment.organization_id,
+                (UserRole.location_id.is_(None) | (UserRole.location_id == appointment.location_id)),
+            )
+            .distinct()
+            .order_by(UserRole.user_id)
+        ))
+
+    @staticmethod
+    def _content(event_type, recipient_scope="PATIENT"):
+        if recipient_scope == "RECEPTION":
+            # Fixed administrative texts: no patient identity, no service, no clinical reason.
+            return {
+                "APPOINTMENT_BOOKED": ("Prenotazione dal portale", "Un paziente ha prenotato una visita dal portale."),
+                "APPOINTMENT_CANCELLED": ("Disdetta dal portale", "Un paziente ha annullato una visita dal portale."),
+                "APPOINTMENT_RESCHEDULED": ("Spostamento dal portale", "Un paziente ha spostato una visita dal portale."),
+                "APPOINTMENT_CLOSURE_REQUIRED": ("Visita da chiudere", "Una visita avviata richiede la chiusura amministrativa."),
+            }[event_type]
         content = {
             "APPOINTMENT_BOOKED": ("Visita prenotata", "Una visita è stata prenotata."),
             "APPOINTMENT_RESCHEDULED": ("Visita spostata", "L'orario di una visita è stato aggiornato."),

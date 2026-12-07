@@ -28,11 +28,11 @@ Per una coppia Patient/Practitioner, l'accesso clinico efficace è l'unione dell
 | Scope | Capability esplicite | Nascita/cambio e durata | Revoca/scadenza |
 |---|---|---|---|
 | `PRE_VISIT` | leggere demografica minima, motivo, allergie/alert strettamente necessari; nessuna scrittura dossier | nasce da Appointment `BOOKED`; da booking a check-in/start, non oltre no-show eligibility | cancel/no-show, cambio practitioner o scadenza |
-| `ACTIVE_CARE` | leggere dossier e storico pertinenti all'episodio; gestire Encounter/Observation secondo ownership | nasce al check-in/Encounter; fino a terminalità Encounter | entered-in-error, riassegnazione o completion |
+| `ACTIVE_CARE` | leggere dossier e storico pertinenti all'episodio; gestire Encounter/Observation secondo ownership | nasce al check-in/Encounter; fino a terminalità Encounter | entered-in-error, riassegnazione, completion o rettifica del check-in (ADR-044, motivo `CHECK_IN_RECTIFIED`) |
 | `FOLLOW_UP` | leggere dossier necessario al follow-up e report/documenti dell'episodio; creare amendment o azioni follow-up solo se permission/ownership lo consente | nasce a Encounter `COMPLETED`; `[completed_at, completed_at + 30 giorni)` | scadenza o revoca motivata |
 | `LONGITUDINAL` | leggere dossier necessario alla continuità; nessuna scrittura clinica senza Encounter valido e ownership | creazione manuale Health Manager; `[valid_from, valid_until)` obbligatorio | scadenza o revoca motivata |
 
-Il cambio practitioner in reschedule revoca la relazione precedente e ne crea una nuova; non riutilizza silenziosamente il record. Appointment `CANCELLED` o `NO_SHOW` revoca immediatamente PRE_VISIT. `ENTERED_IN_ERROR` revoca l'accesso derivato salvo obblighi di autore/storico.
+Il cambio practitioner in reschedule revoca la relazione precedente e ne crea una nuova; non riutilizza silenziosamente il record. Appointment `CANCELLED` o `NO_SHOW` revoca immediatamente PRE_VISIT. `ENTERED_IN_ERROR` revoca l'accesso derivato salvo obblighi di autore/storico. La rettifica del check-in (ADR-044) revoca solo le relazioni create da quel check-in (stesso `encounter_id`, `source=ENCOUNTER`) e, tornando l'appuntamento `BOOKED`, ricrea la PRE_VISIT con il limite originale `starts_at + 15 min` soltanto se quel limite è ancora futuro: dopo la soglia di no-show non nasce alcuna PRE_VISIT.
 
 Dopo la scadenza di FOLLOW_UP, quella relazione non concede più alcuna capability. Il Core non assegna una permission separata di historical access: anche l'autore o partecipante perde quindi l'accesso al dossier tramite quella relazione scaduta. Una futura capability field-limited richiederebbe una fase Advanced esplicita; non riattiva mai implicitamente l'accesso generale. Ogni lettura consentita resta auditable.
 

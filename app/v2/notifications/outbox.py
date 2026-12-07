@@ -1,4 +1,4 @@
-"""The only five Core product-event producers."""
+"""Core product-event producers (C03.1: plus RECEPTION-scope appointment events)."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ class ProductOutbox:
         db.add(row)
         return row
 
-    def appointment_event(self, db, appointment, event_type, *, request_id=None):
+    def appointment_event(self, db, appointment, event_type, *, request_id=None, recipient_scope="PATIENT_AND_STAFF"):
         return self.emit(
             db,
             event_type=event_type,
@@ -54,7 +54,7 @@ class ProductOutbox:
             aggregate_public_id=appointment.public_id,
             aggregate_version=appointment.version,
             organization_id=appointment.organization_id,
-            recipient_scope="PATIENT_AND_STAFF",
+            recipient_scope=recipient_scope,
             payload={
                 "schema_version": 1,
                 "starts_at": appointment.starts_at.isoformat(),

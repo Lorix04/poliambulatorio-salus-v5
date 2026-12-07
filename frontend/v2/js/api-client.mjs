@@ -54,11 +54,16 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     setRouteSignal: (signal) => { routeSignal = signal; },
     forRoute: (signal) => createApiClient({ fetchImpl, getCsrfToken, onUnauthorized, routeSignal: signal }),
     getCurrentPrivacyNotice: () => request("/api/v2/privacy/notices/current"),
+    // C03.1 F34: Reception read of a patient's consent state and history (audited server-side).
+    getPatientConsents: (patientPublicId) => request(`/api/v2/patients/${patientPublicId}/consents`),
     listOwnConsents: (page = 1, pageSize = 25) => request(`/api/v2/patients/me/consents?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listOwnAccessLog: (page = 1, pageSize = 25) => request(`/api/v2/patients/me/access-log?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listAuditEvents: (values = {}) => request(`/api/v2/audit-events?${query(values)}`, { unwrap: false }),
     exportAuditEvents: (body) => request("/api/v2/audit-exports", { method: "POST", body, authenticated: true }),
-    listNotifications: (values = {}) => request(`/api/v2/notifications?${query(values)}`, { unwrap: false }),
+    // C03.1 SEC-C031-01: `background` marks an unattended refresh that must not extend the idle session expiry.
+    listNotifications: (values = {}, { background = false } = {}) => request(`/api/v2/notifications?${query(values)}`, {
+      unwrap: false, extraHeaders: background ? { "X-Salus-Background": "1" } : {},
+    }),
     markAllNotificationsRead: () => request("/api/v2/notifications/read-all", { method: "POST", authenticated: true }),
     markNotificationRead: (id, etag) => request(`/api/v2/notifications/${id}/read`, {
       method: "POST", authenticated: true, unwrap: false,
@@ -145,6 +150,16 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     }),
     markNoShow: (publicId, reasonCode, etag) => request(`/api/v2/appointments/${publicId}/no-show`, {
       method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    // MB-03 / ADR-043 D3: Reception closes an invalidated started visit (status and slot are kept).
+    closeAppointmentAdministratively: (publicId, reasonCode, etag) => request(`/api/v2/appointments/${publicId}/administrative-closure`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    // C03.1 F10 / ADR-044: Reception rectifies a check-in registered by mistake (never the clinical invalidation endpoint).
+    rectifyCheckIn: (publicId, body, etag) => request(`/api/v2/appointments/${publicId}/check-in-rectification`, {
+      method: "POST", authenticated: true, body, unwrap: false,
       extraHeaders: { "If-Match": etag },
     }),
     checkInAppointment: (publicId, etag) => request(`/api/v2/appointments/${publicId}/check-in`, {

@@ -198,7 +198,7 @@ def test_report_commit_appends_exact_product_event_and_worker_is_idempotent(iden
         assert event.aggregate_public_id == report.public_id
         assert set(PRODUCT_EVENT_TYPES) == {
             "APPOINTMENT_BOOKED", "APPOINTMENT_RESCHEDULED", "APPOINTMENT_CANCELLED",
-            "REPORT_FINALIZED", "REPORT_AMENDED",
+            "APPOINTMENT_CLOSURE_REQUIRED", "REPORT_FINALIZED", "REPORT_AMENDED",
         }
     worker = OutboxWorker(identity_database, FrozenClock(NOW))
     with ThreadPoolExecutor(max_workers=2) as pool:

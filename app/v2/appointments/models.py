@@ -68,7 +68,7 @@ class AppointmentHistory(EntityBase):
     __tablename__ = "appointment_history"
     __table_args__ = (
         UniqueConstraint("appointment_id", "sequence", name="uq_appointment_history_sequence"),
-        CheckConstraint("event_code IN ('BOOKED','RESCHEDULED','CANCELLED','NO_SHOW','CHECKED_IN','FULFILLED')", name="ck_appointment_history_event"),
+        CheckConstraint("event_code IN ('BOOKED','RESCHEDULED','CANCELLED','NO_SHOW','CHECKED_IN','FULFILLED','ADMINISTRATIVELY_CLOSED','CHECK_IN_RECTIFIED')", name="ck_appointment_history_event"),
         CheckConstraint(
             "actor_user_id IS NOT NULL OR reason_code='LEGACY_IMPORT'",
             name="ck_appointment_history_import_actor",

@@ -27,6 +27,7 @@ PRODUCT_EVENT_TYPES = frozenset(
         "APPOINTMENT_BOOKED",
         "APPOINTMENT_RESCHEDULED",
         "APPOINTMENT_CANCELLED",
+        "APPOINTMENT_CLOSURE_REQUIRED",
         "REPORT_FINALIZED",
         "REPORT_AMENDED",
     }
@@ -38,7 +39,7 @@ class OutboxEvent(EntityBase):
     __table_args__ = (
         CheckConstraint(
             "event_type IN ('APPOINTMENT_BOOKED','APPOINTMENT_RESCHEDULED',"
-            "'APPOINTMENT_CANCELLED','REPORT_FINALIZED','REPORT_AMENDED')",
+            "'APPOINTMENT_CANCELLED','APPOINTMENT_CLOSURE_REQUIRED','REPORT_FINALIZED','REPORT_AMENDED')",
             name="ck_outbox_events_type",
         ),
         CheckConstraint(
@@ -47,12 +48,12 @@ class OutboxEvent(EntityBase):
         ),
         CheckConstraint(
             "(aggregate_type='Appointment' AND event_type IN "
-            "('APPOINTMENT_BOOKED','APPOINTMENT_RESCHEDULED','APPOINTMENT_CANCELLED')) "
+            "('APPOINTMENT_BOOKED','APPOINTMENT_RESCHEDULED','APPOINTMENT_CANCELLED','APPOINTMENT_CLOSURE_REQUIRED')) "
             "OR (aggregate_type='Report' AND event_type IN ('REPORT_FINALIZED','REPORT_AMENDED'))",
             name="ck_outbox_events_type_matches_aggregate",
         ),
         CheckConstraint(
-            "recipient_scope IN ('PATIENT','PATIENT_AND_STAFF')",
+            "recipient_scope IN ('PATIENT','PATIENT_AND_STAFF','RECEPTION')",
             name="ck_outbox_events_recipient_scope",
         ),
         CheckConstraint(
@@ -120,7 +121,7 @@ class Notification(EntityBase):
     __table_args__ = (
         CheckConstraint(
             "notification_type IN ('APPOINTMENT_BOOKED','APPOINTMENT_RESCHEDULED',"
-            "'APPOINTMENT_CANCELLED','REPORT_FINALIZED','REPORT_AMENDED')",
+            "'APPOINTMENT_CANCELLED','APPOINTMENT_CLOSURE_REQUIRED','REPORT_FINALIZED','REPORT_AMENDED')",
             name="ck_notifications_type",
         ),
         CheckConstraint(

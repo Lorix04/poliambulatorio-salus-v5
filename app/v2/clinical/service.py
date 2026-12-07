@@ -47,6 +47,12 @@ def _audit_denied_read(audit, db: DbSession, principal: Principal, target_type: 
                      target_type=target_type, target_public_id=public_id, request_id=request_id,
                      metadata={"permission_code": "clinical.dossier.read", "reason_code": "OUT_OF_SCOPE"})
 
+# ADR-044 D1: closed administrative reasons of a check-in rectification (never free text in history or audit).
+RECTIFICATION_REASONS = frozenset({
+    "WRONG_APPOINTMENT_SELECTED", "WRONG_PATIENT_IDENTIFIED", "PATIENT_NOT_PRESENT", "DUPLICATE_ARRIVAL_REGISTRATION",
+})
+
+
 class EncounterService:
     def __init__(self, clock: Clock, audit: AuditWriter, appointments: AppointmentService, relationships: CareRelationshipService) -> None:
         self.clock = clock; self.audit = audit; self.appointments = appointments; self.relationships = relationships
@@ -61,6 +67,16 @@ class EncounterService:
             if appointment.version != expected_version:
                 raise PreconditionFailedError()
             if appointment.status != "BOOKED":
+                raise InvalidStateError()
+            # C03-F08/F09: arrival is registered only on the local visit day (ACTIVE_CARE "nasce al check-in",
+            # care-relationship-policy.md:31; before the visit only PRE_VISIT applies) and only for an ACTIVE patient.
+            zone = ZoneInfo("Europe/Rome")
+            if appointment.starts_at.astimezone(zone).date() != self.clock.now().astimezone(zone).date():
+                raise InvalidStateError()
+            patient_status = db.scalar(
+                select(Patient.status).where(Patient.id == appointment.patient_id).with_for_update(read=True)
+            )
+            if patient_status != "ACTIVE":
                 raise InvalidStateError()
             practitioner = db.scalar(
                 select(Practitioner)
@@ -113,7 +129,8 @@ class EncounterService:
                 or credential is None
             ):
                 raise InvalidStateError()
-            if db.scalar(select(Encounter.id).where(Encounter.appointment_id == appointment.id)) is not None:
+            # ADR-044 D4: a CANCELLED encounter (rectified check-in) is history; any other encounter blocks a check-in.
+            if db.scalar(select(Encounter.id).where(Encounter.appointment_id == appointment.id, Encounter.status != "CANCELLED")) is not None:
                 raise InvalidStateError()
             before = self.appointments.snapshot(appointment)
             encounter = Encounter(organization_id=appointment.organization_id, location_id=appointment.location_id, appointment_id=appointment.id, patient_id=appointment.patient_id, responsible_practitioner_id=appointment.practitioner_id, status="PLANNED", version=1, created_at=now, updated_at=now)
@@ -193,12 +210,97 @@ class EncounterService:
             if appointment.status == "CHECKED_IN" and row.started_at is None:
                 before = self.appointments.snapshot(appointment); appointment.status = "CANCELLED"; appointment.cancelled_at = now; appointment.updated_at = now; appointment.version += 1
                 db.add(self.appointments._history(appointment, principal, "CANCELLED", reason_code, before, self.appointments.snapshot(appointment)))
+            elif appointment.status == "CHECKED_IN" and self.appointments.outbox is not None:
+                # C03.1 F26: the started visit now needs a Reception administrative closure (ADR-043 D3). The event
+                # carries no clinical reason; the worker skips it if the closure happened before processing.
+                self.appointments.outbox.appointment_event(db, appointment, "APPOINTMENT_CLOSURE_REQUIRED", request_id=request_id,
+                                                           recipient_scope="RECEPTION")
             self._audit(db, principal, "ENCOUNTER_ENTERED_IN_ERROR", row.public_id, request_id, reason_code)
         return row, appointment
 
+    def rectify_check_in(self, db: DbSession, principal: Principal, *, appointment_public_id: UUID, expected_version: int,
+                         patient_public_id: UUID, reason_code: str, request_id: str | None) -> Appointment:
+        """ADR-044: Reception rectifies a check-in registered by mistake before the visit starts. The PLANNED encounter
+        becomes CANCELLED (never ENTERED_IN_ERROR, the Doctor's clinical invalidation), the relationships created by the
+        check-in are revoked and the appointment returns to BOOKED with its slot. Not the clinical invalidation endpoint."""
+        if principal.active_role_code != "RECEPTION" or principal.organization_id is None:
+            raise ForbiddenError()
+        if reason_code not in RECTIFICATION_REASONS:
+            raise InvalidStateError()
+        with db.begin():
+            # Scope first (404 before any state answer), ids only without locks, then Encounter -> Appointment locks.
+            target = db.execute(select(Appointment.id, Appointment.location_id).where(
+                Appointment.public_id == appointment_public_id, Appointment.organization_id == principal.organization_id)).first()
+            if target is None or (principal.location_id is not None and target.location_id != principal.location_id):
+                raise ResourceNotFoundError()
+            encounter_id = db.scalar(select(Encounter.id).where(Encounter.appointment_id == target.id, Encounter.status != "CANCELLED"))
+            encounter = None if encounter_id is None else db.scalar(
+                select(Encounter).where(Encounter.id == encounter_id).with_for_update().execution_options(populate_existing=True))
+            appointment = db.scalar(select(Appointment).where(Appointment.id == target.id).with_for_update()
+                                    .execution_options(populate_existing=True))
+            if appointment.version != expected_version:
+                raise PreconditionFailedError()
+            bound_patient = db.scalar(select(Patient.public_id).where(Patient.id == appointment.patient_id))
+            if appointment.status != "CHECKED_IN" or encounter is None or bound_patient != patient_public_id:
+                raise InvalidStateError()
+            if self._rectification_blockers(db, encounter, appointment):
+                raise InvalidStateError()
+            now = self.clock.now(); before = self.appointments.snapshot(appointment)
+            encounter.status = "CANCELLED"; encounter.cancelled_at = now; encounter.cancellation_reason_code = reason_code
+            encounter.updated_at = now; encounter.version += 1
+            for participant in db.scalars(select(EncounterParticipant).where(EncounterParticipant.encounter_id == encounter.id, EncounterParticipant.status == "ACTIVE").with_for_update()):
+                participant.status = "ENDED"; participant.ended_at = now; participant.version += 1
+            self.relationships.on_check_in_rectified(db, appointment, encounter.id, principal)
+            appointment.status = "BOOKED"; appointment.version += 1; appointment.updated_at = now
+            db.flush()
+            db.add(self.appointments._history(appointment, principal, "CHECK_IN_RECTIFIED", reason_code, before, self.appointments.snapshot(appointment)))
+            self.appointments._audit(db, principal, "APPOINTMENT_CHECK_IN_RECTIFIED", appointment.public_id, request_id, reason_code)
+            self._audit(db, principal, "ENCOUNTER_CANCELLED", encounter.public_id, request_id, reason_code)
+        return appointment
+
+    def _rectification_blockers(self, db: DbSession, encounter: Encounter, appointment: Appointment) -> bool:
+        """ADR-044 D2, evaluated under the Encounter and Appointment locks. True when the rectification must be refused."""
+        from app.v2.documents.models import Document, DocumentLink  # local imports: reports and documents depend on clinical
+        from app.v2.reports.models import Report, ReportVersion
+
+        zone = ZoneInfo("Europe/Rome")
+        if appointment.starts_at.astimezone(zone).date() != self.clock.now().astimezone(zone).date():
+            return True
+        if (encounter.appointment_id != appointment.id or encounter.status != "PLANNED" or encounter.started_at is not None
+                or encounter.version != 1):
+            return True
+        if db.scalar(select(EncounterParticipant.id).where(EncounterParticipant.encounter_id == encounter.id,
+                                                           EncounterParticipant.role_code == "NURSE").limit(1)) is not None:
+            return True
+        for model in (Observation, Allergy, MedicationStatement, Problem, Report, DocumentLink):
+            if db.scalar(select(model.id).where(model.encounter_id == encounter.id).limit(1)) is not None:
+                return True
+        # Clinical review R2: a report of this patient written or changed since the check-in is clinical activity that the
+        # ACTIVE_CARE of this check-in may have enabled (patient-level dossier.read): the Doctor's path stays (ADR-037).
+        if db.scalar(select(Report.id).where(Report.patient_id == appointment.patient_id,
+                                             Report.updated_at >= encounter.created_at).limit(1)) is not None:
+            return True
+        # Clinical review CS-F1: a clinical document attached since the check-in to any Encounter or ReportVersion of the
+        # patient (an upload never changes Report.updated_at) is clinical activity of the same kind.
+        patient_encounters = select(Encounter.id).where(Encounter.patient_id == appointment.patient_id)
+        patient_versions = select(ReportVersion.id).join(Report, Report.id == ReportVersion.report_id).where(
+            Report.patient_id == appointment.patient_id)
+        attached = select(DocumentLink.id).join(Document, Document.id == DocumentLink.document_id).where(
+            Document.created_at >= encounter.created_at,
+            or_(DocumentLink.encounter_id.in_(patient_encounters), DocumentLink.report_version_id.in_(patient_versions)))
+        if db.scalar(attached.limit(1)) is not None:
+            return True
+        # Precondition 7: only the relationships of this check-in may still be live for the appointment.
+        foreign = select(CareRelationship.id).where(
+            CareRelationship.appointment_id == appointment.id, CareRelationship.status == "ACTIVE",
+            or_(CareRelationship.encounter_id.is_(None), CareRelationship.encounter_id != encounter.id,
+                CareRelationship.source != "ENCOUNTER"))
+        return db.scalar(foreign.limit(1)) is not None
+
     def _visible_statement(self, db: DbSession, principal: Principal, *, nurse_scopes: tuple[str, ...] | None = None):
         if principal.organization_id is None or principal.active_role_code not in {"DOCTOR", "NURSE"}: raise ForbiddenError()
-        statement = select(Encounter).where(Encounter.organization_id == principal.organization_id)
+        # ADR-044 D5: a CANCELLED encounter (rectified check-in) is never part of a clinical read.
+        statement = select(Encounter).where(Encounter.organization_id == principal.organization_id, Encounter.status != "CANCELLED")
         if principal.location_id is not None: statement = statement.where(Encounter.location_id == principal.location_id)
         if principal.active_role_code == "DOCTOR":
             practitioner_id = self._practitioner_id(db, principal)

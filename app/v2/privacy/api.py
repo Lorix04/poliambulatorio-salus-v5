@@ -25,7 +25,8 @@ class ConsentInput(BaseModel):
     notice_public_id: UUID
     purpose_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z0-9_]+$")
     decision: str = Field(pattern=r"^(GRANTED|WITHDRAWN)$")
-    collection_channel: str = Field(pattern=r"^(IN_PERSON|PORTAL|PHONE)$")
+    # C03.1 F34 / review C1, C031-R3: staff record only in person or by phone; PORTAL is the Patient's own channel (422).
+    collection_channel: str = Field(pattern=r"^(IN_PERSON|PHONE)$")
     correction_of: UUID | None = None
     reason_code: str | None = Field(default=None, max_length=64, pattern=r"^[A-Z0-9_]+$")
 
@@ -77,6 +78,14 @@ def own_consents(request: Request, page: int = Query(1, ge=1), page_size: int = 
     principal = _principal(request, db, authenticated, "privacy.read.own")
     items, total = request.app.state.privacy_service.consent_history(db, principal, page=page, page_size=page_size, request_id=request.headers.get("X-Request-ID"))
     return _page(request, items, page, page_size, total)
+
+
+@router.get("/patients/{patient_public_id}/consents")
+def patient_consents(patient_public_id: UUID, request: Request, db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    """C03.1 F34: Reception view of a patient's consent state and history (organization scope, audited)."""
+    principal = _principal(request, db, authenticated, "privacy.consent.collect")
+    return {"data": request.app.state.privacy_service.patient_consents(db, principal, patient_public_id=patient_public_id,
+                                                                       request_id=request.headers.get("X-Request-ID"))}
 
 
 @router.get("/patients/me/access-log")

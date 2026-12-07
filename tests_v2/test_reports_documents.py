@@ -273,7 +273,7 @@ def test_report_api_etag_patient_visibility_and_document_headers(identity_databa
         )
         db.add(other); db.flush()
         db.add(PatientAccountLink(patient_id=other.id,user_id=other_user_id,status="ACTIVE",created_at=NOW,created_by=doctor.user_id,activated_at=NOW))
-    application = _app(runtime_settings, InMemoryIdentityDelivery())
+    application = _app(runtime_settings, InMemoryIdentityDelivery(), service.clock)
     with TestClient(application) as patient:
         _login(patient,"report.patient@example.com")
         assert patient.get(f"/api/v2/reports/{row.public_id}").status_code == 404

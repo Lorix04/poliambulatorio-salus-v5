@@ -28,7 +28,8 @@ test("F40 Fidelity patient surfaces retain real semantics while adopting the moc
   const detail = body(reception, "receptionPatientDetail");
   for (const token of ["Ordina per", "Nessun risultato per la ricerca", "Nessun risultato per i filtri"]) assert.ok(patients.includes(token));
   assert.ok(detail.includes("Consensi"));
-  assert.ok(detail.includes("contratto Reception corrente"));
+  // C03.1 R8 / F34 (review C031-R1): the consent card is rendered and checked in the real patient page by the browser case
+  // C031.R1C (frontend_c031_reception.test.mjs); no source-string check here.
   assert.ok(detail.includes("reception-patient-hero--detail"));
 });
 
@@ -37,7 +38,8 @@ test("F40 Fidelity booking collapses completed steps into a summary and exposes 
   for (const token of ["reception-booking-summary", "Orario selezionato", "Prima di confermare"]) {
     assert.ok(booking.includes(token), `booking fidelity missing ${token}`);
   }
-  assert.match(booking, /setStep\(patientSelect\.value \? 2 : 1\)/);
+  // C03-F17: the native select became a server search; the step still advances once a patient is chosen.
+  assert.match(booking, /setStep\(chosenPatient \? 2 : 1\)/);
   assert.equal(booking.includes("note_prenotazione"), false);
 });
 
@@ -46,8 +48,8 @@ test("F40 Fidelity appointment and check-in keep the service title visible with 
   assert.match(appointment, /replaceChildren\(row\.service_name \|\| "Visita"\)/);
   assert.ok(appointment.includes("Cronologia amministrativa"));
   assert.ok(appointment.includes("Check-in registrato"));
-  assert.ok(appointment.includes("cronologia completa non è esposta dal contratto API corrente"));
-  assert.equal(appointment.includes("Appuntamento spostato"), false);
+  // C03.1 R8 (review C031-R1): the timeline is the server history, rendered and checked in the real page by the browser
+  // case C031.R1A3 (frontend_c031_reception.test.mjs); no source-string check here.
   assert.match(css, /reception-appointment-page>\.page-header\{display:flex/);
 });
 

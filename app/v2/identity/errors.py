@@ -87,6 +87,12 @@ class CareLocationRequiredError(IdentityError):
     status_code = 422
 
 
+class RescheduleReasonRequiredError(IdentityError):
+    """C03.1 F15: after its start time a BOOKED visit is moved only with a dedicated reason from a closed list."""
+    code = "RESCHEDULE_REASON_REQUIRED"
+    status_code = 422
+
+
 class ForbiddenError(IdentityError):
     code = "FORBIDDEN"
     status_code = 403
@@ -147,6 +153,7 @@ PUBLIC_MESSAGES = {
     "INVALID_STATE_TRANSITION": "The requested state transition is not allowed",
     "DOCUMENT_SOURCE_INVALIDATED": "The document belongs to an invalidated report; open it as an acknowledged historical consultation",
     "CARE_LOCATION_REQUIRED": "Select an authorized location for the care relationship",
+    "RESCHEDULE_REASON_REQUIRED": "A visit already started can be moved only with a dedicated reason",
     "FORBIDDEN": "The requested operation is not allowed",
     "RESOURCE_NOT_FOUND": "The requested resource was not found",
     "PRECONDITION_REQUIRED": "A current resource version is required",

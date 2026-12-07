@@ -17,10 +17,9 @@ from app.v2.identity.errors import ResourceNotFoundError
 from app.v2.identity.models import AuditEvent, Permission, Role, RolePermission
 from app.v2.organization.models import StaffMember
 from app.v2.reports.models import Report
-from tests_v2.identity_support import NOW
 from tests_v2.test_c012_encounter_invalidation import _assigned_nurse
 from tests_v2.test_c012_invalidated_report_documents import _invalidated_report_with_attachment
-from tests_v2.test_encounters import staff_principal
+from tests_v2.test_encounters import VISIT_NOW, staff_principal
 from tests_v2.test_reports_documents import PDF
 
 MB09_PERMISSIONS = frozenset({"report.read", "document.read"})
@@ -93,7 +92,7 @@ def test_other_nurse_contexts_cannot_reach_the_invalidated_attachment(identity_d
     if context == "ended_assignment":
         with identity_database.begin() as db:
             db.execute(update(EncounterParticipant).where(EncounterParticipant.encounter_id == encounter.id)
-                       .values(status="ENDED", ended_at=NOW))
+                       .values(status="ENDED", ended_at=VISIT_NOW))  # C03-F08: participants start on the visit day
     elif context == "other_site":
         nurse = replace(nurse, location_id=nurse.location_id + 9999)
     elif context == "other_organization":

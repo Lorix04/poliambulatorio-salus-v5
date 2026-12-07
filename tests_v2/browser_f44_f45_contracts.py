@@ -22,8 +22,28 @@ MUTANTS={
  'C021.1':('js/administration-pages.mjs',"error?.code==='REAUTHENTICATION_REQUIRED'","error?.code==='REAUTH_MUTANT'"),
  'C021.2':('js/mfa-pages.mjs','store.setSession(result.session);  // C02.1 first enrolment','/* mutant */  // C02.1 first enrolment'),
  'C021.3':('js/mfa-pages.mjs','error?.code === "REAUTHENTICATION_REQUIRED"','error?.code === "REAUTH_MUTANT"'),
+ 'C03.1':('styles/pages.css','.reception-date-control{position:relative;min-height:var(--control-height)}','.reception-date-control{position:relative}'),
+ 'C03.2':('styles/components.css','cursor:pointer;justify-self:stretch;text-align:left}','cursor:pointer}'),
+ 'C03.3':('js/components.mjs','if (dialog.open && !dialog.contains(document.activeElement)) dialog.querySelector(".alert")?.focus();','/* mutant: focus not restored */'),
+ 'C03.4':('styles/pages.css','.reception-dashboard__rail>:only-child{grid-column:1/-1}','.reception-dashboard__rail>:only-child{}'),
+ 'C03.6':('styles/pages.css','.reception-agenda-rail>:only-child{grid-column:1/-1}','.reception-agenda-rail>:only-child{}'),
+ 'C031.U3':('styles/premium.css','.reception-table--queue tbody tr{display:grid;','.reception-table--queue tbody tr{'),
+ 'C031.U4':('styles/premium.css','.reception-agenda-page .reception-table--agenda td{overflow-wrap:break-word}','.reception-agenda-page .reception-table--agenda td{overflow-wrap:anywhere}'),
+ 'C031.U6':('styles/premium.css','.reception-appointment-page .reception-appointment-summary-list > div{align-content:start}','.reception-appointment-page .reception-appointment-summary-list > div{}'),
+ 'C031.U9':('styles/premium.css','.reception-slot-row.is-selected .button.reception-slot-select{background:var(--salus-primary);','.reception-slot-row.is-selected .button.reception-slot-select{'),
+ 'C031.R1A':('js/workflow-pages.mjs','reasons: RECTIFICATION_REASONS, confirmLabel: "Rettifica check-in"','reasons: null, confirmLabel: "Rettifica check-in"'),
+ 'C031.R1A2':('js/workflow-pages.mjs','["Data di nascita", formatDate(patient.date_of_birth)], ["Orario"','["Orario"'),
+ 'C031.R1A3':('js/workflow-pages.mjs','const timelineEvents = administrativeTimeline(row);','const timelineEvents = administrativeTimeline(row)?.slice(0, 1);'),
+ 'C031.R1B':('js/reception-pages.mjs','{ withDate: scope === "backlog" }','{ withDate: false }'),
+ 'C031.R1C':('js/reception-pages.mjs','h("aside", { className: "stack" }, portalCard, consentCard, limit)','h("aside", { className: "stack" }, portalCard, limit)'),
+ 'C031.R2':('js/shells.mjs','{ state: "UNREAD", page: 1, page_size: 1 }, { background })','{ state: "UNREAD", page: 1, page_size: 1 })'),
+ 'C031.N1':('styles/pages.css','.reception-notification{display:grid;grid-template-columns:.7rem 2.8rem minmax(0,1fr) auto;gap:.7rem;','.reception-notification{display:grid;grid-template-columns:3rem minmax(0,1fr) auto;gap:.8rem;'),
+ 'C031.R4F':('js/reception-pages.mjs','const closureFailed = closureCount === null;','const closureFailed = false;'),
+ 'C03.5':('js/workflow-pages.mjs','if (dialog.open && !dialog.contains(document.activeElement)) form.querySelector(".alert")?.focus();','/* mutant: focus not restored */'),
 }
 HTML=b'<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/identity.css"></head><body><a class="skip-link" href="#main-content">Vai al contenuto</a><div id="app"></div><div id="overlay-root"></div></body></html>'
+# C03.1 review cases: a controlled catalog API shared by the Reception page renders (no backend).
+C031_STUB=r"""const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome'}).format(new Date());const wrap=items=>({payload:{items,links:{},total:items.length}});const api={listServices:async()=>wrap([{public_id:'svc1',name:'Visita dimostrativa'}]),listLocations:async()=>wrap([{public_id:'loc1',name:'Sede Uno'},{public_id:'loc2',name:'Sede Due'}]),listPractitioners:async()=>wrap([{public_id:'pr1',first_name:'Daria',last_name:'Dimostrativa'}]),listRooms:async()=>wrap([])};"""
 def server(mutant):
  class Handler(SimpleHTTPRequestHandler):
   def __init__(self,*args,**kw):super().__init__(*args,directory=str(FRONT),**kw)
@@ -237,6 +257,235 @@ def case(p,key):
   notice=p.locator('.mfa-panel .mfa-reauth');expect(notice).to_contain_text('ultimi 10 minuti')
   expect(notice.get_by_role('button',name='Accedi di nuovo',exact=True)).to_be_focused();assert code.get_attribute('aria-invalid') is None,'stale session presented as a wrong code'
   for w,h in [(320,720),(390,844),(1440,900)]:p.set_viewport_size({'width':w,'height':h});contained(p)
+ elif key=='C03.1':
+  # C03 review R1 (real Chrome J32 on rc6, 1000 px: label 25 px tall, the invisible 44 px date input stuck out below it).
+  # Same markup as receptionAgenda's toolbar (workflow-pages.mjs), real production CSS through identity.css.
+  # Re-review RR9: built with the real h()/icon() helpers, with the calendar icon and the .reception-agenda-controls wrapper.
+  p.evaluate('''async()=>{const {h}=await import('/js/components.mjs');const {icon}=await import('/js/icons.mjs');const main=h('main',{className:'page-main reception-page reception-agenda-page'});const input=h('input',{id:'c03-agenda-date',name:'date',type:'date',required:true,className:'reception-date-control__input',value:'2026-12-05','aria-label':'Seleziona la data dell’agenda'});const form=h('form',{className:'reception-agenda-toolbar'},h('button',{className:'icon-button reception-day-button',type:'button','aria-label':'Giorno precedente'},icon('arrow-left')),h('label',{className:'reception-date-control',for:'c03-agenda-date'},icon('calendar-days'),h('strong',{className:'reception-date-control__text',text:'Sabato 5 dicembre 2026'}),input),h('button',{className:'icon-button reception-day-button reception-next-day',type:'button','aria-label':'Giorno successivo'},icon('arrow-right')),h('button',{className:'button button--secondary button--compact reception-today-button',type:'button',text:'Oggi'}));main.append(h('div',{className:'reception-agenda-controls'},form));document.body.append(main);}''')
+  # Re-review RR1 (real Chrome rc8, 1440 px): above 72rem the input was 1 px with pointer-events:none -> no picker, invisible focus.
+  for w in (901,1000,1100,1152,1160,1440):
+   p.set_viewport_size({'width':w,'height':700})
+   m=p.evaluate('''()=>{const label=document.querySelector('.reception-agenda-page .reception-date-control');label.scrollIntoView({block:'center'});const l=label.getBoundingClientRect(),i=label.querySelector('input').getBoundingClientRect();const cx=(l.left+l.right)/2;const hit=document.elementFromPoint(cx,(l.top+l.bottom)/2),below=document.elementFromPoint(cx,l.bottom+6);const input=label.querySelector('input');input.focus();const ring=getComputedStyle(label).outlineStyle;input.blur();const b=getComputedStyle(label),bw=(s)=>parseFloat(b['border'+s+'Width'])||0;return {height:l.height,top:i.top-l.top-bw('Top'),bottom:l.bottom-i.bottom-bw('Bottom'),left:i.left-l.left-bw('Left'),right:l.right-i.right-bw('Right'),hit:hit&&hit.className,below:below&&below.className,ring:ring}}''')
+   # Tablet band: 44 px control height; desktop keeps the 2.65rem toolbar height of the day buttons (above the 24 px target).
+   assert m['height']>=(43.5 if w<=1152 else 42),(w,'date label below its control height',m)
+   # Re-review RR8: offsets from the label's padding box (inside its border), 0.5 px, so a 1 px overflow of the input is caught.
+   assert all(abs(m[k])<=0.5 for k in ('top','bottom','left','right')),(w,'date input not aligned with its label',m)
+   assert m['ring']=='solid',(w,'keyboard focus on the date input is not shown on its label',m)
+   assert m['hit']=='reception-date-control__input',(w,'label centre does not reach the date input',m)
+   assert m['below']!='reception-date-control__input',(w,'invisible date input catches clicks below the label',m)
+ elif key=='C03.2':
+  # C03 FASE J J-UI-03 (real Chrome J36 on rc7): in the non-danger check-in dialog (.state-dialog text-align:center) the
+  # identity tick label was centred over two lines, away from its checkbox.
+  p.evaluate('''async()=>{const {confirmationDialog}=await import('/js/components.mjs');confirmationDialog({title:'Confermare il check-in?',message:'Confronta nome, cognome e data di nascita con un documento d’identità del paziente prima di confermare.',contextRows:[['Paziente','Paziente Sintetico · 1 gen 1980']],confirmLabel:'Registra check-in',acknowledgeLabel:'Ho verificato l’identità del paziente con un documento',onConfirm:async()=>{}});}''')
+  dialog=p.locator('#overlay-root dialog[open]');expect(dialog).to_be_visible()
+  for w,h in [(1440,900),(390,844),(320,720)]:
+   p.set_viewport_size({'width':w,'height':h})
+   m=p.evaluate('''()=>{const l=document.querySelector('#overlay-root dialog[open] .state-dialog__acknowledge');const box=l.querySelector('input').getBoundingClientRect();const range=document.createRange();range.selectNodeContents(l.querySelector('span'));const lines=[...range.getClientRects()].map(r=>Math.round(r.left-box.right));return {align:getComputedStyle(l).textAlign,lines}}''')
+   assert m['align']=='left',(w,m)
+   assert m['lines'] and all(0<=x<=16 for x in m['lines']),(w,'acknowledge text lines do not start next to the tick',m)
+   contained(p)
+  confirm=dialog.get_by_role('button',name='Registra check-in',exact=True);expect(confirm).to_be_disabled()
+  dialog.get_by_label('Ho verificato l’identità del paziente con un documento').check();expect(confirm).to_be_enabled()
+ elif key=='C03.3':
+  # C03 accessibility review A1: setBusy disables the focused confirm button during the request; when the request
+  # failed, focus stayed on <body> and a keyboard user had no focused control in the modal dialog.
+  p.evaluate('''async()=>{const {confirmationDialog}=await import('/js/components.mjs');confirmationDialog({title:'Confermare il check-in?',message:'Confronta i dati con un documento.',confirmLabel:'Registra check-in',acknowledgeLabel:'Ho verificato l’identità del paziente con un documento',onConfirm:async()=>{await new Promise(r=>setTimeout(r,50));throw Object.assign(Error('conflict'),{status:409});},errorMessage:()=>'Check-in non registrato: lo stato della visita è cambiato.'});}''')
+  dialog=p.locator('#overlay-root dialog[open]');expect(dialog).to_be_visible()
+  dialog.get_by_label('Ho verificato l’identità del paziente con un documento').check()
+  confirm=dialog.get_by_role('button',name='Registra check-in',exact=True);confirm.focus();p.keyboard.press('Enter')
+  alert=dialog.get_by_role('alert');expect(alert).to_contain_text('lo stato della visita è cambiato');expect(confirm).to_be_enabled()
+  m=p.evaluate('''()=>{const d=document.querySelector('#overlay-root dialog[open]');const a=document.activeElement;return {inside:!!d&&d.contains(a),tag:a&&a.tagName,cls:a&&a.className}}''')
+  assert m['inside'],('focus left the dialog after a failed confirmation',m)
+  assert 'alert' in (m['cls'] or ''),('the error is not the focused element',m)
+ elif key=='C03.4':
+  # C03 round-4 review S1 (real Chrome J50 on rc10, 1024 and 800 px): U1 removed the operator context card, so the overview
+  # rail (two columns at <=72rem) held one card and left half of the row empty. Real receptionToday with an empty day.
+  p.evaluate('''async()=>{const {receptionToday}=await import('/js/reception-pages.mjs');const node=receptionToday({reception:{todayAgenda:async()=>[],closureCount:async()=>0},api:{},session:{active_role:{role_code:'RECEPTION'},workplace:{organization_name:'Organizzazione demo',location_name:null}},store:{hasCapability:()=>true}});document.querySelector('#app').replaceChildren(node);}''')
+  expect(p.get_by_role('heading',name='Azioni rapide',exact=True)).to_be_visible()
+  for w in (800,1024,1152,1440):
+   p.set_viewport_size({'width':w,'height':800})
+   m=p.evaluate('''()=>{const rail=document.querySelector('.reception-dashboard__rail');const r=rail.getBoundingClientRect(),c=rail.firstElementChild.getBoundingClientRect();return {rail:Math.round(r.width),card:Math.round(c.width),cards:rail.children.length}}''')
+   assert m['cards']==1 and abs(m['rail']-m['card'])<=1,(w,'the only rail card does not fill the rail',m)
+  contained(p)
+ elif key=='C03.5':
+  # C03 round-4 review S2 (real Chrome J51 on rc10): reasonDialog (Reception cancel, no-show, reschedule, MB-03 closure)
+  # disabled its focused confirm button during the request; after a 412 focus stayed on <body>, as in A1.
+  p.evaluate('''async()=>{const {reasonDialog}=await import('/js/workflow-pages.mjs');reasonDialog({title:'Annullare l’appuntamento?',message:'L’orario tornerà disponibile per altre prenotazioni.',confirmLabel:'Annulla appuntamento',danger:true,onConfirm:async()=>{await new Promise(r=>setTimeout(r,50));throw Object.assign(Error('stale'),{status:412,code:'PRECONDITION_FAILED'});}});}''')
+  dialog=p.locator('#overlay-root dialog[open]');expect(dialog).to_be_visible()
+  dialog.get_by_label('Motivo').fill('QA_C03_S2')
+  confirm=dialog.get_by_role('button',name='Annulla appuntamento',exact=True);confirm.focus();p.keyboard.press('Enter')
+  alert=dialog.get_by_role('alert');expect(alert).to_be_visible();expect(confirm).to_be_enabled()
+  m=p.evaluate('''()=>{const d=document.querySelector('#overlay-root dialog[open]');const a=document.activeElement;return {inside:!!d&&d.contains(a),tag:a&&a.tagName,cls:a&&a.className}}''')
+  assert m['inside'],('focus left the reason dialog after a failed confirmation',m)
+  assert 'alert' in (m['cls'] or ''),('the error is not the focused element',m)
+ elif key=='C03.6':
+  # C03 round-4b R4B-02 (real Chrome J53 on rc11, 1024 px): the agenda rail is two columns at <=72rem but holds only the
+  # "In evidenza" card, which filled half of it. Real receptionAgenda with one absence, so the rail is shown.
+  p.evaluate('''async day=>{const {receptionAgenda}=await import('/js/workflow-pages.mjs');const wrap=items=>({payload:{items,links:{},total:items.length}});const node=receptionAgenda({session:{active_role:{role_code:'RECEPTION'}},store:{hasCapability:()=>true},reception:{todayAgenda:async d=>[{public_id:'a1',location_public_id:'loc1',practitioner_public_id:'pr1',service_public_id:'svc1',patient:{first_name:'Alba',last_name:'QA',date_of_birth:'1984-03-12'},service_name:'Visita demo',status:'NO_SHOW',version:1,late:null,starts_at:d+'T09:00:00+01:00',ends_at:d+'T09:30:00+01:00'}]},api:{listServices:async()=>wrap([{public_id:'svc1',name:'Visita demo'}]),listLocations:async()=>wrap([{public_id:'loc1',name:'Sede demo'}]),listPractitioners:async()=>wrap([{public_id:'pr1',first_name:'Medico',last_name:'Demo'}])}});document.querySelector('#app').replaceChildren(node);}''','2026-12-05')
+  expect(p.get_by_role('heading',name='In evidenza',exact=True)).to_be_visible()
+  for w in (800,1024,1152):
+   p.set_viewport_size({'width':w,'height':800})
+   m=p.evaluate('''()=>{const rail=document.querySelector('.reception-agenda-rail');const r=rail.getBoundingClientRect(),c=rail.firstElementChild.getBoundingClientRect();return {rail:Math.round(r.width),card:Math.round(c.width),cards:rail.children.length,display:getComputedStyle(rail).display}}''')
+   assert m['display']!='none' and m['cards']==1 and abs(m['rail']-m['card'])<=1,(w,'the agenda highlight card does not fill its rail',m)
+  contained(p)
+ elif key=='C031.U3':
+  # C03.1 U3 (real Chrome on rc12, 375 px): header 270 px (stacked buttons), counters 288 px, queue heading at 696 px of the
+  # page and each queue row about 450 px tall. Real staffShell + receptionToday, long name, three-digit counters.
+  p.evaluate('''async()=>{const {staffShell}=await import('/js/shells.mjs');const {receptionToday}=await import('/js/reception-pages.mjs');const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome'}).format(new Date());const names=[['Maria Annunziata Bartolomea','Castellani-Montefiori'],['Alba','Esempio'],['Luca','Rossi']];const rows=names.map((n,i)=>({public_id:'a'+i,location_public_id:'loc1',practitioner_public_id:'pr1',service_public_id:'svc1',patient:{first_name:n[0],last_name:n[1],date_of_birth:'1984-03-12'},service_name:'Visita specialistica di controllo',status:'BOOKED',version:1,starts_at:day+'T2'+i+':00:00+01:00',ends_at:day+'T2'+i+':30:00+01:00'}));for(let i=0;i<120;i+=1)rows.push({...rows[1],public_id:'f'+i,status:'FULFILLED'});const wrap=items=>({payload:{items,links:{},total:items.length}});const api={listServices:async()=>wrap([{public_id:'svc1',name:'Visita'}]),listLocations:async()=>wrap([{public_id:'loc1',name:'Sede demo'}]),listPractitioners:async()=>wrap([{public_id:'pr1',first_name:'Medico',last_name:'Demo'}])};const session={active_role:{role_code:'RECEPTION'},principal:{email:'qa@demo.example.com'},workplace:{organization_name:'Organizzazione demo',location_name:null}};const store={hasCapability:()=>true};const content=receptionToday({reception:{todayAgenda:async()=>rows,closureCount:async()=>128},api,session,store});document.querySelector('#app').replaceChildren(staffShell({session,store,api:{},path:'/app/reception/today',logout:()=>{},content}));}''')
+  expect(p.locator('.reception-dashboard .reception-table tbody tr')).to_have_count(3)
+  for w,hgt in ((375,667),(320,568)):
+   p.set_viewport_size({'width':w,'height':hgt})
+   m=p.evaluate('''()=>{const top=e=>e.getBoundingClientRect().top+scrollY;const page=document.querySelector('.reception-dashboard');const head=page.querySelector('.page-header');const buttons=[...head.querySelectorAll('.cluster > .button')].map(b=>b.getBoundingClientRect());const queue=[...page.querySelectorAll('h2')].find(x=>/Da accogliere/.test(x.textContent));const rows=[...page.querySelectorAll('.reception-table tbody tr')].map(r=>Math.round(r.getBoundingClientRect().height));const small=[...page.querySelectorAll('*')].filter(e=>[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())&&e.getClientRects().length&&parseFloat(getComputedStyle(e).fontSize)<11.99).map(e=>e.textContent.trim().slice(0,30)+' '+getComputedStyle(e).fontSize);const pair=[...page.querySelectorAll('.reception-table tbody tr')].map(r=>Math.abs(r.querySelector('td[data-label="Ora"]').getBoundingClientRect().top-r.querySelector('td[data-label="Stato"]').getBoundingClientRect().top)<6);return {pair,queue:Math.round(top(queue)-top(head)),sameRow:buttons.length===2&&Math.abs(buttons[0].top-buttons[1].top)<1,buttonH:buttons.map(b=>Math.round(b.height)),metrics:Math.round(page.querySelector('.reception-metrics').getBoundingClientRect().height),rows,small}}''')
+   # Before (rc12, 375 px): queue 614 px below the header top, metrics 288 px, rows 450 px, buttons stacked, 11.2-11.7 px text.
+   assert m['sameRow'],(w,'the two header actions are not side by side',m)
+   assert m['queue']<=(440 if w==375 else 480),(w,'the welcome queue starts too far down the overview',m)
+   assert m['metrics']<=220,(w,'the day counters are not compact',m)
+   assert m['rows'] and max(m['rows'])<=300,(w,'queue rows are too tall on the phone',m)
+   assert not m['small'],(w,'text below 12 px on the overview',m)
+   assert m['pair'] and all(m['pair']),(w,'time and status do not share the first line of each queue card',m)
+   if w==375:assert max(m['buttonH'])<=48,(w,'header actions wrap at 375 px',m)
+   contained(p)
+ elif key=='C031.U4':
+  # C03.1 U4 (real Chrome on rc12, 1024 px with the sidebar): table 682 px, Paziente 128 px, words broken mid-word
+  # ("dimostrativ|a", "Pren|otata", "Ambulato|rio"). Real staffShell + receptionAgenda; priority columns Ora, Paziente,
+  # Prestazione, Stato, Azioni; the room stays readable when its column folds.
+  p.evaluate('''async()=>{const {staffShell}=await import('/js/shells.mjs');const {receptionAgenda}=await import('/js/workflow-pages.mjs');const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome'}).format(new Date());const people=[['Maria Annunziata Bartolomea','Castellani-Montefiori','CHECKED_IN'],['Alba','Esempio','BOOKED'],['Giovanni Battista','De Santis','CANCELLED'],['Luca','Rossi','BOOKED']];const rows=people.map((n,i)=>({public_id:'a'+i,location_public_id:'loc1',practitioner_public_id:'pr1',service_public_id:'svc1',room_name:'Ambulatorio Cardiologia '+(i+1),patient:{first_name:n[0],last_name:n[1],date_of_birth:'1984-03-12'},service_name:'Visita dimostrativa specialistica',status:n[2],version:1,late:null,starts_at:day+'T2'+i+':00:00+01:00',ends_at:day+'T2'+i+':30:00+01:00'}));const wrap=items=>({payload:{items,links:{},total:items.length}});const api={listServices:async()=>wrap([{public_id:'svc1',name:'Visita dimostrativa specialistica'}]),listLocations:async()=>wrap([{public_id:'loc1',name:'Sede demo'}]),listPractitioners:async()=>wrap([{public_id:'pr1',first_name:'Daria',last_name:'Dimostrativa',registration_scheme:'DEMO'}])};const session={active_role:{role_code:'RECEPTION'},principal:{email:'qa@demo.example.com'},workplace:{organization_name:'Organizzazione demo',location_name:null}};const store={hasCapability:()=>true};const content=receptionAgenda({session,store,reception:{todayAgenda:async()=>rows},api});document.querySelector('#app').replaceChildren(staffShell({session,store,api:{},path:'/app/reception/agenda',logout:()=>{},content}));}''')
+  expect(p.locator('.reception-table--agenda tbody tr')).to_have_count(4)
+  for w in (1024,1100,1160,1280,1440):
+   p.set_viewport_size({'width':w,'height':900})
+   m=p.evaluate('''()=>{const t=document.querySelector('.reception-table--agenda');const wrap=t.closest('.reception-table-wrap');const cell=t.querySelector('tbody td[data-label="Paziente"]');const broken=[];for(const el of t.querySelectorAll('tbody *')){for(const n of el.childNodes){if(n.nodeType!==3||!el.getClientRects().length)continue;const re=/[^\\s\\-]+/g;let x;while((x=re.exec(n.textContent))){const r=document.createRange();r.setStart(n,x.index);r.setEnd(n,x.index+x[0].length);const lines=new Set([...r.getClientRects()].filter(q=>q.width>0).map(q=>Math.round(q.top)));if(lines.size>1)broken.push(x[0]);}}}const rooms=[...t.querySelectorAll('tbody tr')].map(r=>/Ambulatorio Cardiologia/.test(r.innerText));return {overflow:wrap.scrollWidth-wrap.clientWidth,patient:Math.round(cell.getBoundingClientRect().width),broken,rooms,sidebar:!!document.querySelector('#staff-navigation')&&getComputedStyle(document.querySelector('#staff-navigation')).position}}''')
+   assert m['overflow']<=1,(w,'the agenda table scrolls horizontally',m)
+   assert m['patient']>=176,(w,'the Paziente column is too narrow',m)
+   assert not m['broken'],(w,'words broken across lines in the agenda table',m)
+   assert all(m['rooms']),(w,'the room is not readable in every row',m)
+  contained(p)
+ elif key=='C031.U6':
+  # C03.1 U6 (real Chrome on rc12, 390 px): in "Dati della visita" the Sede value sat 12 px below the two-line date value
+  # beside it, because the stretched row gave the extra height to its label track. Same markup as patientFactLocal.
+  p.evaluate('''async()=>{const {h}=await import('/js/components.mjs');const {icon}=await import('/js/icons.mjs');const fact=(ic,label,value)=>h('div',{className:'reception-appointment-summary-row'},icon(ic),h('span',{className:'reception-appointment-summary-label',text:label}),h('strong',{text:value}));const main=h('main',{className:'page-main reception-page reception-appointment-page'},h('article',{className:'card reception-appointment-summary reception-appointment-summary--mockup'},h('div',{className:'reception-section-title'},h('h2',{text:'Dati della visita'})),h('div',{className:'reception-appointment-summary-list'},fact('user-round','Paziente','Alba Esempio'),fact('calendar-days','Data e ora','6 dicembre 2026 · 00:53'),fact('map-pin','Sede','Sede Demo'))));document.querySelector('#app').replaceChildren(main);}''')
+  for w in (390,375,320):
+   p.set_viewport_size({'width':w,'height':800})
+   m=p.evaluate('''()=>{const rows=[...document.querySelectorAll('.reception-appointment-summary-row')];const pos=rows.map(r=>({label:Math.round(r.querySelector('span').getBoundingClientRect().top),value:Math.round(r.querySelector('strong').getBoundingClientRect().top)}));return {pos,lines:Math.round(rows[1].querySelector('strong').getBoundingClientRect().height)}}''')
+   d,s=m['pos'][1],m['pos'][2]
+   if d['label']==s['label']:assert abs(d['value']-s['value'])<=1,(w,'the Sede value is not aligned with the date value beside it',m)
+   assert all(x['value']-x['label']<=30 for x in m['pos']),(w,'a value sits far below its label',m)
+  contained(p)
+ elif key=='C031.U9':
+  # C03.1 U9 (C03 review, J43): the selected slot showed "Selezionato" with the outline button style; the selected state
+  # needs a filled button too. Same markup as the booking slot rows (workflow-pages.mjs renderSlotRows).
+  p.evaluate('''async()=>{const {h}=await import('/js/components.mjs');const row=(active)=>h('div',{className:'reception-slot-row'+(active?' is-selected':'')},h('span',{className:'reception-slot-row__time'},h('strong',{text:'09:00'})),h('button',{className:'button button--secondary reception-slot-select',type:'button','aria-pressed':String(active),text:active?'Selezionato':'Seleziona'}));const main=h('main',{className:'page-main reception-page reception-booking-page'},h('div',{className:'reception-slot-list'},row(true),row(false)));document.querySelector('#app').replaceChildren(main);}''')
+  for w in (1440,390):
+   p.set_viewport_size({'width':w,'height':800})
+   m=p.evaluate('''()=>{const [on,off]=[...document.querySelectorAll('.reception-slot-select')].map(b=>getComputedStyle(b));const probe=document.createElement('span');probe.className='button';document.body.append(probe);const primary=getComputedStyle(probe).backgroundColor;probe.remove();return {on:on.backgroundColor,onText:on.color,off:off.backgroundColor,primary}}''')
+   assert m['on']==m['primary'] and m['on']!=m['off'],(w,'the selected slot button is not filled',m)
+   assert contrast(m['onText'],m['on'])>=4.5,(w,'selected slot label contrast below 4.5:1',m)
+
+ elif key.startswith('C031.R1A'):
+  # Independent review C031-R1: the rectify dialog of the real receptionAppointment page (ADR-044 D8): identity rows
+  # including the date of birth, consequences, a closed reason list with no preselected reason, and the command bound
+  # to the patient shown; the administrative timeline lists every server event.
+  p.evaluate("""async()=>{const {receptionAppointment}=await import('/js/workflow-pages.mjs');STUB
+  const at=(h)=>day+'T'+h+':00+01:00';const row={public_id:'ap1',patient_public_id:'pa1',service_public_id:'svc1',location_public_id:'loc1',practitioner_public_id:'pr1',service_name:'Visita dimostrativa',status:'CHECKED_IN',version:2,starts_at:at('23:30'),ends_at:at('23:59'),clinical_access_invalidated:false,administrative_history:[{sequence:1,event_code:'BOOKED',occurred_at:at('08:00'),reason_code:null,before_starts_at:null,after_starts_at:at('23:30'),after_start:false},{sequence:2,event_code:'CHECKED_IN',occurred_at:at('08:10'),reason_code:null,before_starts_at:at('23:30'),after_starts_at:at('23:30'),after_start:false}]};
+  window.__rectify=[];const scheduling={load:async()=>row,selectedAppointment:()=>row,rectifyCheckIn:async(reason,patient)=>{window.__rectify.push([reason,patient]);return row;}};
+  const reception={loadPatient:async()=>({public_id:'pa1',first_name:'Alba',last_name:'Esempio',date_of_birth:'1984-03-12',status:'ACTIVE'})};
+  const store={hasCapability:()=>true};document.querySelector('#app').replaceChildren(receptionAppointment({id:'ap1',reception,scheduling,api,store}));}""".replace('STUB',C031_STUB))
+  timeline=p.locator('.reception-admin-timeline li')
+  expect(timeline).to_have_count(2)
+  expect(timeline.nth(0)).to_contain_text('Prenotazione registrata');expect(timeline.nth(1)).to_contain_text('Check-in registrato')
+  p.get_by_role('button',name='Rettifica check-in').click()
+  dialog=p.locator('dialog[open]');expect(dialog).to_have_count(1)
+  labels=dialog.locator('.state-dialog__summary dt').all_inner_texts()
+  assert labels==['Paziente','Data di nascita','Orario','Professionista','Prestazione','Check-in'],labels
+  expect(dialog.locator('.state-dialog__summary dd').nth(1)).to_contain_text('1984')
+  expect(dialog.locator('.reason-dialog__consequences li')).to_have_count(3)
+  select=dialog.locator('select#appointment-reason');expect(select).to_have_count(1)
+  values=select.locator('option').evaluate_all('o=>o.map(x=>x.value)')
+  assert values==['','WRONG_APPOINTMENT_SELECTED','WRONG_PATIENT_IDENTIFIED','PATIENT_NOT_PRESENT','DUPLICATE_ARRIVAL_REGISTRATION'],values
+  assert select.evaluate('s=>s.value')=='','a reason is preselected'
+  dialog.get_by_role('button',name='Rettifica check-in').click()
+  assert p.evaluate('window.__rectify.length')==0,'submitted without a reason'
+  select.select_option('WRONG_PATIENT_IDENTIFIED');dialog.get_by_role('button',name='Rettifica check-in').click()
+  p.wait_for_function('window.__rectify.length===1')
+  assert p.evaluate('window.__rectify[0]')==['WRONG_PATIENT_IDENTIFIED','pa1']
+ elif key=='C031.N1':
+  # Real-Chrome QA C03.1 (rc3, 1024 px with the sidebar): the Reception notification row had a 3-column grid for its four
+  # parts between 768 and 1152 px (icon alone, copy pushed right, actions wrapped below) and no gap in the meta line
+  # ("18:58Prenotazioni"). Real staffShell + notificationsPage, controlled API.
+  p.evaluate('''async()=>{const {staffShell}=await import('/js/shells.mjs');const {notificationsPage}=await import('/js/workflow-pages.mjs');
+  const n=(id,state,type,title,msg,at)=>({public_id:id,version:1,state,type,title,message:msg,created_at:at,resource_type:'APPOINTMENT',resource_public_id:'ap'+id});
+  const items=[n('1','UNREAD','APPOINTMENT_CANCELLED_BY_PATIENT','Disdetta dal portale','Un paziente ha annullato una visita dal portale.',new Date().toISOString()),n('2','READ','APPOINTMENT_BOOKED_BY_PATIENT','Prenotazione dal portale','Un paziente ha prenotato una visita dal portale.',new Date(Date.now()-3600e3).toISOString())];
+  const page=(list,total)=>({payload:{items:list,links:{},total,page:1,page_size:25}});
+  const api={listNotifications:async(q={})=>q.page_size===1?page([],q.state==='UNREAD'?1:2):page(items,2),markNotificationRead:async()=>({}),markAllNotificationsRead:async()=>({updated:1})};
+  const session={active_role:{role_code:'RECEPTION'},principal:{email:'qa@demo.example.com'},workplace:{organization_name:'Organizzazione demo',location_name:null}};const store={hasCapability:()=>true};
+  const content=notificationsPage({api,session,signal:new AbortController().signal});document.querySelector('#app').replaceChildren(staffShell({session,store,api:{listNotifications:api.listNotifications},path:'/app/reception/notifications',logout:()=>{},content}));}''')
+  expect(p.locator('article.reception-notification')).to_have_count(2)
+  for w in (1440,1024,958,800,768,430,375,320):
+   p.set_viewport_size({'width':w,'height':900})
+   rows=p.evaluate('''()=>[...document.querySelectorAll('article.reception-notification')].map(a=>{const r=s=>a.querySelector(s).getBoundingClientRect();const icon=r('.reception-notification__icon'),copy=r('.reception-notification__copy'),act=r('.reception-notification__actions'),dot=r('.reception-notification__dot');const meta=[...a.querySelectorAll('.reception-notification__meta > *')].map(e=>e.getBoundingClientRect());return {iconL:icon.left,iconT:icon.top,copyL:copy.left,copyT:copy.top,actL:act.left,actT:act.top,dotW:dot.width,unread:a.classList.contains('is-unread'),metaGap:meta.length>1?(meta[1].top>=meta[0].bottom-1?99:meta[1].left-meta[0].right):99};})''')
+   for i,m in enumerate(rows):
+    assert m['iconL']<m['copyL'] and abs(m['iconT']-m['copyT'])<24,(w,i,'icon and copy not side by side',m)
+    assert m['metaGap']>=6,(w,i,'meta items run together',m)
+    if m['unread']:assert m['dotW']>=6,(w,i,'unread dot not visible',m)
+    if w>=768:assert m['actL']>m['copyL'] and m['actT']<m['copyT']+24,(w,i,'actions not on the row of the copy',m)
+    else:assert m['actL']>=m['copyL']-1,(w,i,'actions not aligned under the copy',m)
+   # Real-Chrome QA C03.1 U5 (rc6, 1440 px): the result count touched the card edge (card padding 0 above 72rem).
+   inset=p.evaluate('''()=>{const c=document.querySelector('.reception-notification-card').getBoundingClientRect();const t=document.querySelector('.reception-notification-list > p');const r=document.createRange();r.selectNodeContents(t);return Math.round(r.getBoundingClientRect().left-c.left)}''')
+   assert inset>=8,(w,'result count flush with the card edge',inset)
+   contained(p)
+  # Real-Chrome QA C03.1: the bulk feedback said "1 notifiche segnate come lette." (plural with one item).
+  p.get_by_role('button',name='Segna tutte come lette').click()
+  expect(p.locator('main [role=status]').first).to_have_text('1 notifica segnata come letta.')
+ elif key=='C031.R1B':
+  # Independent review C031-R1: the real closures page (S6): two server sections in chronological order, the backlog
+  # with its date column, a site filter that is sent to the server, and no bulk or automatic closure control.
+  p.evaluate("""async()=>{const {receptionClosures}=await import('/js/reception-pages.mjs');STUB
+  const item=(id,d,h)=>({public_id:id,location_public_id:'loc1',practitioner_public_id:'pr1',service_public_id:'svc1',service_name:'Visita dimostrativa',status:'CHECKED_IN',clinical_access_invalidated:true,version:3,starts_at:d+'T'+h+':00+01:00',ends_at:d+'T'+h+':30+01:00',patient:{first_name:'Alba',last_name:'Esempio',date_of_birth:'1984-03-12'}});
+  window.__queries=[];const reception={closureQueue:async(scope,today,opts)=>{window.__queries.push([scope,opts.locationPublicId||null]);const items=scope==='today'?[item('t1',day,'08:00')]:[item('b1','2026-11-02','09:00'),item('b2','2026-11-20','10:00')];return {items,total:items.length,page:1,pageSize:25,hasNext:false};}};
+  document.querySelector('#app').replaceChildren(receptionClosures({reception,api}));}""".replace('STUB',C031_STUB))
+  expect(p.locator('#closures-today')).to_have_text('Da chiudere oggi (1)');expect(p.locator('#closures-backlog')).to_have_text('Chiusure arretrate (2)')
+  backlog=p.locator('section[aria-labelledby="closures-backlog"]')
+  expect(backlog.locator('tbody tr')).to_have_count(2)
+  # Real-Chrome QA C03.1 (closures page showed a literal "null" when no pagination is needed): no stray text nodes.
+  stray=p.evaluate("""()=>[...document.querySelectorAll('section[aria-labelledby^="closures-"]')].flatMap(s=>[...s.childNodes].filter(n=>n.nodeType===3&&n.textContent.trim()).map(n=>n.textContent))""")
+  assert stray==[],('stray text in closures sections',stray)
+  first=backlog.locator('tbody tr').nth(0).inner_text();assert '2' in first and ('nov' in first.lower() or '/11' in first),('backlog rows show no date',first)
+  today_row=p.locator('section[aria-labelledby="closures-today"] tbody tr').nth(0).inner_text()
+  assert 'nov' not in today_row.lower(),today_row
+  expect(p.locator('#closures-site option')).to_have_count(3)
+  p.locator('#closures-site').select_option('loc2');p.wait_for_function("window.__queries.filter(q=>q[1]==='loc2').length===2")
+  assert not p.get_by_role('button',name=re.compile('chiudi tutt|chiusura automatica',re.I)).count(),'bulk closure control'
+ elif key=='C031.R1C':
+  # Independent review C031-R1: the consent card of the real Reception patient page (F34): current state per purpose,
+  # history behind a disclosure, read-only note; no operator identity.
+  p.evaluate("""async()=>{const {receptionPatientDetail}=await import('/js/reception-pages.mjs');STUB
+  const rec=(id,purpose,decision,at,extra={})=>({public_id:id,notice_version:'2026.1',status:'RECORDED',decision,purpose_code:purpose,collection_channel:'IN_PERSON',reason_code:null,recorded_at:at,superseded:false,...extra});
+  api.listAppointments=async()=>wrap([]);api.getPatientConsents=async()=>({current:[rec('c1','CARE_DELIVERY','GRANTED','2026-11-02T10:00:00Z'),rec('c3','REMINDERS','WITHDRAWN','2026-11-05T10:00:00Z')],history:[rec('c3','REMINDERS','WITHDRAWN','2026-11-05T10:00:00Z'),rec('c2','REMINDERS','GRANTED','2026-11-03T10:00:00Z'),rec('c1','CARE_DELIVERY','GRANTED','2026-11-02T10:00:00Z')],history_total:3});
+  const reception={loadPatient:async()=>({public_id:'pa1',first_name:'Alba',last_name:'Esempio',date_of_birth:'1984-03-12',status:'ACTIVE',portal_access:{status:'NONE'}})};
+  const store={hasCapability:()=>true};document.querySelector('#app').replaceChildren(receptionPatientDetail({id:'pa1',reception,portal:{},api,store}));}""".replace('STUB',C031_STUB))
+  card=p.locator('.reception-consent-card');expect(card).to_have_count(1)
+  current=card.locator('ul[aria-label="Stato attuale dei consensi"] > li');expect(current).to_have_count(2)
+  expect(current.nth(1)).to_contain_text('REMINDERS');expect(current.nth(1)).to_contain_text('Non acconsente')
+  expect(card.locator('details summary')).to_have_text('Storico delle registrazioni (3)')
+  expect(card).to_contain_text('Sola consultazione')
+ elif key=='C031.R2':
+  # Independent review C031-R2 (SEC-C031-01): the real staff shell badge refresh: the timed request carries
+  # {background:true} (no idle-session extension); the first, user-driven read does not.
+  p.clock.install()
+  p.evaluate("""async()=>{const {staffShell}=await import('/js/shells.mjs');window.__calls=[];const api={listNotifications:async(query,options)=>{window.__calls.push(options||null);return {payload:{items:[],total:2}};}};
+  const session={active_role:{role_code:'RECEPTION'},principal:{email:'qa@demo.example.com'},workplace:{organization_name:'Organizzazione demo',location_name:null}};const store={hasCapability:()=>true};
+  document.querySelector('#app').replaceChildren(staffShell({session,store,api,path:'/app/reception/today',logout:()=>{},content:document.createElement('main'),signal:new AbortController().signal}));}""")
+  p.wait_for_function('window.__calls.length>=1')
+  first=p.evaluate('window.__calls[0]');assert not (first or {}).get('background'),('the first read is marked background',first)
+  p.clock.run_for(61000);p.wait_for_function('window.__calls.length>=2')
+  timed=p.evaluate('window.__calls.slice(1)');assert timed and all((c or {}).get('background') is True for c in timed),('timed refresh without background',timed)
+ elif key=='C031.R4F':
+  # Independent review C031-R4: if the closure counter request fails, the dashboard still links the closure queue and
+  # says that the count is not available (it no longer falls back silently to today's rows).
+  p.evaluate("""async()=>{const {receptionToday}=await import('/js/reception-pages.mjs');STUB
+  const session={active_role:{role_code:'RECEPTION'},principal:{email:'qa@demo.example.com'},workplace:{organization_name:'Organizzazione demo',location_name:null}};
+  document.querySelector('#app').replaceChildren(receptionToday({reception:{todayAgenda:async()=>[],closureCount:async()=>{throw new Error('network');}},api,session,store:{hasCapability:()=>true}}));}""".replace('STUB',C031_STUB))
+  callout=p.locator('a.reception-closure-callout');expect(callout).to_have_count(1)
+  expect(callout).to_have_attribute('href','/app/reception/closures');expect(callout).to_contain_text('non disponibile')
  else:raise ValueError(key)
  return {'case':key,'status':'PASS','level':'Browser component: real modules/CSS, controlled API; no database'}
 def main():

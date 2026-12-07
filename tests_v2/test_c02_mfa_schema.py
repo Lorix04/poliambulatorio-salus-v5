@@ -18,9 +18,10 @@ def _user(identity_database, email="mfa.schema@example.com", roles=("DOCTOR",)) 
     return create_user(identity_database, email=email, roles=roles)
 
 
-def test_migration_head_is_0022(identity_database) -> None:
+def test_migration_head_follows_0022(identity_database) -> None:
+    # C03 added 0023 (appointment administrative closure) on top of the MFA revision.
     with identity_database() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "20261202_0022"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "20261206_0024"
 
 
 def test_factor_kind_payload_constraints(identity_database) -> None:

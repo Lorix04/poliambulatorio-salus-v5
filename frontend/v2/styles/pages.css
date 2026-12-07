@@ -1760,6 +1760,8 @@
 .reception-person{display:flex;min-width:0;align-items:center;gap:.65rem}.reception-person__copy{display:grid;min-width:0;gap:.05rem}.reception-person__copy strong{overflow:hidden;color:var(--salus-heading);text-overflow:ellipsis;white-space:nowrap}.reception-person__copy small,.reception-cell-stack small{color:var(--salus-secondary);font-size:.73rem}.reception-cell-stack{display:grid;gap:.08rem}
 .reception-table--patients td{min-width:0;overflow-wrap:anywhere}
 .reception-table--patients .reception-person__copy strong{overflow:visible;text-overflow:clip;white-space:normal}
+/* C03-F03: full patient names on the overview. */
+.reception-dashboard .reception-person__copy strong{overflow:visible;text-overflow:clip;white-space:normal}
 .reception-table--patients .reception-cell-stack{grid-template-columns:minmax(0,1fr);min-width:0}
 .reception-table--patients :is(.badge,.button){white-space:nowrap;overflow-wrap:normal}
 .reception-inline-info{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:.7rem;border-radius:.55rem;background:var(--salus-info-surface);padding:.85rem 1rem;color:var(--salus-info-text)}.reception-inline-info>.icon{width:1.2rem;height:1.2rem;margin-top:.05rem}.reception-inline-info p{margin:0;line-height:1.45}.reception-inline-info--strong{border:1px solid var(--salus-border)}
@@ -1806,11 +1808,14 @@
 .reception-appointment-hero{display:flex;align-items:end;justify-content:space-between;gap:1rem;margin-bottom:1rem}.reception-appointment-hero h1{margin:.1rem 0;color:var(--salus-heading);font-size:2rem;letter-spacing:-.025em}.reception-appointment-hero p{margin:0}.reception-appointment-layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(19rem,.85fr);gap:1rem;align-items:start}.reception-appointment-summary,.reception-appointment-patient,.reception-appointment-context,.reception-appointment-actions{padding:1.15rem}.reception-appointment-facts{display:grid}.reception-appointment-facts>div{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:.65rem;border-top:1px solid var(--salus-border);padding:.8rem 0}.reception-appointment-facts>div:first-child{border-top:0}.reception-appointment-facts>div>.icon{width:1.35rem;height:1.35rem;color:var(--salus-primary)}.reception-appointment-facts>div>span{display:grid;gap:.08rem}.reception-appointment-facts small{color:var(--salus-secondary);font-size:.75rem}.reception-appointment-facts strong{font-size:.94rem}.reception-action-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}.reception-action-grid .button{width:100%}.reception-appointment-context>h2,.reception-appointment-actions>h2{margin:0 0 .5rem;font-size:1.18rem}.reception-context-row{display:grid;grid-template-columns:3rem minmax(0,1fr);gap:.7rem;align-items:center;border-top:1px solid var(--salus-border);padding:.8rem 0}.reception-context-row:first-of-type{border-top:0}.reception-context-row p{margin:.12rem 0 0;color:var(--salus-secondary);font-size:.8rem}.reception-reschedule-panel{margin-top:0}
 
 /* Notifications */
-.reception-notification-layout{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(18rem,.7fr);gap:1rem;align-items:start}.reception-notification-card{padding:1.1rem}.reception-notification-controls{display:flex;align-items:center;justify-content:space-between;gap:1rem;border-bottom:1px solid var(--salus-border);padding-bottom:.9rem}.reception-notification-tabs{display:flex;gap:.35rem}.reception-notification-tab{min-height:2.5rem;border:1px solid transparent;border-radius:var(--radius-pill);background:transparent;padding:.45rem .8rem;color:var(--salus-secondary);font:inherit;font-size:.8rem;font-weight:var(--font-weight-semibold)}.reception-notification-tab[aria-pressed=true]{border-color:var(--salus-border);background:var(--salus-light);color:var(--salus-primary-strong)}.reception-notification-list{display:grid}.reception-notification{display:grid;grid-template-columns:3rem minmax(0,1fr) auto;gap:.8rem;align-items:start;border-bottom:1px solid var(--salus-border);padding:1rem .15rem}.reception-notification:last-child{border-bottom:0}.reception-notification.is-unread{background:var(--salus-notification-unread)}.reception-notification__icon{display:grid;width:2.8rem;height:2.8rem;place-items:center;border-radius:50%;background:var(--salus-light);color:var(--salus-primary)}.reception-notification__copy{display:grid;gap:.2rem}.reception-notification__head{display:flex;align-items:center;justify-content:space-between;gap:.7rem}.reception-notification__copy p{margin:0;color:var(--salus-secondary);font-size:.84rem}.reception-notification__copy time{color:var(--salus-secondary);font-size:.72rem}.reception-notification__done{display:flex;align-items:center;gap:.35rem;color:var(--salus-success);font-size:.78rem;font-weight:var(--font-weight-semibold)}.reception-notification-status{padding:1.25rem;background:var(--salus-light)}.reception-notification-status h2{margin:.7rem 0 .2rem}.reception-notification-status>p{color:var(--salus-secondary)}
+.reception-notification-layout{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(18rem,.7fr);gap:1rem;align-items:start}.reception-notification-card{padding:1.1rem}.reception-notification-controls{display:flex;align-items:center;justify-content:space-between;gap:1rem;border-bottom:1px solid var(--salus-border);padding-bottom:.9rem}.reception-notification-tabs{display:flex;gap:.35rem}.reception-notification-tab{min-height:2.5rem;border:1px solid transparent;border-radius:var(--radius-pill);background:transparent;padding:.45rem .8rem;color:var(--salus-secondary);font:inherit;font-size:.8rem;font-weight:var(--font-weight-semibold)}.reception-notification-tab[aria-pressed=true]{border-color:var(--salus-border);background:var(--salus-light);color:var(--salus-primary-strong)}.reception-notification-list{display:grid}.reception-notification{display:grid;grid-template-columns:.7rem 2.8rem minmax(0,1fr) auto;gap:.7rem;align-items:start;border-bottom:1px solid var(--salus-border);padding:1rem .15rem}/* Real-Chrome QA C03.1: the row has four parts (dot, icon, copy, actions) at every width; dot, meta and actions were styled only above 72rem */.reception-notification__dot{width:.55rem;height:.55rem;margin-top:1rem;border-radius:50%;background:var(--salus-primary)}.reception-notification__dot.is-read{background:var(--salus-text-muted)}.reception-notification__meta{display:flex;flex-wrap:wrap;gap:.65rem;color:var(--salus-secondary);font-size:.72rem}.reception-notification__actions{display:flex;align-items:center;gap:.35rem}.reception-notification:last-child{border-bottom:0}.reception-notification.is-unread{background:var(--salus-notification-unread)}.reception-notification__icon{display:grid;width:2.8rem;height:2.8rem;place-items:center;border-radius:50%;background:var(--salus-light);color:var(--salus-primary)}.reception-notification__copy{display:grid;gap:.2rem}.reception-notification__head{display:flex;align-items:center;justify-content:space-between;gap:.7rem}.reception-notification__copy p{margin:0;color:var(--salus-secondary);font-size:.84rem}.reception-notification__copy time{color:var(--salus-secondary);font-size:.72rem}.reception-notification__done{display:flex;align-items:center;gap:.35rem;color:var(--salus-success);font-size:.78rem;font-weight:var(--font-weight-semibold)}.reception-notification-status{padding:1.25rem;background:var(--salus-light)}.reception-notification-status h2{margin:.7rem 0 .2rem}.reception-notification-status>p{color:var(--salus-secondary)}
 
 @media (max-width: 72rem) {
   .reception-dashboard__grid,.reception-agenda-layout,.reception-two-column,.reception-two-column--form,.reception-booking-layout,.reception-appointment-layout,.reception-notification-layout{grid-template-columns:minmax(0,1fr)}
   .reception-dashboard__rail,.reception-agenda-rail{grid-template-columns:repeat(2,minmax(0,1fr));display:grid}.reception-booking-guidance{position:static}.reception-notification-layout>aside{display:grid;grid-template-columns:minmax(0,1fr)}
+  /* C03 round-4 review S1 / R4B-02: the overview rail (after U1) and the agenda rail hold one card each; it spans the
+     two-column rail instead of leaving half of it empty. */
+  .reception-dashboard__rail>:only-child{grid-column:1/-1}.reception-agenda-rail>:only-child{grid-column:1/-1}
   .reception-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.reception-reset-filter{justify-self:start}
 }
 
@@ -1875,7 +1880,11 @@
   .reception-day-button{width:2.65rem;height:2.65rem;border:1px solid var(--salus-control-border);border-radius:.5rem}
   .reception-date-control{position:relative;min-width:17.8rem;min-height:2.65rem;padding:.35rem .75rem}
   .reception-date-control__text{color:var(--salus-heading);font-weight:var(--font-weight-semibold)}
-  .reception-date-control__input{position:absolute;width:1px!important;height:1px!important;opacity:0;pointer-events:none}
+  /* C03 re-review RR1 (real Chrome rc8, 1440 px): the 1 px input with pointer-events:none opened no calendar and hid keyboard focus.
+     Same overlay as the tablet band: the input covers the label, the picker opens on click, the label shows focus. */
+  .reception-date-control__input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;min-height:0}
+  .reception-date-control__input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:auto;height:auto;cursor:pointer}
+  .reception-date-control:focus-within{outline:var(--focus-width,2px) solid var(--salus-focus);outline-offset:2px}
   .reception-today-button{min-height:2.65rem}
   .reception-filter-grid{grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:.58rem;margin-bottom:.9rem}
   .reception-filter select{min-height:2.7rem}
@@ -1985,7 +1994,8 @@
   .reception-notification-controls__top,.reception-notification-controls__bottom{display:grid}.reception-notification-search{min-width:0;width:100%}.reception-notification-tabs{display:grid;grid-template-columns:repeat(3,1fr)}.reception-notification-tab{min-width:0}.reception-notification-order{justify-content:space-between}.reception-notification{grid-template-columns:.55rem 2.6rem minmax(0,1fr)}.reception-notification__actions{grid-column:3;justify-content:flex-start;flex-wrap:wrap}
 }
 .reception-slot-row>.reception-slot-select{pointer-events:auto}
-.reception-mini-visits__service>span{display:grid;gap:.08rem}
+/* C03-F29 / MB-13: the status badge is a span too and must keep its inline dot. */
+.reception-mini-visits__service>span:not(.badge){display:grid;gap:.08rem}
 
 /* F40 Fidelity Fix — final visual refinements */
 .reception-appointment-page>.page-header{display:flex;margin:.35rem 0 .85rem}
@@ -2114,6 +2124,8 @@
   .reception-notification-tab{min-height:2.55rem;min-width:7.2rem;padding:.55rem 1rem}
   .reception-notification-order select{min-width:10.8rem;min-height:2.55rem}
   .reception-notification-card{overflow:hidden;padding:0}
+  /* Real-Chrome QA C03.1 U5: with the card padding at 0 the result count touched the card edge */
+  .reception-notification-list > p{margin:0;padding:.75rem .85rem .35rem}
   .reception-notification-group{min-height:2.45rem;padding:.48rem .85rem}
   .reception-notification{
     grid-template-columns:.6rem 3rem minmax(0,1fr) auto;
@@ -2454,3 +2466,112 @@
 @media (max-width: 767px) {
   .reception-patient-search .cluster .button { width: auto; }
 }
+
+/* ===== C03 Reception (ADR-043). Reception selectors only; base layer first, width overrides after. ===== */
+/* C03-F28: long badges keep their dot when the label wraps. */
+.reception-page .badge:before{flex:none}
+/* C03-F30 / MB-16 (Reception part): text links offer at least a 24 px target (WCAG 2.5.8). */
+.reception-section-title a,.reception-back-link,.reception-form-actions>a{display:inline-flex;align-items:center;min-height:1.5rem}
+
+/* C03-F17: booking patient search and results. */
+.reception-booking-patient-hint{margin:.45rem 0 0;color:var(--salus-secondary);font-size:.8rem}
+.reception-patient-options{display:grid;gap:.5rem;margin-top:.7rem}
+.reception-patient-options:empty{display:none}
+.reception-patient-options__list{display:grid;gap:.45rem;margin:0;padding:0;list-style:none}
+.reception-patient-option{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.75rem;width:100%;min-height:3.25rem;border:1px solid var(--salus-border);border-radius:var(--radius-md);background:var(--salus-surface);padding:.6rem .75rem;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.reception-patient-option:hover{border-color:var(--salus-primary);background:var(--salus-light)}
+.reception-patient-option__copy{display:grid;gap:.12rem;min-width:0}
+.reception-patient-option__copy strong{color:var(--salus-heading);overflow-wrap:anywhere}
+.reception-patient-option__copy small{color:var(--salus-secondary);font-size:.78rem;overflow-wrap:anywhere}
+.reception-patient-option__action{color:var(--salus-primary);font-size:.82rem;font-weight:var(--font-weight-semibold)}
+
+/* C03-F19: booking failure next to the confirm button. */
+.reception-booking-failure{display:grid;gap:.6rem;margin-top:1rem}
+.reception-booking-failure>.alert{margin:0}
+.reception-booking-failure>.button{justify-self:start}
+
+/* MB-03 / ADR-043 D3: administrative closure. */
+.reception-closure-card{display:grid;gap:.55rem;margin-bottom:1rem;padding:1.1rem 1.2rem}
+.reception-closure-card h2{margin:0;color:var(--salus-heading);font-size:1.08rem}
+.reception-closure-card p{margin:0;color:var(--salus-secondary)}
+.reception-closure-card .cluster{margin-top:.35rem}
+.reception-closure-card--to-close{border-color:var(--salus-warning);background:var(--salus-warning-surface)}
+.reception-closure-card--to-close h2,.reception-closure-card--to-close p{color:var(--salus-warning-text)}
+.reception-closure-card--closed{background:var(--salus-light)}
+
+/* C03-F12..F14, F21, F24: one focused outcome notice per action. */
+.reception-action-notice{margin-bottom:1rem}
+.reception-action-notice>.alert{margin:0}
+.reception-portal-error,.reception-create-error{margin-top:.75rem}
+.reception-form-error{grid-column:1/-1;margin-bottom:.75rem}
+.reception-patient-loading-title{margin:0 0 1rem;color:var(--salus-heading);font-size:1.6rem}
+
+/* C03-F20: homonym warning before creating a patient. */
+.reception-homonym-warning{display:grid;gap:.6rem;margin-bottom:1rem;border-color:var(--salus-warning);background:var(--salus-warning-surface);padding:1.1rem 1.2rem}
+.reception-homonym-warning h2{margin:0;color:var(--salus-warning-text);font-size:1.08rem}
+.reception-homonym-warning>p{margin:0;color:var(--salus-warning-text)}
+.reception-homonym-warning .reception-form-actions{margin-top:.2rem}
+.reception-homonym-list{display:grid;gap:.45rem;margin:0;padding:0;list-style:none}
+.reception-homonym-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.15rem .75rem;align-items:center;border:1px solid var(--salus-border);border-radius:var(--radius-md);background:var(--salus-surface);padding:.6rem .75rem}
+.reception-homonym-list strong{color:var(--salus-heading);overflow-wrap:anywhere}
+.reception-homonym-list small{grid-column:1;color:var(--salus-secondary);overflow-wrap:anywhere}
+.reception-homonym-list a{grid-column:2;grid-row:1/span 2;display:inline-flex;align-items:center;min-height:1.5rem;color:var(--salus-primary);font-weight:var(--font-weight-semibold)}
+
+/* C03-F27: notifications - search button next to its field, filters with order, counters laid out at every width. */
+.reception-notification-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(16.5rem,18rem);gap:.9rem;align-items:start}
+.reception-notification-main{display:grid;gap:.65rem;min-width:0}
+.reception-notification-rail{display:grid;gap:.9rem}
+.reception-notification-controls{display:grid;gap:.65rem;border:0;padding:0}
+.reception-notification-controls__top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem}
+.reception-notification-controls__bottom{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem}
+.reception-notification-search{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:.45rem;min-width:0;width:auto;min-height:2.75rem;border:1px solid var(--salus-control-border);border-radius:.45rem;background:var(--salus-surface);padding:0 .65rem}
+.reception-notification-search input{min-height:2.6rem;border:0;background:transparent;padding-inline:.2rem}
+.reception-notification-order{display:flex;align-items:center;gap:.55rem;color:var(--salus-secondary);font-size:.8rem;font-weight:var(--font-weight-semibold)}
+.reception-notification-order select{width:auto;min-height:2.55rem}
+.reception-notification-counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:.7rem 0}
+.reception-notification-counts>div{display:grid;place-items:center;gap:.1rem;padding:.6rem;border-right:1px solid var(--salus-border)}
+.reception-notification-counts>div:last-child{border-right:0}
+.reception-notification-counts strong{color:var(--salus-heading);font-size:1.5rem}
+.reception-notification-counts span{color:var(--salus-secondary);font-size:.75rem}
+@media (max-width:72rem){
+  .reception-notification-layout{grid-template-columns:minmax(0,1fr)}
+  .reception-notification-rail{order:-1}
+}
+@media (max-width:47.99rem){
+  .reception-notification-controls__bottom{display:grid;grid-template-columns:minmax(0,1fr)}
+  .reception-notification-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));min-width:0}
+  .reception-notification-tab{min-width:0}
+  .reception-notification-order{justify-content:space-between}
+  .reception-notification-order select{flex:1;max-width:14rem}
+  .reception-closure-card,.reception-homonym-warning{padding:1rem}
+  .reception-closure-card .cluster{display:grid;grid-template-columns:minmax(0,1fr)}
+  .reception-booking-failure>.button{justify-self:stretch}
+}
+/* C03-F28: patients sort select not truncated at 320 px; homonym links under the facts. */
+@media (max-width:24rem){
+  .reception-patient-search{grid-template-columns:minmax(0,1fr)}
+  .reception-patient-option{grid-template-columns:minmax(0,1fr) auto}
+  .reception-patient-option>.reception-avatar{display:none}
+  .reception-homonym-list li{grid-template-columns:minmax(0,1fr)}
+  .reception-homonym-list a{grid-column:1;grid-row:auto}
+}
+/* C03 FASE J polish (real-Chrome findings J-UI-01/02/07/10), Reception selectors only */
+.reception-table .reception-row-actions .button{white-space:nowrap}
+.reception-search-input:focus-within{border-color:var(--salus-focus);outline:var(--focus-width,2px) solid var(--salus-focus);outline-offset:2px}
+.reception-search-input input:focus-visible{outline:0}
+.reception-review-side .reception-booking-success__actions{grid-template-columns:1fr}
+.reception-dashboard>.page-header>.reception-greeting{flex-basis:100%}
+/* C03 review R1/R2/R9/R10: the label is the whole 44 px target (the hidden input adds no height of its own), a click
+   anywhere opens the picker (premium.css pattern at <=56.25rem), no gap with that breakpoint, focus ring from the token. */
+@media (min-width:56.251rem) and (max-width:72rem){
+  .reception-date-control{position:relative;min-height:var(--control-height)}
+  .reception-date-control__input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;min-height:0}
+  .reception-date-control__input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:auto;height:auto;cursor:pointer}
+  .reception-date-control:focus-within{outline:var(--focus-width,2px) solid var(--salus-focus);outline-offset:2px}
+}
+/* C03.1 F10: Reception check-in rectification block. */
+.reception-rectify{display:grid;gap:.65rem;margin-top:.75rem}.reception-rectify .reception-action-grid{display:flex;flex-wrap:wrap;justify-content:flex-start}
+/* C03.1 F34: read-only consent card. */
+.reception-consent-list{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}.reception-consent-list>li{display:grid;gap:.2rem;padding:.6rem 0;border-top:1px solid var(--salus-border)}.reception-consent-list>li:first-child{border-top:0}.reception-consent-list__head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem}.reception-consent-list__head strong{overflow-wrap:anywhere}.reception-consent-list small{color:var(--salus-text-secondary)}.reception-consent-history{margin-top:.75rem}.reception-consent-history>summary{cursor:pointer;font-weight:600;min-height:2.75rem;display:flex;align-items:center}.reception-consent-note{margin:.75rem 0 0;font-size:.85rem}
+/* C03.1 S6/U3: compact link to the closure queue; closures page. */
+.reception-closure-callout{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.75rem;padding:.7rem 1rem;min-height:3rem;border:1px solid var(--salus-warning);border-radius:var(--radius-md);background:var(--salus-warning-surface);color:inherit;text-decoration:none}.reception-closure-callout:hover{border-color:var(--salus-primary)}.reception-closure-callout:focus-visible{outline:var(--focus-width,2px) solid var(--salus-focus);outline-offset:2px}.reception-closure-callout__icon{display:grid;place-items:center;width:2.25rem;height:2.25rem;border-radius:50%;background:var(--salus-surface);color:var(--salus-warning)}.reception-closure-callout__text{display:grid;gap:.1rem;min-width:0}.reception-closure-callout__text small{color:var(--salus-text-secondary)}.reception-highlight--link{color:inherit;text-decoration:none}.reception-highlight--link:hover strong{text-decoration:underline}.reception-closures__filters{max-width:22rem;margin-bottom:1rem}.reception-closures__section{margin-bottom:1rem}.reception-closures__section>h2{margin:0 0 .75rem;font-size:1.18rem}

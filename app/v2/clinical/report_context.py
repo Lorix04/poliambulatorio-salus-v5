@@ -23,7 +23,8 @@ class ClinicalReportContext:
 
     def resolve(self, db, principal, *, public_id=None, encounter_id=None, write=False):
         target = Encounter.public_id == public_id if public_id is not None else Encounter.id == encounter_id
-        query = select(Encounter).where(target, Encounter.organization_id == principal.organization_id)
+        # ADR-044 D5: a CANCELLED encounter (rectified check-in) never resolves, whatever the relationship.
+        query = select(Encounter).where(target, Encounter.organization_id == principal.organization_id, Encounter.status != "CANCELLED")
         if principal.location_id is not None:
             query = query.where(Encounter.location_id == principal.location_id)
         row = db.scalar(query.with_for_update() if write else query)

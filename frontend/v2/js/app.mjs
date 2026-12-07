@@ -11,7 +11,7 @@ import { createSchedulingController } from "./scheduling-appointments.mjs";
 import { createSessionStore } from "./session-store.mjs";
 import { authShell, patientShell, staffShell } from "./shells.mjs";
 import { alertBox, closeOverlays, emptyState, h, loadingState, sessionExpiringDialog } from "./components.mjs";
-import { receptionPatientDetail, receptionPatientNew, receptionToday } from "./reception-pages.mjs";
+import { receptionClosures, receptionPatientDetail, receptionPatientNew, receptionToday } from "./reception-pages.mjs";
 import { patientBook, patientHome, patientProfile, patientReport } from "./patient-pages.mjs";
 import { notificationsPage, patientAppointment, patientAppointments, patientPrivacy, patientReports, receptionAgenda, receptionAppointment, receptionBook, receptionPatients } from "./workflow-pages.mjs";
 import { clinicalEncounter, clinicalToday, doctorAccesses, doctorPatients, doctorReportDetail, doctorReports } from "./clinical-pages.mjs";
@@ -91,6 +91,7 @@ function renderContent(route, session, routeApi, signal, setLeaveGuard) {
     case "reception-patient-detail": return receptionPatientDetail({ ...shared, id: route.params.id });
     case "reception-appointment": return receptionAppointment({ ...shared, id: route.params.id });
     case "reception-book": return receptionBook(shared);
+    case "reception-closures": return receptionClosures(shared);
     case "notifications": return notificationsPage(shared);
     case "patient-home": return patientHome(shared);
     case "patient-appointments": return patientAppointments(shared);

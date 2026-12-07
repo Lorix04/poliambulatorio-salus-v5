@@ -55,6 +55,7 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `METHOD_NOT_ALLOWED` | 405 | verbo HTTP non previsto dalla route | nessun dettaglio interno |
 | `QUALIFICATION_NOT_VALID` | 409 | practitioner/service/credential non valida | public service/practitioner solo a staff autorizzato |
 | `BOOKING_WINDOW_CLOSED` | 409 | cancel/reschedule patient <24h | `cutoff_at` aware |
+| `RESCHEDULE_REASON_REQUIRED` | 422 | C03.1 F15: spostamento di una visita `BOOKED` dopo l'orario di inizio senza motivo dedicato (`LATE_ARRIVAL`, `PATIENT_REQUEST_AFTER_START`, `ORGANIZATIONAL_DELAY`) | nessuno; ripetere con un motivo dedicato |
 | `DOCUMENT_NOT_AVAILABLE` | 409 | `PENDING_UPLOAD`/`QUARANTINED`/`ARCHIVED` | stato solo se autorizzato |
 | `DOCUMENT_SOURCE_INVALIDATED` | 409 | apertura ordinaria di un allegato il cui referto, o dal Lotto 4 l'Encounter collegato direttamente, è `ENTERED_IN_ERROR` (ADR-038 §4, ADR-041 §3); si ripete solo come consultazione storica con `?acknowledge_invalidated=true` | nessuno; mai al Patient (che riceve 404) |
 | `PAYLOAD_TOO_LARGE` | 413 | upload >10MiB | `max_bytes` |

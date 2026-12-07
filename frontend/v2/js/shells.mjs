@@ -2,6 +2,7 @@ import { icon } from "./icons.mjs";
 import { alertBox, brand, displayName, formatDate, h, initials, loadingState, mountDialog, setBusy } from "./components.mjs";
 import { normalizePage } from "./pagination-state.mjs";
 import { NOTIFICATIONS_CHANGED } from "./audit-notifications.mjs";
+import { receptionHeaderContext } from "./reception-logic.mjs";
 
 const ROLE_NAV = Object.freeze({
   RECEPTION: [
@@ -89,7 +90,9 @@ function shellFooter(kind = "staff") {
 }
 
 function accountMenu(session, logout, { signal, showHeaderRole = true, compactHeaderName = false, avatarOnly = false, profileHref } = {}) {
-  const name = displayName(session);
+  // C03-F01 / ADR-043 D5: Reception shows the staff name from the session workplace (other roles: backlog).
+  const roleCode = session.active_role?.role_code;
+  const name = (roleCode === "RECEPTION" && receptionHeaderContext(session).name) || displayName(session);
   const triggerName = compactHeaderName ? (name.trim().split(/\s+/)[0] || name) : name;
   const role = session.active_role.role_display_name || session.active_role.role_code;
   const avatarText = initials(name);
@@ -161,17 +164,30 @@ function notificationTime(row) {
   return formatDate(row.created_at, { dateStyle: "short", timeStyle: "short" });
 }
 
+/** C03.1 F26: bounded unread-badge refresh. One page_size=1 request per minute while the tab is visible, one at once
+ * when the tab becomes visible again; the route signal (aborted on navigation) stops it. No signal, no timer.
+ * SEC-C031-01: scheduled refreshes are unattended, so `refresh` receives `{ background: true }` and the request must
+ * not extend the idle session expiry. */
+export function scheduleBadgeRefresh(refresh, { signal, intervalMs = 60000, doc = globalThis.document, setTimer = setInterval, clearTimer = clearInterval } = {}) {
+  if (!signal || signal.aborted) return null;
+  const visibleRefresh = () => { if (doc.visibilityState === "visible") refresh({ background: true }); };
+  const timer = setTimer(visibleRefresh, intervalMs);
+  doc.addEventListener("visibilitychange", visibleRefresh, { signal });
+  signal.addEventListener("abort", () => clearTimer(timer), { once: true });
+  return timer;
+}
+
 function notificationButton(api, { allHref, showCount = false, signal } = {}) {
   const trigger = h("button", { className: "icon-button notification-trigger", type: "button", "aria-label": "Apri notifiche" }, icon("bell"));
   const countBadge = h("span", { className: "notification-trigger__count", hidden: true, "aria-hidden": "true" });
   trigger.append(countBadge);
   let countGeneration = 0;
-  const refreshCount = async () => {
+  const refreshCount = async ({ background = false } = {}) => {
     if (!showCount) return;
     const current = ++countGeneration;
     let unread;
     try {
-      const { payload } = await api.listNotifications({ state: "UNREAD", page: 1, page_size: 1 });
+      const { payload } = await api.listNotifications({ state: "UNREAD", page: 1, page_size: 1 }, { background });
       unread = Number(payload.total ?? payload.items?.length ?? 0);
     } catch { return; /* Keep the last known count until a successful refresh. */ }
     if (current !== countGeneration) return;
@@ -181,6 +197,7 @@ function notificationButton(api, { allHref, showCount = false, signal } = {}) {
   };
   document.addEventListener(NOTIFICATIONS_CHANGED, refreshCount, { signal });
   refreshCount();
+  if (showCount) scheduleBadgeRefresh(refreshCount, { signal });
   trigger.onclick = async () => {
     const body = h("div", { className: "drawer__body" }, loadingState("Caricamento notifiche…"));
     const markAll = h("button", { className: "notification-drawer__mark-all", type: "button", text: "Segna tutte come lette", disabled: true });
@@ -296,8 +313,10 @@ function sidebarHelp() {
 
 function staffContext(session) {
   const role = session.active_role.role_code;
-  const primary = session.organization?.name || "Centro Salus";
-  const secondary = session.location?.name || (role === "HEALTH_MANAGER" ? "Governance organizzativa" : role === "RECEPTION" ? "Poliambulatorio" : role === "DOCTOR" ? "Poliambulatorio Salus" : "Workspace staff");
+  // C03-F01: for Reception the header shows the real organization and site (or every site) of the active role.
+  const reception = role === "RECEPTION" ? receptionHeaderContext(session) : null;
+  const primary = reception?.primary || session.organization?.name || "Centro Salus";
+  const secondary = reception?.secondary || session.location?.name || (role === "HEALTH_MANAGER" ? "Governance organizzativa" : role === "RECEPTION" ? "Poliambulatorio" : role === "DOCTOR" ? "Poliambulatorio Salus" : "Workspace staff");
   return h("div", { className: "app-header__context" }, icon(role === "HEALTH_MANAGER" || role === "RECEPTION" || role === "DOCTOR" || role === "NURSE" ? "map-pin" : "building"), h("div", {}, h("strong", { text: primary }), h("span", { className: "profile-role", text: secondary })));
 }
 
@@ -308,7 +327,9 @@ function administrationBrand() {
 export function staffShell({ session, store, api, signal, path, logout, content }) {
   const role = session.active_role.role_code;
   const isAdmin = role === "SYSADMIN";
-  const sidebar = h("aside", { className: "sidebar", id: "staff-navigation", "data-open": "false" });
+  // C03.1 C031-A1 (axe landmark-unique): the complementary landmark keeps a name when the drawer is closed.
+  const SIDEBAR_LABEL = "Barra laterale";
+  const sidebar = h("aside", { className: "sidebar", id: "staff-navigation", "data-open": "false", "aria-label": SIDEBAR_LABEL });
   const list = h("ul", { className: "nav-list" });
   const navigation = ROLE_NAV[role] || [];
   for (const [href, iconName, label, capability] of navigation.filter((item) => store.hasCapability(item[3]))) {
@@ -344,7 +365,7 @@ export function staffShell({ session, store, api, signal, path, logout, content 
     } else {
       sidebar.removeAttribute("role");
       sidebar.removeAttribute("aria-modal");
-      sidebar.removeAttribute("aria-label");
+      sidebar.setAttribute("aria-label", SIDEBAR_LABEL);
       document.removeEventListener("keydown", handleDrawerKeydown);
       if (wasOpen && menuButton.isConnected && !signal?.aborted) {
         if (media.matches) menuButton.focus();

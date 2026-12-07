@@ -9,6 +9,7 @@ Outbox è usato solo per side effect asincroni che possono avvenire dopo il comm
 | `APPOINTMENT_BOOKED` | notification worker | notifica in-app a Patient e staff pertinente |
 | `APPOINTMENT_RESCHEDULED` | notification worker | notifica in-app con orario/servizio non clinico |
 | `APPOINTMENT_CANCELLED` | notification worker | notifica in-app |
+| `APPOINTMENT_CLOSURE_REQUIRED` | notification worker | notifica in-app alla Reception della sede: visita avviata e invalidata da chiudere (ADR-045) |
 | `REPORT_FINALIZED` | notification worker | notifica in-app Patient “referto disponibile” |
 | `REPORT_AMENDED` | notification worker | notifica in-app Patient “referto aggiornato” |
 
@@ -45,3 +46,8 @@ chiavi payload. Il worker è separatamente invocabile, ordina il claim per
 aggregate e usa transazioni indipendenti per ogni delivery. I messaggi IN_APP
 sono template non clinici; i destinatari sono ricalcolati dal binding Patient
 attivo e, per Appointment, dallo StaffMember collegato al Practitioner.
+
+C03.1 ([ADR-045](adr/ADR-045-reception-notifications.md)): `recipient_scope` vale `PATIENT`, `PATIENT_AND_STAFF` o
+`RECEPTION`. Gli eventi `RECEPTION` nascono solo da azioni del Patient (prenotazione, spostamento, annullamento) e
+dall'invalidazione di una visita avviata. Il worker li consegna solo alla Reception della stessa organizzazione e sede (o
+senza sede), con ruolo valido e account attivo al momento dell'elaborazione, mai al Patient o al Practitioner.

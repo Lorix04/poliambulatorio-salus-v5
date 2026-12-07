@@ -52,27 +52,53 @@ ACKNOWLEDGEMENT = "F46_VISUAL_CHANGE_REVIEWED"
 FIXED_NOW = "2026-09-17T08:30:00+02:00"
 TIMEZONE = "Europe/Rome"
 LOCALE = "it-IT"
-RENDERER_VERSION = 1
+# Renderer 2 (C03.1 tooling fix): the stylesheet list follows frontend/v2/identity.css (the
+# only stylesheet index.html loads), the module list is the import closure of the scenario
+# entry modules, and local url(/assets/...) fonts are inlined. Renderer-1 baselines predate
+# premium.css/mobile-workflows.css; re-baselining stays a separate, acknowledged decision.
+RENDERER_VERSION = 2
 PIXEL_DELTA_THRESHOLD = 24
 MAX_DIFF_RATIO = 0.0002
 
-CSS_FILES = (
-    "frontend/v2/styles/tokens.css",
-    "frontend/v2/styles/base.css",
-    "frontend/v2/styles/components.css",
-    "frontend/v2/styles/shells.css",
-    "frontend/v2/styles/pages.css",
-)
-MODULE_FILES = (
-    "icons.mjs",
-    "pagination-state.mjs",
-    "report-edit-state.mjs",
-    "components.mjs",
-    "patient-pages.mjs",
-    "workflow-pages.mjs",
-    "doctor-pages.mjs",
-    "shells.mjs",
-)
+ENTRY_MODULES = ("shells.mjs", "patient-pages.mjs", "workflow-pages.mjs", "doctor-pages.mjs")
+_STATIC_IMPORT = re.compile(r"""(?:from\s+|import\s*)(["'])\./([^"']+)\1""")
+_CSS_IMPORT = re.compile(r"""@import\s+url\(\s*["']?/([^"')]+)["']?\s*\)""")
+_CSS_ASSET_URL = re.compile(r"""url\(\s*["']?/(assets/[^"')]+)["']?\s*\)""")
+_ASSET_MIME = {".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml"}
+
+
+def stylesheet_files(root: Path) -> tuple[str, ...]:
+    """The production cascade: identity.css @import order, nothing else."""
+    imports = _CSS_IMPORT.findall((root / "frontend/v2/identity.css").read_text(encoding="utf-8"))
+    if not imports:
+        raise SystemExit("frontend/v2/identity.css declares no @import; F46 cannot mirror the production cascade.")
+    return tuple(f"frontend/v2/{relative}" for relative in imports)
+
+
+def module_files(root: Path) -> tuple[str, ...]:
+    """Dependency-first closure of the relative static imports of ENTRY_MODULES."""
+    js_root = root / "frontend" / "v2" / "js"
+    ordered: list[str] = []
+    visiting: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in ordered:
+            return
+        if name in visiting:
+            raise SystemExit(f"F46 module import cycle through {name}")
+        visiting.add(name)
+        for _, dependency in _STATIC_IMPORT.findall((js_root / name).read_text(encoding="utf-8")):
+            visit(dependency)
+        visiting.discard(name)
+        ordered.append(name)
+
+    for entry in ENTRY_MODULES:
+        visit(entry)
+    return tuple(ordered)
+
+
+CSS_FILES = stylesheet_files(ROOT)
+MODULE_FILES = module_files(ROOT)
 
 
 @dataclass(frozen=True)
@@ -161,8 +187,19 @@ def shell_session(role: str) -> dict:
     }
 
 
+def inline_assets(css: str, root: Path) -> str:
+    """set_content pages have no origin: inline local asset URLs so fonts render as in nginx."""
+    def replace(match: re.Match) -> str:
+        path = root / "frontend" / "v2" / match.group(1)
+        mime = _ASSET_MIME.get(path.suffix)
+        if not mime or not path.is_file():
+            return match.group(0)
+        return f'url("data:{mime};base64,{base64.b64encode(path.read_bytes()).decode()}")'
+    return _CSS_ASSET_URL.sub(replace, css)
+
+
 def renderer_assets(root: Path = ROOT) -> tuple[str, dict[str, str], str]:
-    css = "\n".join((root / relative).read_text(encoding="utf-8") for relative in CSS_FILES)
+    css = inline_assets("\n".join((root / relative).read_text(encoding="utf-8") for relative in CSS_FILES), root)
     js_root = root / "frontend" / "v2" / "js"
     sources = {name: (js_root / name).read_text(encoding="utf-8") for name in MODULE_FILES}
     mark = base64.b64encode((root / "frontend/v2/assets/brand/salus-mark.svg").read_bytes()).decode()
@@ -214,7 +251,9 @@ RENDER_SCENARIO = r"""async ({kind,urls,mark,sessions}) => {
       p2:{public_id:'p2',first_name:'Anna',last_name:'Verdi',date_of_birth:'1990-04-05'},
       p3:{public_id:'p3',first_name:'Luca',last_name:'Ferri',date_of_birth:'1978-10-08'},
     };
-    const reception = {todayAppointments: async () => rows};
+    // C03: the agenda reads the Reception agenda projection (patient embedded, ADR-043), not N+1 detail calls.
+    const projection = rows.map(row => ({...row, version:1, late:null, ends_at:row.starts_at, patient:people[row.patient_public_id]}));
+    const reception = {todayAgenda: async () => projection, todayAppointments: async () => rows, closureCount: async () => 0};
     const api = {...commonApi,
       getAppointment: async (id) => ({payload:{data:rows.find(row => row.public_id === id)}}),
       getPatient: async (id) => ({payload:{data:people[id]}}),

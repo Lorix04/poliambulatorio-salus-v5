@@ -135,7 +135,9 @@ test("C01.2 final: an appointment with an invalidated clinical access is not sho
   assert.equal(appointmentStatusCode({ status: "CANCELLED" }), "CANCELLED");
   const [components, reception, workflow, patient] = await Promise.all(["components", "reception-pages", "workflow-pages", "patient-pages"].map((n) => read(`../frontend/v2/js/${n}.mjs`)));
   for (const label of ['CLINICAL_ACCESS_INVALIDATED: ["Accesso clinico invalidato", "warning"]', 'ENCOUNTER_INVALIDATED: ["Da accesso invalidato", ""]', 'VERIFICATION_REQUIRED: ["Da verificare", "warning"]']) assert.ok(components.includes(label), label);
-  assert.match(reception, /statusBadge\(appointmentStatusCode\(row\)\)/);
+  // C03 MB-03: Reception pages use receptionStatusCode, which delegates to appointmentStatusCode (tests_v2/frontend_c03_reception.test.mjs).
+  assert.match(reception, /statusBadge\(receptionStatusCode\(row\)\)/);
+  assert.match(await read("../frontend/v2/js/reception-logic.mjs"), /: appointmentStatusCode\(row\)\)/);
   assert.match(workflow, /statusBadge\(appointmentStatusCode\(row\)\)/);
   assert.match(patient, /statusBadge\(appointmentStatusCode\(row, "patient"\)\)/);  // decision 3: patient wording
   assert.doesNotMatch(workflow, /"data-label": "Stato" \}, statusBadge\(row\.status\)/);

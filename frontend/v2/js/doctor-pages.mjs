@@ -422,6 +422,15 @@ function doctorNewReportDraft({ api, encounter, setLeaveGuard = () => {}, naviga
   );
 }
 
+/** C03.1 R9 / ADR-044 D5: failure of Start or Complete. A 404 means the access is no longer available to this Doctor
+ * (check-in rectified by Reception, relationship revoked): the page drops the patient context ("gone"). */
+export function encounterCommandFailure(error, { completing = false } = {}) {
+  const status = Number(error?.status);
+  if (status === 412) return { kind: "stale", message: "L’accesso è stato aggiornato in un’altra sessione.", detail: "Ricarica la pagina per vedere lo stato corrente." };
+  if (status === 404) return { kind: "gone", message: "Questo accesso non è più disponibile.", detail: "Il check-in potrebbe essere stato rettificato dalla segreteria oppure l’autorizzazione è stata revocata. I dati del paziente non sono più mostrati." };
+  return { kind: "failed", message: completing ? "Completamento non riuscito." : "Avvio non riuscito.", detail: null };
+}
+
 export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuard = () => {}, navigate = (path) => location.assign(path), signal }) {
   const node = main("doctor-encounter-page"); const body = h("div", {}, loadingState("Caricamento contesto clinico…")); node.append(body);
   const mobileQuery = window.matchMedia("(max-width:63.99rem)");
@@ -453,17 +462,18 @@ export function doctorEncounterPage({ api, id, section = "summary", setLeaveGuar
               safety.focus();
             }
           } catch (error) {
-            stale = error?.status === 412;
-            const message = stale ? "L’accesso è stato aggiornato in un’altra sessione."
-              : isCompletable ? "Completamento non riuscito." : "Avvio non riuscito.";
-            const notice = alertBox(message, "danger");
-            if (stale) notice.lastElementChild.append(h("p", { text: "Ricarica la pagina per vedere lo stato corrente." }));
+            const failure = encounterCommandFailure(error, { completing: isCompletable });
+            stale = failure.kind !== "failed";
+            const notice = alertBox(failure.message, "danger");
+            if (failure.detail) notice.lastElementChild.append(h("p", { text: failure.detail }));
             notice.tabIndex = -1;
-            actionFeedback.append(notice);
+            if (failure.kind === "gone") {
+              // R9: the patient context loaded before the rectification must not stay on screen.
+              body.replaceChildren(notice, h("a", { className: "button button--secondary", href: "/app/doctor/today", "data-route": true, text: "Torna agli accessi di oggi" }));
+            } else actionFeedback.append(notice);
             notice.focus();
           } finally {
-            setBusy(currentTarget, false);
-            currentTarget.disabled = stale;
+            if (currentTarget.isConnected) { setBusy(currentTarget, false); currentTarget.disabled = stale; }
           }
         },
       }, isCompletable ? icon("circle-check-big") : null,

@@ -1,5 +1,24 @@
 # Registro delle decisioni
 
+## C03.1 — 2026-12-06 (completezza Reception)
+
+[ADR-044](adr/ADR-044-reception-check-in-rectification.md):
+- **Rettifica del check-in.** Solo Reception, stesso giorno locale, Encounter `PLANNED` mai avviato e senza attività clinica, né referti o documenti clinici del paziente dal check-in; motivo a catalogo chiuso e paziente atteso come vincolo di destinazione. L'appuntamento torna `BOOKED` (slot occupato), l'Encounter diventa `CANCELLED` (stato terminale, protetto da trigger), revocate solo le relazioni nate da quel check-in; evento di storico `CHECK_IN_RECTIFIED` e audit dedicati. Non usa l'invalidazione clinica (ADR-037).
+- **Notifiche Reception ([ADR-045](adr/ADR-045-reception-notifications.md)).** Eventi `RECEPTION` per prenotazione, spostamento e annullamento fatti dal Patient e `APPOINTMENT_CLOSURE_REQUIRED` per una visita avviata e poi invalidata; destinatari ricalcolati all'elaborazione (ruolo valido, account attivo, stessa organizzazione e sede); testi fissi non clinici; badge aggiornato ogni 60 s solo a scheda visibile, con letture in background che non prolungano la sessione (`X-Salus-Background: 1`). Notifiche conservate dopo un cambio di ruolo: BY DESIGN (link → 404).
+- **Spostamento dopo l'inizio (F15, alternativa C di C03).** Consentito solo con motivo dedicato: `LATE_ARRIVAL`, `PATIENT_REQUEST_AFTER_START` o `ORGANIZATIONAL_DELAY`. Altrimenti 422 `RESCHEDULE_REASON_REQUIRED`. Nessuna assenza automatica; storico amministrativo esposto solo allo staff nel dettaglio (chiude C03-F12).
+- **Coda delle chiusure (S6).** `GET /appointments/agenda?closure_state=TO_CLOSE` (proiezione solo Reception, con nome e data di nascita), con un giorno o un intervallo di giorni limitato e filtro di sede che restringe e non allarga.
+- **Consensi (F34).** La Reception legge stato corrente e storico dei consensi del paziente (`GET /patients/{id}/consents`, auditato, senza operatore). Registra solo con canale in presenza o telefono. Contratto di correzione invariato (un record si corregge una volta, 409 `RESOURCE_CONFLICT` al secondo tentativo); la correzione prende il posto del record corretto, quindi correggere un record vecchio non scavalca una decisione più recente. Restano aperti, come proposta: catalogo delle finalità e identità di chi esprime il consenso (paziente o rappresentante).
+- **Invariante modificato.** «Un Encounter per appuntamento» diventa «un Encounter non `CANCELLED` per appuntamento» (indice unico parziale); un nuovo check-in crea un nuovo Encounter e il ritardo segue l'ultimo `CHECKED_IN`. Migrazione `20261206_0024`.
+
+## C03 — 2026-12-05 (Reception)
+
+[ADR-043](adr/ADR-043-reception-checkin-window-and-administrative-closure.md):
+- **Check-in.** Solo nel giorno locale della visita e per pazienti attivi; altrimenti 409 senza effetti.
+- **Annullamento di un check-in da parte della Reception.** Non implementato: conflitto con ADR-037; alternative documentate.
+- **MB-03.** Chiusura amministrativa delle visite avviate e poi invalidate: stato `CHECKED_IN` e occupazione invariati, evento di storico e audit, campo derivato `administratively_closed_at`. Migrazione `20261205_0023`.
+- **Portale.** Stato del portale nel dettaglio paziente; revoca anche di un invito in attesa.
+- **Sessione.** Contesto operatore (`workplace`) per i ruoli staff, solo visualizzazione.
+
 ## C02 — 2026-12-02 (autenticazione, MFA, sicurezza dell'account)
 
 [ADR-042](adr/ADR-042-mfa-account-security-c02.md):

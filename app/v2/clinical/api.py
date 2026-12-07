@@ -136,6 +136,23 @@ def check_in(appointment_public_id: UUID, request: Request, response: Response, 
     appointment,encounter=request.app.state.encounter_service.check_in(db,principal,appointment_public_id=appointment_public_id,expected_version=expected,request_id=request.headers.get("X-Request-ID")); response.headers["ETag"]=strong_etag("encounter",encounter.public_id,encounter.version)
     return {"data":{"appointment":{"public_id":str(appointment.public_id),"status":appointment.status,"late":request.app.state.appointment_service.late_status(db,appointment),"version":appointment.version},"encounter":_encounter(encounter,db,principal)}}
 
+class CheckInRectificationInput(BaseModel):
+    """ADR-044 D1: closed reason list; patient_public_id binds the command to the appointment the operator is looking at."""
+    reason_code: Literal["WRONG_APPOINTMENT_SELECTED", "WRONG_PATIENT_IDENTIFIED", "PATIENT_NOT_PRESENT", "DUPLICATE_ARRIVAL_REGISTRATION"]
+    patient_public_id: UUID
+
+
+@router.post("/appointments/{appointment_public_id}/check-in-rectification")
+def rectify_check_in(appointment_public_id: UUID, payload: CheckInRectificationInput, request: Request, response: Response, db: DbSession=Depends(_db), authenticated: AuthenticatedSession=Depends(authenticated_mutation)):
+    """ADR-044: Reception rectifies a check-in registered by mistake (appointment back to BOOKED, encounter CANCELLED).
+    The response is the staff appointment detail; no encounter header or ETag is returned."""
+    from app.v2.appointments.api import _detail  # local import: the staff appointment projection lives in appointments
+    principal=_db_principal(request,db,authenticated,frozenset({"appointment.check_in"})); expected=require_if_match(request.headers.get("If-Match"),"appointment",appointment_public_id)
+    service=request.app.state.encounter_service
+    row=service.rectify_check_in(db,principal,appointment_public_id=appointment_public_id,expected_version=expected,patient_public_id=payload.patient_public_id,reason_code=payload.reason_code,request_id=request.headers.get("X-Request-ID"))
+    response.headers["ETag"]=strong_etag("appointment",row.public_id,row.version)
+    return {"data":_detail(db,row,principal,request.app.state.appointment_service)}
+
 @router.get("/encounters")
 def list_encounters(request:Request,page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_session)):
     principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage","clinical.dossier.read"})); rows,total=request.app.state.encounter_service.list(db,principal,page=page,page_size=page_size); return page_response(request,[_encounter(x,db,principal) for x in rows],page=page,page_size=page_size,total=total)

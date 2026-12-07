@@ -116,13 +116,17 @@ test("pagination reaches page two, returns, resets filters and never duplicates 
 });
 
 test("appointment action visibility follows role, state, capabilities and time window", () => {
-  const future = { status: "BOOKED", starts_at: new Date(Date.now() + 172_800_000).toISOString() };
-  const late = { status: "BOOKED", starts_at: new Date(Date.now() - 1_000_000).toISOString() };
-  assert.deepEqual(appointmentActions(future, { actor: "RECEPTION" }), ["check-in", "reschedule", "cancel"]);
-  assert.deepEqual(appointmentActions(late, { actor: "RECEPTION" }), ["check-in", "reschedule", "cancel", "no-show"]);
-  assert.deepEqual(appointmentActions(future, { actor: "PATIENT" }), ["reschedule", "cancel"]);
-  assert.deepEqual(appointmentActions({ ...future, status: "CANCELLED" }, { actor: "RECEPTION" }), []);
-  assert.deepEqual(appointmentActions(future, { actor: "RECEPTION", canManage: false, canCheckIn: false }), []);
+  // C03 / ADR-043 D1: check-in only on the local visit day, so the clock is fixed (12:00 in Rome).
+  const now = Date.parse("2026-08-31T10:00:00Z");
+  const future = { status: "BOOKED", starts_at: new Date(now + 172_800_000).toISOString() };
+  const laterToday = { status: "BOOKED", starts_at: new Date(now + 3_600_000).toISOString() };
+  const late = { status: "BOOKED", starts_at: new Date(now - 1_000_000).toISOString() };
+  assert.deepEqual(appointmentActions(future, { actor: "RECEPTION", now }), ["reschedule", "cancel"]);
+  assert.deepEqual(appointmentActions(laterToday, { actor: "RECEPTION", now }), ["check-in", "reschedule", "cancel"]);
+  assert.deepEqual(appointmentActions(late, { actor: "RECEPTION", now }), ["check-in", "reschedule", "cancel", "no-show"]);
+  assert.deepEqual(appointmentActions(future, { actor: "PATIENT", now }), ["reschedule", "cancel"]);
+  assert.deepEqual(appointmentActions({ ...future, status: "CANCELLED" }, { actor: "RECEPTION", now }), []);
+  assert.deepEqual(appointmentActions(future, { actor: "RECEPTION", canManage: false, canCheckIn: false, now }), []);
 });
 
 test("appointment commands invoke the current resource and refresh controller state", async () => {

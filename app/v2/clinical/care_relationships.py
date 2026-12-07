@@ -117,6 +117,22 @@ class CareRelationshipService:
         self._audit(db, principal, "CARE_RELATIONSHIP_CREATED", row.public_id, None)
         return row
 
+    def on_check_in_rectified(self, db: DbSession, appointment: Appointment, encounter_id: int, principal: Principal) -> CareRelationship | None:
+        """ADR-044 D3: revoke only the relationships created by the rectified check-in (this encounter, source
+        ENCOUNTER); the appointment is BOOKED again, so PRE_VISIT is restored with its original bound
+        (starts_at + 15 min, the no-show threshold) and only while that bound lies in the future: it is never extended."""
+        now = self.clock.now()
+        rows = list(db.scalars(select(CareRelationship).where(
+            CareRelationship.encounter_id == encounter_id, CareRelationship.source == "ENCOUNTER",
+            CareRelationship.status == "ACTIVE").with_for_update()))
+        for row in rows:
+            row.status = "REVOKED"; row.revoked_at = now; row.revoked_by = principal.user_id
+            row.reason_code = "CHECK_IN_RECTIFIED"; row.version += 1; row.updated_at = now
+            self._audit(db, principal, "CARE_RELATIONSHIP_REVOKED", row.public_id, "CHECK_IN_RECTIFIED")
+        if now < appointment.starts_at + timedelta(minutes=15):
+            return self.on_booking(db, appointment, principal)
+        return None
+
     def on_complete(self, db: DbSession, appointment: Appointment, encounter_id: int, principal: Principal) -> CareRelationship:
         self.revoke_for_appointment(db, appointment.id, principal, "ENCOUNTER_COMPLETED")
         now = self.clock.now()

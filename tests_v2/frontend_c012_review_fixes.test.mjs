@@ -43,7 +43,7 @@ test("C01.2 review R2-R4/CS-02-04: Patient and Reception never show an invalidat
   assert.match(workflow, /row\.status === "CHECKED_IN" && !row\.clinical_access_invalidated \? h\("section", \{ className: "reception-checkin-success"/);
   assert.match(workflow, /row\.clinical_access_invalidated \? alertBox\("La registrazione di questa visita è stata invalidata[^"]*contatta la struttura sanitaria\.", "warning"\) : h\("div", \{ className: "patient-before-visit" \}/);  // decision 3
   const miniList = reception.slice(reception.indexOf("const appointmentList = (title, rows) =>"));
-  assert.match(miniList.split("\n")[0], /statusBadge\(appointmentStatusCode\(row\)\)/);
+  assert.match(miniList.split("\n")[0], /statusBadge\(receptionStatusCode\(row\)\)/);  // C03: delegates to appointmentStatusCode
   assert.match(patient, /VISIT_REPORT: "Referto di visita"/);
   assert.match(nurse, /missingCurrentValues\(observations\)/);
 });

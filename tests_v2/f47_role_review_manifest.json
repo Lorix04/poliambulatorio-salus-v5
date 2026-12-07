@@ -92,6 +92,7 @@
         "/app/reception/patients/:id",
         "/app/reception/book",
         "/app/reception/appointments/:id",
+        "/app/reception/closures",
         "/app/reception/notifications"
       ],
       "representative_forbidden_route": "/app/doctor/today",

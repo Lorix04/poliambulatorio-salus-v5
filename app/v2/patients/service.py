@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.authorization.service import Principal
@@ -205,21 +205,44 @@ class PatientService:
         if principal.active_role_code != "RECEPTION" or principal.organization_id is None:
             raise ForbiddenError()
         with db.begin():
-            link = db.scalar(
+            scoped = (
                 select(PatientAccountLink)
                 .join(Patient, Patient.id == PatientAccountLink.patient_id)
                 .where(
                     Patient.public_id == patient_public_id,
                     Patient.organization_id == principal.organization_id,
-                    PatientAccountLink.status == "ACTIVE",
-                ).with_for_update()
+                    PatientAccountLink.status.in_(("PENDING", "ACTIVE")),
+                )
             )
+            link_id = db.scalar(scoped.with_only_columns(PatientAccountLink.id))
+            if link_id is None:
+                raise ResourceNotFoundError()
+            # C03 review R10: same lock order as activate_portal_invitation (invitation -> link -> patient), so a
+            # withdrawal racing an activation of the same invitation waits instead of deadlocking.
+            db.execute(
+                select(Invitation.id)
+                .where(Invitation.patient_account_link_id == link_id, Invitation.status == "ISSUED")
+                .order_by(Invitation.id)
+                .with_for_update()
+            ).all()
+            link = db.scalar(scoped.where(PatientAccountLink.id == link_id).with_for_update())
             if link is None:
                 raise ResourceNotFoundError()
             now = self.clock.now()
+            pending = link.status == "PENDING"
             link.status = "REVOKED"
             link.revoked_at = now
             link.revoked_by = principal.user_id
+            if pending:
+                # C03-F23: withdrawing an invitation that was never redeemed. No account and no session exist yet;
+                # every still-usable token of the link is revoked so it can no longer activate a portal account.
+                db.execute(
+                    update(Invitation)
+                    .where(Invitation.patient_account_link_id == link.id, Invitation.status == "ISSUED")
+                    .values(status="REVOKED", revoked_at=now)
+                )
+                self._audit(db, principal, "PATIENT_ACCOUNT_LINK_REVOKED", link.public_id, request_id, reason_code)
+                return link
             sessions = list(db.scalars(select(Session).where(Session.user_id == link.user_id, Session.revoked_at.is_(None)).with_for_update()))
             for identity_session in sessions:
                 identity_session.revoked_at = now
@@ -237,6 +260,20 @@ class PatientService:
                 )
             self._audit(db, principal, "PATIENT_ACCOUNT_LINK_REVOKED", link.public_id, request_id, reason_code)
         return link
+
+    def portal_access(self, db: DbSession, patient_id: int) -> dict[str, object]:
+        """C03-F22: administrative state of the patient's portal access for Reception (no token, no account data)."""
+        links = list(db.scalars(select(PatientAccountLink).where(PatientAccountLink.patient_id == patient_id)
+                                .order_by(PatientAccountLink.id.desc())))
+        current = next((link for link in links if link.status in ("PENDING", "ACTIVE")), None)
+        if current is not None and current.status == "ACTIVE":
+            return {"status": "ACTIVE", "invitation_expires_at": None}
+        if current is not None:
+            expires_at = db.scalar(select(func.max(Invitation.expires_at)).where(
+                Invitation.patient_account_link_id == current.id, Invitation.status == "ISSUED"))
+            state = "INVITED" if expires_at is not None and expires_at > self.clock.now() else "INVITATION_EXPIRED"
+            return {"status": state, "invitation_expires_at": expires_at.isoformat() if expires_at is not None else None}
+        return {"status": "REVOKED" if links else "NONE", "invitation_expires_at": None}
 
     def read_own(self, db: DbSession, principal: Principal, *, request_id: str | None) -> Patient:
         with db.begin():

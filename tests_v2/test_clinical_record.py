@@ -194,7 +194,7 @@ def test_expired_relationship_removes_doctor_dossier_access(identity_database) -
     from app.v2.clinical.models import CareRelationship
     with identity_database.begin() as db:
         relationship = db.scalar(select(CareRelationship).where(CareRelationship.status == "ACTIVE"))
-        relationship.valid_until = NOW
+        relationship.valid_until = clinical.clock.now()
     with identity_database() as db, pytest.raises(ResourceNotFoundError):
         clinical.dossier(db, doctor, fixture.patient_public_id, request_id=None)
 

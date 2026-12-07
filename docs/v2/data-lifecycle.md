@@ -19,7 +19,7 @@ Archive/disability preserva riferimenti; hard delete è eccezionale, autorizzato
 
 ## Lifecycle operativo
 
-- Session expiry è server-side: idle Staff 30m/Patient 60m e absolute Staff 8h/Patient 24h. Solo richieste API autenticate e autorizzate per l'endpoint aggiornano activity; health/ready/static/anonime/401/403 non la aggiornano e l'idle non supera mai l'absolute expiry.
+- Session expiry è server-side: idle Staff 30m/Patient 60m e absolute Staff 8h/Patient 24h. Solo richieste API autenticate e autorizzate per l'endpoint aggiornano activity; health/ready/static/anonime/401/403 e le letture in background con `X-Salus-Background: 1` (ADR-045 D6) non la aggiornano e l'idle non supera mai l'absolute expiry.
 - Session, Invitation e Reset persistono solo digest SHA-256 dei rispettivi raw token CSPRNG; activation/reset consumano il record con lock concorrente e non creano automaticamente una Session.
 - `active` risorsa utilizzabile; `inactive` non usabile per nuovi flussi ma visibile nello storico; `archived` fuori dalle liste ordinarie e immutabile salvo restore autorizzato.
 - Patient `deceased` blocca nuovi booking e account portal secondo governance, preservando dossier.

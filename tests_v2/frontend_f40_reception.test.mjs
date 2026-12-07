@@ -31,13 +31,14 @@ test("F40 keeps Reception primary navigation aligned to the approved workspace",
 });
 
 test("F40 dashboard follows the CURRENT reception information hierarchy", () => {
+  // C03 (F02/F03/F04/F35): one whole-day agenda projection replaces the per-row detail requests (N+1),
+  // "Pazienti recenti" (today's first rows, without patient ids in the projection) and the fixed notes.
+  // C03 specialist review U1: the C03-added "Contesto operativo" card is gone (header + subtitle carry the context).
   for (const token of [
-    "Agenda di oggi", "Prossime visite", "Pazienti recenti", "Azioni rapide",
-    "reception-metrics", "reception-dashboard__rail", "reception-note-grid",
+    "Agenda di oggi", "Da accogliere", "Azioni rapide",
+    "reception-metrics", "reception-dashboard__rail",
   ]) assert.ok(reception.includes(token), `missing ${token}`);
-  assert.match(reception, /reception\.todayAppointments/);
-  assert.match(reception, /api\.getAppointment/);
-  assert.match(reception, /api\.getPatient/);
+  assert.match(reception, /reception\.todayAgenda/);
 });
 
 test("F40 agenda and patient list use rich administrative tables and real filters", () => {
@@ -90,8 +91,8 @@ test("F40 appointment detail exposes only capability/state-aware administrative 
   assert.match(appointment, /scheduling\.noShow/);
   assert.match(appointment, /reception-checkin-success/);
   assert.ok(appointment.includes("Cronologia amministrativa"));
-  assert.ok(appointment.includes("cronologia completa non è esposta dal contratto API corrente"));
-  assert.equal(appointment.includes("Appuntamento spostato"), false, "do not fabricate history that is not in the DTO");
+  // C03.1 R8 (review C031-R1): the timeline is the server history, rendered and checked in the real page by the browser
+  // case C031.R1A3 (frontend_c031_reception.test.mjs); no source-string check here.
 });
 
 test("F40 Reception notifications uses paginated listing and the recipient-scoped bulk-read", () => {

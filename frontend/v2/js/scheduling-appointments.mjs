@@ -108,6 +108,19 @@ export function createSchedulingController({ api }) {
       selectedAppointment = { ...result.payload.data, etag: result.headers.get("ETag") };
       return selectedAppointment;
     },
+    async closeAdministratively(reasonCode) {
+      if (!selectedAppointment?.etag) throw new Error("Carica prima la visita corrente.");
+      const result = await api.closeAppointmentAdministratively(selectedAppointment.public_id, reasonCode, selectedAppointment.etag);
+      selectedAppointment = { ...result.payload.data, etag: result.headers.get("ETag") };
+      return selectedAppointment;
+    },
+    // C03.1 F10 / ADR-044 D1: the If-Match ETag and the bound patient protect against a stale screen or a wrong row.
+    async rectifyCheckIn(reasonCode, patientPublicId) {
+      if (!selectedAppointment?.etag) throw new Error("Carica prima la visita corrente.");
+      const result = await api.rectifyCheckIn(selectedAppointment.public_id, { reason_code: reasonCode, patient_public_id: patientPublicId }, selectedAppointment.etag);
+      selectedAppointment = { ...result.payload.data, etag: result.headers.get("ETag") };
+      return selectedAppointment;
+    },
     async checkIn() {
       if (!selectedAppointment?.etag) throw new Error("Carica prima la visita corrente.");
       const result = await api.checkInAppointment(selectedAppointment.public_id, selectedAppointment.etag);

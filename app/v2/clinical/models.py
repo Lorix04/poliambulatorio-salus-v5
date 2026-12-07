@@ -56,8 +56,15 @@ class CareRelationship(EntityBase):
 class Encounter(EntityBase):
     __tablename__ = "encounters"
     __table_args__ = (
-        UniqueConstraint("appointment_id", name="uq_encounters_appointment"),
-        CheckConstraint("status IN ('PLANNED','IN_PROGRESS','COMPLETED','ENTERED_IN_ERROR')", name="ck_encounters_status"),
+        # ADR-044: one live (non-CANCELLED) encounter per appointment; a rectified check-in keeps its CANCELLED row.
+        Index("uq_encounters_appointment_live", "appointment_id", unique=True, postgresql_where=text("status <> 'CANCELLED'")),
+        Index("ix_encounters_appointment", "appointment_id", "status"),
+        CheckConstraint("status IN ('PLANNED','IN_PROGRESS','COMPLETED','ENTERED_IN_ERROR','CANCELLED')", name="ck_encounters_status"),
+        CheckConstraint(
+            "(status <> 'CANCELLED' AND cancelled_at IS NULL AND cancellation_reason_code IS NULL) OR "
+            "(status = 'CANCELLED' AND cancelled_at IS NOT NULL AND cancellation_reason_code IS NOT NULL AND started_at IS NULL)",
+            name="ck_encounters_cancellation",
+        ),
         Index("ix_encounters_patient_time", "patient_id", "created_at"),
         Index("ix_encounters_practitioner_status", "responsible_practitioner_id", "status", "created_at"),
         Index("ix_encounters_org_location_status", "organization_id", "location_id", "status"),
@@ -74,6 +81,8 @@ class Encounter(EntityBase):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     entered_in_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_reason_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancellation_reason_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

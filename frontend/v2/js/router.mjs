@@ -9,7 +9,7 @@ export const ROUTES = Object.freeze([
   ["/app/reception/today", "reception-today", "RECEPTION"], ["/app/reception/agenda", "reception-agenda", "RECEPTION"],
   ["/app/reception/patients", "reception-patients", "RECEPTION"], ["/app/reception/patients/new", "reception-patient-new", "RECEPTION"],
   ["/app/reception/patients/:id", "reception-patient-detail", "RECEPTION"], ["/app/reception/book", "reception-book", "RECEPTION"],
-  ["/app/reception/appointments/:id", "reception-appointment", "RECEPTION"], ["/app/reception/notifications", "notifications", "RECEPTION"],
+  ["/app/reception/appointments/:id", "reception-appointment", "RECEPTION"], ["/app/reception/closures", "reception-closures", "RECEPTION"], ["/app/reception/notifications", "notifications", "RECEPTION"],
   ["/app/patient/home", "patient-home", "PATIENT"], ["/app/patient/appointments", "patient-appointments", "PATIENT"],
   ["/app/patient/appointments/:id", "patient-appointment", "PATIENT"], ["/app/patient/book", "patient-book", "PATIENT"],
   ["/app/patient/reports", "patient-reports", "PATIENT"], ["/app/patient/reports/:id", "patient-report", "PATIENT"],

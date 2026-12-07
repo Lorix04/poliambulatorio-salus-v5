@@ -23,6 +23,9 @@ from app.v2.reports.service import RELEASED_VERSION_STATUSES, released_report
 from app.v2.shared.http import require_if_match
 
 
+STAFF_COLLECTION_CHANNELS = frozenset({"IN_PERSON", "PHONE"})
+HISTORY_LIMIT = 100
+
 PATIENT_VISIBLE_ACCESS_EVENTS = frozenset(
     {"PATIENT_RECORD_READ", "DOSSIER_READ", "REPORT_READ", "DOCUMENT_DOWNLOAD"}
 )
@@ -125,6 +128,9 @@ class PrivacyService:
     ):
         if not principal.has("privacy.consent.collect") or principal.organization_id is None:
             raise ForbiddenError()
+        if collection_channel not in STAFF_COLLECTION_CHANNELS:
+            # C03.1 F34 / review C1: PORTAL is the Patient's own channel; staff record only in person or by phone.
+            raise InvalidStateError()
         with db.begin():
             patient = db.scalar(
                 select(Patient).where(
@@ -174,6 +180,69 @@ class PrivacyService:
             db.flush()
             self._audit(db, principal, "CONSENT_RECORDED", "Patient", patient.public_id, request_id, reason_code)
         return row
+
+    @staticmethod
+    def _current_ids(records):
+        """C03.1 F34 / review C3: current record per purpose. A correction takes the place of the record it corrects
+        (its position is the (recorded_at, id) of the first record of its correction chain), so correcting an older
+        record never overrides a newer decision. Within a chain the deepest correction wins (chain depth as the second key,
+        not the clock: review SEC-C031-03), so a corrected record is never current and the input order does not matter."""
+        by_id = {record.id: record for record in records}
+
+        def position(record):
+            root, depth = record, 0
+            while root.supersedes_id in by_id:
+                root, depth = by_id[root.supersedes_id], depth + 1
+            return root.recorded_at, root.id, depth
+
+        current = {}
+        for record in records:
+            best = current.get(record.purpose_code)
+            if best is None or position(record) > position(by_id[best]):
+                current[record.purpose_code] = record.id
+        return current
+
+    def patient_consents(self, db, principal, *, patient_public_id, request_id=None):
+        """C03.1 F34: Reception read of a patient's consents (permission-matrix: Reception "raccolta e stato").
+        Organization scope; current state per purpose and the newest HISTORY_LIMIT records; never the operator; one
+        CONSENT_HISTORY_READ audit per read. Purposes without records are not listed (no purpose catalogue, C2)."""
+        if (principal.active_role_code != "RECEPTION" or not principal.has("privacy.consent.collect")
+                or principal.organization_id is None):
+            raise ForbiddenError()
+        with db.begin():
+            patient = db.scalar(select(Patient).where(Patient.public_id == patient_public_id,
+                                                      Patient.organization_id == principal.organization_id))
+            if patient is None:
+                raise ResourceNotFoundError()
+            statement = (
+                select(ConsentRecord, PrivacyNoticeVersion.version_code)
+                .join(PrivacyNoticeVersion, PrivacyNoticeVersion.id == ConsentRecord.privacy_notice_version_id)
+                .where(ConsentRecord.patient_id == patient.id)
+            )
+            records = db.execute(statement.order_by(ConsentRecord.recorded_at.desc(), ConsentRecord.id.desc())).all()
+            corrected_ids = {record.supersedes_id for record, _version in records if record.supersedes_id is not None}
+            current_ids = set(self._current_ids([record for record, _version in records]).values())
+            self._audit(db, principal, "CONSENT_HISTORY_READ", "Patient", patient.public_id, request_id)
+
+        def item(record, notice_version):
+            return {
+                "public_id": str(record.public_id),
+                "notice_version": notice_version,
+                "status": record.status,
+                "decision": record.decision,
+                "purpose_code": record.purpose_code,
+                "collection_channel": record.collection_channel,
+                "reason_code": record.reason_code,
+                "recorded_at": record.recorded_at.isoformat(),
+                "superseded": record.id in corrected_ids,
+            }
+
+        current = sorted((item(r, v) for r, v in records if r.id in current_ids), key=lambda x: x["purpose_code"])
+        return {
+            "current": [{k: v for k, v in entry.items() if k != "superseded"} for entry in current],
+            "history": [item(r, v) for r, v in records[:HISTORY_LIMIT]],
+            "history_total": len(records),
+        }
 
     def consent_history(self, db, principal, *, page, page_size, request_id=None):
         with db.begin():

@@ -90,7 +90,7 @@ tutte le Session, non ne cambia il ruolo. Nuovo login emette nuovi token/CSRF.
 
 Se lo UserRole referenziato da una Session non è più corrente o utilizzabile, non esiste fallback silenzioso: Session viene revocata, `SESSION_REVOKED` viene scritto nella stessa transaction con reason minimizzata `ACTIVE_ROLE_NO_LONGER_ELIGIBLE`, poi la richiesta riceve `401 SESSION_REVOKED`. Ogni transaction protetta riblocca User, Session e assignment e rivalida il binding, chiudendo la race con reassignment/status change. Se revoca o audit non possono essere persistiti, l'autenticazione fallisce comunque senza creare un context.
 
-Timeout configurabili: sessioni Staff e Administration hanno idle 30 minuti/absolute 8 ore; Patient idle 60 minuti/absolute 24 ore. La classe deriva dal solo ruolo assegnato. Conta come attività soltanto una richiesta API con Session valida che supera autenticazione e i controlli richiesti dall'endpoint. Non aggiornano `last_seen`: `/health`, `/ready`, asset statici, richieste anonime, risposte 401 o 403. L'idle expiry non supera mai `absolute_expires_at`; tutti i confronti usano `Clock`.
+Timeout configurabili: sessioni Staff e Administration hanno idle 30 minuti/absolute 8 ore; Patient idle 60 minuti/absolute 24 ore. La classe deriva dal solo ruolo assegnato. Conta come attività soltanto una richiesta API con Session valida che supera autenticazione e i controlli richiesti dall'endpoint. Non aggiornano `last_seen`: `/health`, `/ready`, asset statici, richieste anonime, risposte 401 o 403, e (C03.1, ADR-045 D6) le letture in background marcate `X-Salus-Background: 1` (aggiornamento periodico del contatore notifiche). L'idle expiry non supera mai `absolute_expires_at`; tutti i confronti usano `Clock`.
 
 Matrice cookie:
 

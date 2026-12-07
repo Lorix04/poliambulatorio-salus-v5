@@ -1,5 +1,6 @@
 /** Reception workflow state; API authorization remains authoritative. */
 import { collectAllPages, normalizePage } from "./pagination-state.mjs";
+import { closureQueueQuery } from "./reception-logic.mjs";
 
 export function createReceptionController({ api }) {
   let selectedPatient = null;
@@ -35,6 +36,15 @@ export function createReceptionController({ api }) {
     },
     async todayAgenda(localDate) {
       return (await collectAllPages((page, pageSize) => api.listReceptionAgenda({ local_date: localDate, page, page_size: pageSize }))).items;
+    },
+    // C03.1 S6: one page of the server closure queue (scope "today" or "backlog"), with patient name from the projection.
+    async closureQueue(scope, today, { page = 1, pageSize = 25, locationPublicId } = {}) {
+      const result = await api.listReceptionAgenda({ ...closureQueueQuery(scope, today, locationPublicId), page, page_size: pageSize });
+      return normalizePage(result.payload, page);
+    },
+    async closureCount(today) {
+      const result = await api.listReceptionAgenda({ ...closureQueueQuery("all", today), page: 1, page_size: 1 });
+      return normalizePage(result.payload, 1).total;
     },
     async todayAppointments(localDate) {
       return (await collectAllPages((page, pageSize) => api.listAppointments({ local_date: localDate, page, page_size: pageSize }))).items;

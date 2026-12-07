@@ -100,7 +100,7 @@ def test_http_report_document_idor_and_nurse_assignment(identity_database, runti
     for role in ("RECEPTION", "AUDITOR", "SYSADMIN", "HEALTH_MANAGER", "DOCTOR", "NURSE"):
         scoped_user(identity_database, email=f"outsider.{role.lower()}@example.com", role=role, organization_id=fixture.organization_id)
     create_user(identity_database, email="outsider.patient@example.com", roles=("PATIENT",))
-    app = application(runtime_settings.model_copy(update={"document_storage_root": tmp_path}))
+    app = application(runtime_settings.model_copy(update={"document_storage_root": tmp_path}), service.clock)
     with TestClient(app) as client:
         session = login(client, "doctor.encounter@example.com")
         headers = {**ORIGIN, "X-CSRF-Token": session["csrf_token"]}

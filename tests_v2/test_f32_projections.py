@@ -21,10 +21,10 @@ from tests_v2.test_organization import organization_fixture, scoped_user
 ORIGIN = {"Origin": "http://testserver"}
 
 
-def application(settings):
+def application(settings, clock=None):
     return create_app(
         settings.model_copy(update={"trusted_origins": "http://testserver"}),
-        clock=FrozenClock(NOW),
+        clock=clock or FrozenClock(NOW),
         identity_delivery=InMemoryIdentityDelivery(),
     )
 
@@ -64,7 +64,8 @@ def test_encounter_projection_is_authoritative_and_denies_unrelated_roles(identi
     scoped_user(identity_database, email="f32.auditor@example.com", role="AUDITOR", organization_id=fixture.organization_id)
     scoped_user(identity_database, email="f32.sysadmin@example.com", role="SYSADMIN", organization_id=fixture.organization_id)
     scoped_user(identity_database, email="f32.other.doctor@example.com", role="DOCTOR", organization_id=fixture.organization_id)
-    with TestClient(application(runtime_settings)) as client:
+    # C03-F08: the encounter was checked in on the visit day, so the API runs on the clinical-chain clock
+    with TestClient(application(runtime_settings, _encounters.clock)) as client:
         login(client, "doctor.encounter@example.com")
         response = client.get(f"/api/v2/encounters/{encounter.public_id}")
         assert response.status_code == 200, response.text
@@ -80,7 +81,7 @@ def test_encounter_projection_is_authoritative_and_denies_unrelated_roles(identi
         ("f32.sysadmin@example.com", "ADMINISTRATION"),
         ("f32.other.doctor@example.com", "STAFF"),
     ]:
-        with TestClient(application(runtime_settings)) as denied_client:
+        with TestClient(application(runtime_settings, _encounters.clock)) as denied_client:
             login(denied_client, email, context)
             response = denied_client.get(f"/api/v2/encounters/{encounter.public_id}")
             assert response.status_code in {403, 404}
@@ -183,7 +184,7 @@ def test_provisioning_disambiguates_homonymous_scopes_without_expanding_access(i
 
 def test_report_listing_filter_stays_within_authorized_encounter_scope(identity_database, runtime_settings):
     _fixture, _doctor, _appointments, _relationships, _encounters, _appointment, encounter = checked_in(identity_database)
-    with TestClient(application(runtime_settings)) as client:
+    with TestClient(application(runtime_settings, _encounters.clock)) as client:
         context = login(client, "doctor.encounter@example.com")
         mutation_headers = {**ORIGIN, "X-CSRF-Token": context["csrf_token"]}
         encounter_detail = client.get(f"/api/v2/encounters/{encounter.public_id}")

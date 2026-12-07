@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import func, select
@@ -27,8 +27,13 @@ from tests_v2.scheduling_support import build_scheduling_fixture
 from tests_v2.test_appointments import book
 
 
+# C03-F08: check-in is accepted only on the local visit day. The scheduling fixture offers Mon 31 Aug 2026 from 08:00
+# Europe/Rome, so the clinical chain runs at 07:30 Rome on that day (booking still precedes the first slot).
+VISIT_NOW = datetime(2026, 8, 31, 5, 30, tzinfo=timezone.utc)
+
+
 def phase9_services(clock=None):
-    active_clock = clock or FrozenClock(NOW)
+    active_clock = clock or FrozenClock(VISIT_NOW)
     audit = AuditWriter(active_clock, audit_ip_hmac_key=AUDIT_HMAC_KEY)
     relationships = CareRelationshipService(active_clock, audit)
     scheduling = SchedulingService(active_clock, audit)
@@ -109,7 +114,7 @@ def test_encounter_happy_path_changes_relationship_scopes_atomically(identity_da
     with identity_database() as db:
         follow_up = db.scalar(select(CareRelationship).where(CareRelationship.scope == "FOLLOW_UP", CareRelationship.status == "ACTIVE"))
         assert follow_up is not None
-        assert follow_up.valid_until == NOW + timedelta(days=30)
+        assert follow_up.valid_until == VISIT_NOW + timedelta(days=30)
         assert db.scalar(select(func.count()).select_from(Encounter).where(Encounter.appointment_id == appointment.id)) == 1
         codes = set(db.scalars(select(AuditEvent.event_code)))
         assert {"PATIENT_CHECKED_IN", "ENCOUNTER_CREATED", "ENCOUNTER_STARTED", "ENCOUNTER_COMPLETED"} <= codes

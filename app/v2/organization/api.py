@@ -341,7 +341,11 @@ def get_patient(patient_public_id: UUID, request: Request, response: Response, d
         request_id=_request_id(request),
     )
     response.headers["ETag"] = strong_etag("patient", row.public_id, row.version)
-    return {"data": _patient_data(row)}
+    data = _patient_data(row)
+    if "patient.portal.invite" in principal.permissions:
+        # C03-F22: portal state only for the role that manages invitations; detail view only (no list N+1).
+        data["portal_access"] = request.app.state.patient_service.portal_access(db, row.id)
+    return {"data": data}
 
 
 @router.post("/patients", status_code=201)

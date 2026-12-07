@@ -26,10 +26,8 @@ test("F40 Fidelity Fix 2 gives duplicate fiscal code errors field-level feedback
 test("F40 Fidelity Fix 2 renders only truthful administrative timeline events", () => {
   const appointment = body(workflow, "receptionAppointment", "patientAppointments");
   assert.ok(appointment.includes("Cronologia amministrativa"));
-  assert.ok(appointment.includes("Prenotazione registrata"));
-  assert.ok(appointment.includes("Check-in registrato"));
-  assert.ok(appointment.includes("cronologia completa non è esposta dal contratto API corrente"));
-  assert.equal(appointment.includes("Appuntamento spostato"), false);
+  // C03.1 R8 (review C031-R1): the timeline is the server history, rendered and checked in the real page by the browser
+  // case C031.R1A3 (frontend_c031_reception.test.mjs); no source-string check here.
   assert.match(css, /\.reception-admin-timeline\{/);
   assert.match(css, /\.reception-admin-timeline__dot\{/);
 });

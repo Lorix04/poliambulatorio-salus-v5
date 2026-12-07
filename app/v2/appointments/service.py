@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
@@ -16,6 +16,7 @@ from app.v2.appointments.models import Appointment, AppointmentHistory, Idempote
 from app.v2.authorization.service import Principal
 from app.v2.identity.audit import AuditWriter
 from app.v2.identity.errors import (
+    RescheduleReasonRequiredError,
     BookingWindowClosedError,
     ForbiddenError,
     IdempotencyConflictError,
@@ -43,6 +44,10 @@ from app.v2.shared.clock import Clock
 
 if TYPE_CHECKING:
     from app.v2.clinical.care_relationships import CareRelationshipService
+
+
+# C03.1 F15 (C03 missing-features alternative C): closed reasons for moving a BOOKED visit after its start time.
+AFTER_START_RESCHEDULE_REASONS = frozenset({"LATE_ARRIVAL", "PATIENT_REQUEST_AFTER_START", "ORGANIZATIONAL_DELAY"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,10 +259,7 @@ class AppointmentService:
                     self.care_relationships.on_booking(db, appointment, principal)
                 db.add(self._history(appointment, principal, "BOOKED", None, {}, self.snapshot(appointment)))
                 self._audit(db, principal, "APPOINTMENT_CREATED", appointment.public_id, request_id)
-                if self.outbox is not None:
-                    self.outbox.appointment_event(
-                        db, appointment, "APPOINTMENT_BOOKED", request_id=request_id
-                    )
+                self._product_events(db, principal, appointment, "APPOINTMENT_BOOKED", request_id)
                 record.status = "COMPLETED"
                 record.result_appointment_id = appointment.id
                 record.response_status = 201
@@ -292,6 +294,8 @@ class AppointmentService:
                 if row.status != "BOOKED":
                     raise InvalidStateError()
                 self._patient_change_window(principal, row)
+                if self.clock.now() >= row.starts_at and reason_code not in AFTER_START_RESCHEDULE_REASONS:
+                    raise RescheduleReasonRequiredError()  # C03.1 F15: dedicated reason once the start time has passed
                 before = self.snapshot(row)
                 service = db.get(HealthcareService, row.healthcare_service_id)
                 location = db.get(Location, row.location_id)
@@ -338,10 +342,7 @@ class AppointmentService:
                     )
                 db.add(self._history(row, principal, "RESCHEDULED", reason_code, before, self.snapshot(row)))
                 self._audit(db, principal, "APPOINTMENT_RESCHEDULED", row.public_id, request_id, reason_code)
-                if self.outbox is not None:
-                    self.outbox.appointment_event(
-                        db, row, "APPOINTMENT_RESCHEDULED", request_id=request_id
-                    )
+                self._product_events(db, principal, row, "APPOINTMENT_RESCHEDULED", request_id)
             return row
         except IntegrityError as exc:
             if self._is_overlap(exc):
@@ -368,10 +369,7 @@ class AppointmentService:
                 )
             db.add(self._history(row, principal, "CANCELLED", reason_code, before, self.snapshot(row)))
             self._audit(db, principal, "APPOINTMENT_CANCELLED", row.public_id, request_id, reason_code)
-            if self.outbox is not None:
-                self.outbox.appointment_event(
-                    db, row, "APPOINTMENT_CANCELLED", request_id=request_id
-                )
+            self._product_events(db, principal, row, "APPOINTMENT_CANCELLED", request_id)
         return row
 
     def mark_no_show(self, db: DbSession, principal: Principal, *, appointment_public_id: UUID, expected_version: int, reason_code: str, request_id: str | None) -> Appointment:
@@ -395,6 +393,40 @@ class AppointmentService:
             self._audit(db, principal, "NO_SHOW_MARKED", row.public_id, request_id, reason_code)
         return row
 
+    def close_administratively(self, db: DbSession, principal: Principal, *, appointment_public_id: UUID, expected_version: int, reason_code: str, request_id: str | None) -> Appointment:
+        """MB-03 / ADR-043: Reception records the administrative end of a visit whose clinical access was invalidated
+        after it started (ADR-037). The visit happened: the status stays CHECKED_IN, the occupancy stays active (no
+        slot is reopened) and nothing is cancelled. Only an immutable history event and an audit event are added."""
+        from app.v2.clinical.models import Encounter  # local import: clinical depends on appointments
+
+        self._reception(principal)
+        with db.begin():
+            row = self._locked_appointment(db, principal, appointment_public_id)
+            if row.version != expected_version:
+                raise PreconditionFailedError()
+            invalidated = db.scalar(select(Encounter.id).where(Encounter.appointment_id == row.id, Encounter.status == "ENTERED_IN_ERROR"))
+            if row.status != "CHECKED_IN" or invalidated is None or self.administrative_closures(db, [row.id]):
+                raise InvalidStateError()
+            before = self.snapshot(row)
+            row.updated_at = self.clock.now()
+            row.version += 1
+            db.flush()
+            db.add(self._history(row, principal, "ADMINISTRATIVELY_CLOSED", reason_code, before, self.snapshot(row)))
+            self._audit(db, principal, "APPOINTMENT_ADMINISTRATIVELY_CLOSED", row.public_id, request_id, reason_code)
+        return row
+
+    @staticmethod
+    def administrative_closures(db: DbSession, appointment_ids: list[int]) -> dict[int, datetime]:
+        """Closure instants of the given appointments (one query, derived from history; never persisted as status)."""
+        if not appointment_ids:
+            return {}
+        return dict(db.execute(
+            select(AppointmentHistory.appointment_id, AppointmentHistory.occurred_at).where(
+                AppointmentHistory.appointment_id.in_(appointment_ids),
+                AppointmentHistory.event_code == "ADMINISTRATIVELY_CLOSED",
+            )
+        ).all())
+
     def list(
         self,
         db: DbSession,
@@ -406,13 +438,43 @@ class AppointmentService:
         status: str | None = None,
         patient_public_id: UUID | None = None,
         timezone_name: str = "Europe/Rome",
+        closure_state: str | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        location_public_id: UUID | None = None,
     ) -> tuple[list[Appointment], int]:
         organization_id = self._organization(principal)
         if principal.active_role_code not in {"RECEPTION", "HEALTH_MANAGER", "PATIENT"}:
             raise ForbiddenError()
+        if closure_state is not None and principal.active_role_code != "RECEPTION":
+            raise ForbiddenError()  # C03.1 S6 / review S1: the closure state is a Reception-only administrative view
         statement = select(Appointment).where(Appointment.organization_id == organization_id)
         if principal.location_id is not None:
             statement = statement.where(Appointment.location_id == principal.location_id)
+        if location_public_id is not None:
+            # S1: a site filter narrows the authorized scope applied above; it never widens it.
+            location_id = db.scalar(select(Location.id).where(Location.public_id == location_public_id,
+                                                              Location.organization_id == organization_id))
+            if location_id is None:
+                raise ResourceNotFoundError()
+            statement = statement.where(Appointment.location_id == location_id)
+        if date_from is not None and date_to is not None:
+            zone = ZoneInfo(timezone_name)
+            statement = statement.where(
+                Appointment.starts_at >= datetime.combine(date_from, time.min, zone).astimezone(UTC),
+                Appointment.starts_at < datetime.combine(date_to + timedelta(days=1), time.min, zone).astimezone(UTC),
+            )
+        if closure_state == "TO_CLOSE":
+            from app.v2.clinical.models import Encounter  # local import: clinical depends on appointments
+
+            # ADR-043 D3: a started visit kept CHECKED_IN after a clinical invalidation and not yet closed. EXISTS, so
+            # other (cancelled, rectified) encounters of the same appointment never duplicate or hide a row.
+            statement = statement.where(
+                Appointment.status == "CHECKED_IN",
+                exists().where(Encounter.appointment_id == Appointment.id, Encounter.status == "ENTERED_IN_ERROR"),
+                ~exists().where(AppointmentHistory.appointment_id == Appointment.id,
+                                AppointmentHistory.event_code == "ADMINISTRATIVELY_CLOSED"),
+            )
         if principal.active_role_code == "PATIENT":
             statement = statement.join(PatientAccountLink, PatientAccountLink.patient_id == Appointment.patient_id).where(
                 PatientAccountLink.user_id == principal.user_id,
@@ -506,6 +568,15 @@ class AppointmentService:
             raise ResourceNotFoundError()
         return row
 
+    def _product_events(self, db: DbSession, principal: Principal, row: Appointment, event_type: str, request_id: str | None) -> None:
+        """Patient and practitioner events as before; C03.1 F26: a change made by the Patient from the portal also
+        informs the site Reception (RECEPTION scope). Reception's own actions never notify Reception (the author)."""
+        if self.outbox is None:
+            return
+        self.outbox.appointment_event(db, row, event_type, request_id=request_id)
+        if principal.active_role_code == "PATIENT":
+            self.outbox.appointment_event(db, row, event_type, request_id=request_id, recipient_scope="RECEPTION")
+
     def _patient_change_window(self, principal: Principal, row: Appointment) -> None:
         if principal.active_role_code == "PATIENT":
             if self.clock.now() > row.starts_at - timedelta(hours=24):
@@ -557,7 +628,7 @@ class AppointmentService:
             select(AppointmentHistory.occurred_at).where(
                 AppointmentHistory.appointment_id == row.id,
                 AppointmentHistory.event_code == "CHECKED_IN",
-            )
+            ).order_by(AppointmentHistory.sequence.desc()).limit(1)  # ADR-044 D4: the latest check-in
         )
         if checked_in_at is None:
             return None

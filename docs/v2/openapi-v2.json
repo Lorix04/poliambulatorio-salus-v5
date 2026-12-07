@@ -497,6 +497,32 @@
         "title": "BookingInput",
         "type": "object"
       },
+      "CheckInRectificationInput": {
+        "description": "ADR-044 D1: closed reason list; patient_public_id binds the command to the appointment the operator is looking at.",
+        "properties": {
+          "patient_public_id": {
+            "format": "uuid",
+            "title": "Patient Public Id",
+            "type": "string"
+          },
+          "reason_code": {
+            "enum": [
+              "WRONG_APPOINTMENT_SELECTED",
+              "WRONG_PATIENT_IDENTIFIED",
+              "PATIENT_NOT_PRESENT",
+              "DUPLICATE_ARRIVAL_REGISTRATION"
+            ],
+            "title": "Reason Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason_code",
+          "patient_public_id"
+        ],
+        "title": "CheckInRectificationInput",
+        "type": "object"
+      },
       "ClinicalCodeInput": {
         "properties": {
           "category": {
@@ -629,7 +655,7 @@
       "ConsentInput": {
         "properties": {
           "collection_channel": {
-            "pattern": "^(IN_PERSON|PORTAL|PHONE)$",
+            "pattern": "^(IN_PERSON|PHONE)$",
             "title": "Collection Channel",
             "type": "string"
           },
@@ -6766,7 +6792,7 @@
     },
     "/api/v2/appointments/agenda": {
       "get": {
-        "description": "Reception-only, tenant/site-scoped, paginated minimal agenda view.\n\nThe list service enforces the same organization and assigned-location predicates\nas the existing appointment endpoint; no patient/appointment per-row round trips.",
+        "description": "Reception-only, tenant/site-scoped, paginated minimal agenda view.\n\nThe list service enforces the same organization and assigned-location predicates\nas the existing appointment endpoint; no patient/appointment per-row round trips.\nC03.1 S6: one local day or an inclusive Europe/Rome range (both bounds, date_to - date_from at most 366 days); `closure_state=TO_CLOSE`\nis the queue of started visits awaiting administrative closure; `location_public_id` narrows the scope, never widens it.",
         "operationId": "reception_agenda_projection_api_v2_appointments_agenda_get",
         "parameters": [
           {
@@ -6795,11 +6821,86 @@
           {
             "in": "query",
             "name": "local_date",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "date",
-              "title": "Local Date",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Local Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "closure_state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "TO_CLOSE",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Closure State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "location_public_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Location Public Id"
             }
           }
         ],
@@ -7031,6 +7132,141 @@
           }
         },
         "summary": "Get Appointment",
+        "tags": [
+          "Appointment V2"
+        ]
+      }
+    },
+    "/api/v2/appointments/{appointment_public_id}/administrative-closure": {
+      "post": {
+        "description": "MB-03 / ADR-043: Reception closes a CHECKED_IN appointment whose started visit was invalidated (status and slot kept).",
+        "operationId": "close_appointment_administratively_api_v2_appointments__appointment_public_id__administrative_closure_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "appointment_public_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Appointment Public Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__v2__appointments__api__ReasonInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Close Appointment Administratively Api V2 Appointments  Appointment Public Id  Administrative Closure Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "State or resource conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "summary": "Close Appointment Administratively",
         "tags": [
           "Appointment V2"
         ]
@@ -7286,6 +7522,138 @@
           }
         },
         "summary": "Check In",
+        "tags": [
+          "Clinical V2"
+        ]
+      }
+    },
+    "/api/v2/appointments/{appointment_public_id}/check-in-rectification": {
+      "post": {
+        "description": "ADR-044: Reception rectifies a check-in registered by mistake (appointment back to BOOKED, encounter CANCELLED).\nThe response is the staff appointment detail; no encounter header or ETag is returned.",
+        "operationId": "rectify_check_in_api_v2_appointments__appointment_public_id__check_in_rectification_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "appointment_public_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Appointment Public Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckInRectificationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "State or resource conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "summary": "Rectify Check In",
         "tags": [
           "Clinical V2"
         ]
@@ -16141,6 +16509,126 @@
       }
     },
     "/api/v2/patients/{patient_public_id}/consents": {
+      "get": {
+        "description": "C03.1 F34: Reception view of a patient's consent state and history (organization scope, audited).",
+        "operationId": "patient_consents_api_v2_patients__patient_public_id__consents_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_public_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Patient Public Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "State or resource conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "summary": "Patient Consents",
+        "tags": [
+          "Privacy V2"
+        ]
+      },
       "post": {
         "operationId": "record_consent_api_v2_patients__patient_public_id__consents_post",
         "parameters": [

@@ -217,7 +217,7 @@ Appointment conserva service name/code, duration, buffer, `price_amount_snapshot
 | Entità | Responsabilità | PK / public ID | FK e cardinalità | Unique/constraint | Lifecycle/version | Indici rilevanti |
 |---|---|---|---|---|---|---|
 | CareRelationship | policy Patient–Practitioner | id / UUID | Patient, Practitioner; Appointment/Encounter opz. | source reference coerente; interval | ACTIVE/REVOKED/EXPIRED; version | patient+practitioner+scope+time |
-| Encounter | episodio clinico | id / UUID | Patient; Appointment obbligatorio; responsible Practitioner | `appointment_id NOT NULL UNIQUE` | PLANNED/IN_PROGRESS/COMPLETED/ENTERED_IN_ERROR; version | patient+time, practitioner+status |
+| Encounter | episodio clinico | id / UUID | Patient; Appointment obbligatorio; responsible Practitioner | `appointment_id NOT NULL`, un solo Encounter non `CANCELLED` per Appointment (ADR-044) | PLANNED/IN_PROGRESS/COMPLETED/ENTERED_IN_ERROR/CANCELLED; version | patient+time, practitioner+status |
 | EncounterParticipant | worklist/partecipazione | id / UUID | Encounter, StaffMember | encounter+staff+role+start | active/ended; version | staff+active, encounter |
 | Observation | misurazione/nota strutturata | id / UUID | Encounter, Patient, author Staff | code/value type valid | preliminary/final/corrected/error; version | patient+code+effective_at |
 | Allergy | allergy/intolerance con tri-state | id / UUID | Patient, recorder, Encounter opz. | coded item+active uniqueness | UNKNOWN/KNOWN_ABSENT/PRESENT; active/resolved; version | patient+status |

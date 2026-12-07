@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
@@ -82,6 +84,12 @@ def _summary(row: Appointment) -> dict[str, object]:
     }
 
 
+def _closed_at(closures: dict[int, object], row: Appointment) -> str | None:
+    """MB-03 / ADR-043: derived administrative closure instant of a CHECKED_IN appointment, or None."""
+    closed = closures.get(row.id)
+    return closed.isoformat() if closed is not None else None
+
+
 def _detail(db: DbSession, row: Appointment, principal: Principal, service: AppointmentService) -> dict[str, object]:
     result = _summary(row)
     result.update(
@@ -99,7 +107,34 @@ def _detail(db: DbSession, row: Appointment, principal: Principal, service: Appo
     )
     if principal.active_role_code != "PATIENT":
         result["room_public_id"] = str(db.get(Room, row.room_id).public_id)
+        # ADR-043 D3: the administrative closure is a staff fact; the Patient DTO is unchanged.
+        closures = service.administrative_closures(db, [row.id]) if row.status == "CHECKED_IN" else {}
+        result["administratively_closed_at"] = _closed_at(closures, row)
+        result["administrative_history"] = _administrative_history(db, row)
     return result
+
+
+def _administrative_history(db: DbSession, row: Appointment) -> list[dict[str, object]]:
+    """C03.1 F15 / C03-F12: staff-only administrative timeline from the immutable AppointmentHistory. No actor identity.
+    The reason of a CHECKED_IN->CANCELLED event (only the Doctor's clinical invalidation of a never-started encounter,
+    ADR-037) is withheld: Reception sees that the visit was cancelled, not the clinical reason."""
+    items = []
+    for event in db.scalars(select(AppointmentHistory).where(AppointmentHistory.appointment_id == row.id)
+                            .order_by(AppointmentHistory.sequence)):
+        before = (event.before_json or {}).get("starts_at")
+        after = (event.after_json or {}).get("starts_at")
+        clinical = event.event_code == "CANCELLED" and (event.before_json or {}).get("status") == "CHECKED_IN"
+        occurred = event.occurred_at.astimezone(UTC)
+        items.append({
+            "sequence": event.sequence,
+            "event_code": event.event_code,
+            "occurred_at": occurred.isoformat(),
+            "reason_code": None if clinical else event.reason_code,
+            "before_starts_at": before,
+            "after_starts_at": after,
+            "after_start": event.event_code == "RESCHEDULED" and before is not None and datetime.fromisoformat(before) <= occurred,
+        })
+    return items
 
 
 @router.post("", status_code=201)
@@ -152,9 +187,12 @@ def list_appointments(
         timezone_name=request.app.state.settings.organization_timezone,
     )
     invalidated = _clinical_access_invalidated(db, [row.id for row in rows if row.status == "CHECKED_IN"])
+    staff = principal.active_role_code != "PATIENT"
+    closures = AppointmentService.administrative_closures(db, [row.id for row in rows if row.id in invalidated]) if staff else {}
     return page_response(
         request,
-        [{**_summary(row), "clinical_access_invalidated": row.id in invalidated} for row in rows],
+        [{**_summary(row), "clinical_access_invalidated": row.id in invalidated,
+          **({"administratively_closed_at": _closed_at(closures, row)} if staff else {})} for row in rows],
         page=page,
         page_size=page_size,
         total=total,
@@ -167,7 +205,11 @@ def reception_agenda_projection(
     request: Request,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
-    local_date: date = Query(...),
+    local_date: date | None = None,
+    closure_state: Literal["TO_CLOSE"] | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    location_public_id: UUID | None = None,
     db: DbSession = Depends(_db),
     authenticated: AuthenticatedSession = Depends(authenticated_session),
 ) -> dict[str, object]:
@@ -175,13 +217,20 @@ def reception_agenda_projection(
 
     The list service enforces the same organization and assigned-location predicates
     as the existing appointment endpoint; no patient/appointment per-row round trips.
+    C03.1 S6: one local day or an inclusive Europe/Rome range (both bounds, date_to - date_from at most 366 days); `closure_state=TO_CLOSE`
+    is the queue of started visits awaiting administrative closure; `location_public_id` narrows the scope, never widens it.
     """
+    ranged = date_from is not None or date_to is not None
+    if (local_date is None) == (not ranged) or (ranged and (date_from is None or date_to is None or date_to < date_from
+                                                           or (date_to - date_from).days > 366)):
+        raise RequestValidationError([])
     principal = _principal(request, db, authenticated, frozenset({"appointment.manage"}))
     if principal.active_role_code != "RECEPTION":
         raise ForbiddenError()
     rows, total = _service(request).list(
         db, principal, page=page, page_size=page_size, local_date=local_date,
         timezone_name=request.app.state.settings.organization_timezone,
+        closure_state=closure_state, date_from=date_from, date_to=date_to, location_public_id=location_public_id,
     )
     if not rows:
         return page_response(request, [], page=page, page_size=page_size, total=total)
@@ -209,11 +258,15 @@ def reception_agenda_projection(
     by_id = {result[0]: result for result in projection}
     # At most one extra query, regardless of the number of appointments.
     checked_ids = [row.id for row in rows if row.status in {"CHECKED_IN", "FULFILLED"}]
+    # ADR-044 D4: after a rectified check-in an appointment has several CHECKED_IN events; ascending sequence makes the
+    # latest one win in the dict.
     checkins = dict(db.execute(
         select(AppointmentHistory.appointment_id, AppointmentHistory.occurred_at)
         .where(AppointmentHistory.appointment_id.in_(checked_ids), AppointmentHistory.event_code == "CHECKED_IN")
+        .order_by(AppointmentHistory.appointment_id, AppointmentHistory.sequence)
     ).all()) if checked_ids else {}
     invalidated = _clinical_access_invalidated(db, [row.id for row in rows if row.status == "CHECKED_IN"])
+    closures = AppointmentService.administrative_closures(db, [row.id for row in rows if row.id in invalidated])
     data = []
     for row in rows:
         related = by_id.get(row.id)
@@ -232,6 +285,7 @@ def reception_agenda_projection(
             },
             "late": (checkins[row.id] > row.starts_at + timedelta(minutes=10)) if row.id in checkins else None,
             "clinical_access_invalidated": row.id in invalidated,
+            "administratively_closed_at": _closed_at(closures, row),
         })
         data.append(item)
     return page_response(request, data, page=page, page_size=page_size, total=total)
@@ -257,6 +311,15 @@ def reschedule_appointment(appointment_public_id: UUID, payload: RescheduleInput
 def cancel_appointment(appointment_public_id: UUID, payload: ReasonInput, request: Request, response: Response, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)) -> dict[str, object]:
     principal = _principal(request, db, authenticated, frozenset({"appointment.manage", "appointment.create"}))
     row = _service(request).cancel(db, principal, appointment_public_id=appointment_public_id, expected_version=require_if_match(request.headers.get("If-Match"), "appointment", appointment_public_id), reason_code=payload.reason_code, request_id=request.headers.get("X-Request-ID"))
+    response.headers["ETag"] = strong_etag("appointment", row.public_id, row.version)
+    return {"data": _detail(db, row, principal, _service(request))}
+
+
+@router.post("/{appointment_public_id}/administrative-closure")
+def close_appointment_administratively(appointment_public_id: UUID, payload: ReasonInput, request: Request, response: Response, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)) -> dict[str, object]:
+    """MB-03 / ADR-043: Reception closes a CHECKED_IN appointment whose started visit was invalidated (status and slot kept)."""
+    principal = _principal(request, db, authenticated, frozenset({"appointment.manage"}))
+    row = _service(request).close_administratively(db, principal, appointment_public_id=appointment_public_id, expected_version=require_if_match(request.headers.get("If-Match"), "appointment", appointment_public_id), reason_code=payload.reason_code, request_id=request.headers.get("X-Request-ID"))
     response.headers["ETag"] = strong_etag("appointment", row.public_id, row.version)
     return {"data": _detail(db, row, principal, _service(request))}
 

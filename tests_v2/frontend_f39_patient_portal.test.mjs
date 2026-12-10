@@ -28,7 +28,10 @@ test("Patient home prioritizes its next appointment and uses existing data sourc
   assert.match(patient, /portal\.loadProfile\(\)/);
   assert.match(patient, /scheduling\.listAll\(\)/);
   assert.match(patient, /api\.listReports\(1\)/);
-  assert.match(shells, /isHome && store\.hasCapability\("notification\.read"\) \? notificationButton\(api/);
+  // C04.1 (approved design polish): the bell moved from Home only to every Patient page; it stays capability-gated.
+  assert.match(shells, /store\.hasCapability\("notification\.read"\) \? notificationButton\(api, \{ allHref: "\/app\/patient\/notifications"/);
+  // C04.2 review L06 item 4: the regex above is unanchored, so it must also be impossible to gate the bell on Home again
+  assert.doesNotMatch(shells, /isHome\s*&&\s*store\.hasCapability\("notification\.read"\)/);
 });
 
 test("F39 appointment views preserve patient-only actions and server scheduling contracts", () => {

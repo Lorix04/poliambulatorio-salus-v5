@@ -3,6 +3,7 @@
 // Every action calls the real identity API; methods are offered only from the server's `mfa_methods` / availability.
 import { alertBox, confirmationDialog, emptyState, formatDate, h, loadingState, serviceError, setBusy, validationSummary } from "./components.mjs";
 import { icon } from "./icons.mjs";
+import { passwordCard, sessionsCard } from "./account-security-cards.mjs";
 import { authErrorMessage, passkeyErrorMessage, sessionNotice } from "./auth-errors.mjs";
 import { contextBase, landingPath, safeReturnPath } from "./router.mjs";
 import { createPasskey, usePasskey, webauthnSupported } from "./webauthn-json.mjs";
@@ -170,7 +171,8 @@ export function mfaChallengePage({ session, api, store, navigate, logout }) {
   const view = card("Verifica in due passaggi", "Conferma il tuo accesso", "Hai inserito la password. Per entrare conferma la tua identità con il secondo fattore.");
   const status = statusArea();
   const fail = (error, input) => {
-    if (error?.status === 429 || error?.code === "SESSION_REVOKED" || error?.code === "SESSION_EXPIRED" || error?.code === "UNAUTHENTICATED") {
+    // C04.1 F34: PORTAL_ACCESS_UNAVAILABLE is terminal too (the server already closed the pending session)
+    if (error?.status === 429 || ["SESSION_REVOKED", "SESSION_EXPIRED", "UNAUTHENTICATED", "PORTAL_ACCESS_UNAVAILABLE"].includes(error?.code)) {
       view.querySelectorAll("form, .mfa-passkey-action, .mfa-link-button, .auth-divider, .mfa-exit").forEach((node) => { node.hidden = true; });
       backToLogin(session, store, authErrorMessage(error, "mfa"), status);
       return;
@@ -251,11 +253,13 @@ export function mfaSetupPage({ session, api, store, navigate, logout, setLeaveGu
 export function accountSecurityPage({ api, store, logout, signal, setLeaveGuard }) {
   const node = h("main", { className: "page-main account-security", id: "main-content", tabindex: "-1" },
     h("header", { className: "account-security__head" }, h("h1", { text: "Sicurezza dell’account" }),
-      h("p", { className: "page-intro", text: "Gestisci il secondo fattore di accesso e i codici di recupero del tuo account." })));
+      h("p", { className: "page-intro", text: "Gestisci la password, le sessioni aperte, il secondo fattore di accesso e i codici di recupero del tuo account." })));
   const body = h("div", { className: "account-security__body" }, loadingState());
   const workspace = h("div", { className: "account-security__workspace" });
   const announcer = h("p", { className: "sr-only", role: "status" });
-  node.append(announcer, body, workspace);
+  // C04.1 F09: password and own sessions, shared by every role; the factor cards keep their own loading state
+  const announce = (text) => { announcer.textContent = ""; requestAnimationFrame(() => { announcer.textContent = text; }); };
+  node.append(announcer, passwordCard({ api, store, onReauthenticate: () => reauthenticate() }), sessionsCard({ api, signal, announce }), body, workspace);
   const focusFactors = () => focusLater(node.querySelector("#mfa-factors-title"));
   const reauthenticate = () => { rememberReturnPath("/app/account/security"); sessionNotice.remember("reauth"); logout(); };
   const failure = (error) => {

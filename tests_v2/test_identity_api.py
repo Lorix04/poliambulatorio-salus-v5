@@ -12,7 +12,7 @@ from app.v2.identity.security import digest_secret
 from app.v2.main import create_app
 from app.v2.platform.config import Settings
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import NOW, PASSWORD, complete_mfa_for_tests, create_user
+from tests_v2.identity_support import NOW, PASSWORD, complete_mfa_for_tests, create_user, grant_portal_link
 
 
 AUDIT_HMAC_KEY = "11" * 32
@@ -52,7 +52,7 @@ def login(client: TestClient, email="mario.rossi@example.com", password=PASSWORD
 def test_single_role_login_restore_logout_and_audit(
     identity_database, runtime_settings: Settings, caplog
 ) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(identity_app(runtime_settings)) as client:
         response = login(client)
         assert response.status_code == 200
@@ -110,7 +110,9 @@ def test_each_single_role_logs_in_only_through_its_account_context(
     identity_database, runtime_settings: Settings, role_code: str, context: str,
 ) -> None:
     email = f"{role_code.lower()}@example.com"
-    create_user(identity_database, email=email, roles=(role_code,))
+    user_id = create_user(identity_database, email=email, roles=(role_code,))
+    if role_code == "PATIENT":
+        grant_portal_link(identity_database, user_id)  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(identity_app(runtime_settings)) as client:
         accepted = login(client, email=email, account_context=context)
         assert accepted.status_code == 200
@@ -146,7 +148,7 @@ def test_unknown_user_rate_limit_is_generic(identity_database, runtime_settings:
 def test_wrong_password_is_generic_and_success_clears_throttle(
     identity_database, runtime_settings: Settings
 ) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(identity_app(runtime_settings)) as client:
         first_failures = [login(client, password="Password errata abbastanza lunga") for _ in range(4)]
         assert all(response.status_code == 401 for response in first_failures)
@@ -182,7 +184,7 @@ def test_zero_unassigned_and_inactive_role_are_rejected(
 
 
 def test_role_switch_endpoint_is_removed(identity_database, runtime_settings: Settings) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(identity_app(runtime_settings)) as client:
         current = login(client).json()["data"]
         removed = client.post(
@@ -194,7 +196,7 @@ def test_role_switch_endpoint_is_removed(identity_database, runtime_settings: Se
 
 
 def test_idle_and_absolute_expiry_use_injected_clock(identity_database, runtime_settings: Settings) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     clock = FrozenClock(NOW)
     with TestClient(identity_app(runtime_settings, clock=clock)) as client:
         login(client)
@@ -283,7 +285,7 @@ def test_recovery_and_reset_http_flow_has_non_enumerating_response(
 
 
 def test_same_origin_referer_fallback_is_accepted(identity_database, runtime_settings: Settings) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(identity_app(runtime_settings)) as client:
         response = client.post(
             "/api/v2/auth/login",
@@ -300,7 +302,7 @@ def test_same_origin_referer_fallback_is_accepted(identity_database, runtime_set
 def test_invalid_csrf_is_denied_and_explicit_revocation_is_detected(
     identity_database, runtime_settings: Settings
 ) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(identity_app(runtime_settings)) as client:
         data = login(client).json()["data"]
         denied = client.post(

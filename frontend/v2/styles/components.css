@@ -64,7 +64,7 @@ dialog.drawer{margin:0 0 0 auto;height:100dvh;max-height:100dvh;max-width:100%;b
 .account-menu__popover{width:min(24rem,calc(100vw - 1rem));padding:1.35rem}
 .account-menu__identity{min-height:6rem}.account-menu__actions{gap:.25rem}
 .service-error{border:1px solid var(--salus-border);min-height:18rem;display:flex;flex-direction:column;gap:1rem;align-items:center;justify-content:center;padding:2.5rem 1.5rem;max-width:48rem;margin-inline:auto}
-.service-error h2{max-width:31rem;margin:0;text-align:center;color:var(--salus-heading);font-size:1.35rem;line-height:1.25}
+.service-error :is(h1,h2){max-width:31rem;margin:0;text-align:center;color:var(--salus-heading);font-size:1.35rem;line-height:1.25}
 .service-error p{max-width:33rem;margin:0;color:var(--salus-secondary);text-align:center}
 .service-error__icon{display:grid;place-items:center;width:5rem;height:5rem;border-radius:50%;background:var(--salus-error-neutral-surface);color:var(--salus-error-neutral-text)}
 .service-error__icon .icon{width:2.5rem;height:2.5rem}
@@ -92,7 +92,7 @@ dialog.drawer{margin:0 0 0 auto;height:100dvh;max-height:100dvh;max-width:100%;b
 .state-dialog .dialog__actions .button{min-width:0}
 .state-dialog__summary{display:grid;grid-template-columns:auto 1fr;gap:.55rem;margin:0;width:100%;text-align:left;padding:1rem;border-radius:var(--radius-sm);background:var(--salus-light)}
 .state-dialog__summary dt{font-weight:700}.state-dialog__summary dd{margin:0;overflow-wrap:anywhere}
-.state-dialog__reason{width:100%;text-align:left}.state-dialog__reason p{padding:.65rem;border:1px solid var(--salus-border);border-radius:var(--radius-sm)}
+.state-dialog__reason{width:100%;text-align:left}.state-dialog__reason p{margin:.25rem 0 0}
 .stale-data-alert{display:grid;gap:.8rem;border:1px solid var(--salus-info);border-radius:var(--radius-md);padding:1.2rem;background:var(--salus-info-surface);color:var(--salus-info-text)}
 .stale-data-alert__icon{display:grid;width:3rem;height:3rem;place-items:center;background:var(--salus-info-surface);border-radius:50%}
 .stale-data-alert p{margin:0}.stale-data-alert .button{justify-self:start}
@@ -123,7 +123,7 @@ dialog.drawer{margin:0 0 0 auto;height:100dvh;max-height:100dvh;max-width:100%;b
 .state-dialog--danger .dialog__body>.alert,.state-dialog--danger .dialog__body>.state-dialog__acknowledge{grid-column:1/-1;justify-self:stretch;text-align:left}
 /* C03 J-UI-03: the tick row (Reception check-in only) reads left to right in the centred non-danger dialog too. */
 .state-dialog__acknowledge{display:flex;align-items:center;gap:.6rem;min-height:2.75rem;font-weight:600;cursor:pointer;justify-self:stretch;text-align:left}.state-dialog__acknowledge input{width:1.25rem;height:1.25rem;flex:none;accent-color:var(--salus-primary)}
-.state-dialog--danger .state-dialog__reason p{margin-top:.3rem;padding:.55rem .75rem}
+.state-dialog--danger .state-dialog__reason p{margin-top:.25rem}
 .state-dialog--danger .dialog__actions{padding:.8rem 1.3rem 1.15rem;gap:.7rem}
 @media(max-width:27rem){.state-dialog--danger .dialog__body{grid-template-columns:2.5rem minmax(0,1fr);padding:1rem;gap:.4rem .55rem}.state-dialog--danger .state-dialog__icon{width:2.5rem;height:2.5rem}.state-dialog--danger .dialog__actions{grid-template-columns:1fr 1fr;padding:.75rem 1rem 1rem}}
 

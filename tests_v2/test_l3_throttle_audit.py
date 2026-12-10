@@ -14,7 +14,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from app.v2.identity.models import AuditEvent, AuthThrottle
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, create_user, grant_portal_link
 from tests_v2.test_l3_auth_throttle import HOST_A, WRONG, _arm, _attempt, _service
 
 SUMMARY_KEYS = {"failure_category", "blocking_layer", "bucket_ref", "blocked_count", "first_blocked_at",
@@ -74,7 +74,7 @@ def test_window_reset_by_a_new_failure_writes_the_summary_first(identity_databas
 
 
 def test_successful_login_after_expiry_writes_the_summary_before_deleting_the_bucket(identity_database) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     _arm(identity_database, _service())
     _block(identity_database, [3])
     assert _attempt(identity_database, _service(NOW + timedelta(minutes=16)), password=PASSWORD) == "ok"
@@ -94,7 +94,7 @@ def test_cleanup_of_a_stale_bucket_writes_its_summary(identity_database) -> None
 
 
 def test_no_summary_when_nothing_was_blocked(identity_database) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     _arm(identity_database, _service())  # threshold reached, but no further blocked request
     assert _attempt(identity_database, _service(NOW + timedelta(minutes=20)), password=PASSWORD) == "ok"
     assert _events(identity_database, "AUTH_THROTTLE_SUMMARY") == []

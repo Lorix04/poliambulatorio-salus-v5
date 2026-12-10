@@ -3,7 +3,7 @@ import {
   alertBox, confirmationDialog, emptyState, formatDate, h, loadingState, pagination,
   pageHeader, serviceError, setBusy, staleDataAlert, statusBadge, validationSummary,
 } from "./components.mjs";
-import { consentView, closureState, contactSaveFailure, daySummary, dayTotalDetail, greeting, homonymMatches, isVisitDay, patientChoiceFacts, portalAccessView, portalFailure, receptionStatusCode, romeDay, welcomeQueue, workplaceFacts } from "./reception-logic.mjs";
+import { consentView, closureState, contactSaveFailure, daySummary, dayTotalDetail, greeting, homonymMatches, isVisitDay, patientChoiceFacts, portalAccessView, portalConflictNotice, portalFailure, receptionStatusCode, romeDay, welcomeQueue, workplaceFacts } from "./reception-logic.mjs";
 
 const ROME_TZ = "Europe/Rome";
 const appointmentTime = (value) => new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit", timeZone: ROME_TZ }).format(new Date(value));
@@ -320,7 +320,9 @@ export function receptionPatientDetail({ id, reception, portal, api, store }) {
         try { consents = consentView(await api.getPatientConsents(id)); } catch { consentsFailed = true; }
       }
       const outcome = notice; notice = null;
-      const noticeNode = outcome ? h("div", { className: "reception-action-notice", tabindex: "-1" }, alertBox(`${outcome.title}. ${outcome.text}`, outcome.tone)) : null;
+      // C04.3 R1: a 409 is explained on the reloaded portal state (the text is then a function of the fresh card view).
+      const outcomeText = outcome && (typeof outcome.text === "function" ? outcome.text(portalAccessView(patient.portal_access, patient)) : outcome.text);
+      const noticeNode = outcome ? h("div", { className: "reception-action-notice", tabindex: "-1" }, alertBox(`${outcome.title}. ${outcomeText}`, outcome.tone)) : null;
       const form = patientForm(patient); form.id = "reception-contact-form";
       const save = h("button", { className: "button", type: "submit", text: "Salva contatti" });
       // C03 re-review RR5: update_patient answers 409 for a patient who is not ACTIVE, so "Modifica" is offered to active patients only.
@@ -364,17 +366,42 @@ export function receptionPatientDetail({ id, reception, portal, api, store }) {
           await load();
         } catch (error) {
           // 404/409: the patient or the link changed meanwhile; show the current state with the explanation.
-          if (error.status === 404 || error.status === 409) { report("Invito non inviato", portalFailure(error, "invite"), "danger"); await load(); }
+          if (error.status === 404 || error.status === 409) { report("Invito non inviato", error.status === 409 ? (view) => portalConflictNotice("invite", view) : portalFailure(error, "invite"), "danger"); await load(); }
           else portalCard.append(h("div", { className: "reception-portal-error" }, alertBox(portalFailure(error, "invite"), "danger")));
         }
         finally { if (button.isConnected) setBusy(button, false); }
       } }, icon("mail"), h("span", { text: view.label === "Invito inviato" ? "Reinvia invito" : "Invia invito" })));
+      // C04.2 F34 / ADR-046: relink the patient's own previous account, only after the identity check at the desk; the token
+      // goes to the registered e-mail and the patient sets a new password, then signs in again.
+      if (view?.canRelink) portalActions.push(h("button", { className: "button button--secondary", type: "button", onClick: () => confirmationDialog({
+        title: "Ricollegare l’account precedente?",
+        message: "Il paziente riceverà all’indirizzo e-mail registrato un link per scegliere una nuova password. Potrà poi accedere di nuovo con il suo account precedente; le sessioni e i link di prima restano non validi.",
+        acknowledgeLabel: "Ho verificato l’identità del paziente con un documento di riconoscimento.",
+        confirmLabel: view.relinkLabel, errorMessage: (error) => portalFailure(error, "relink"),
+        onConfirm: async () => {
+          let result;
+          try { result = await portal.relink(id, "IDENTITY_VERIFIED_AT_DESK"); }
+          catch (error) {
+            // 404/409: the patient or the link changed meanwhile; close, show the current state with the explanation.
+            if (error.status === 404 || error.status === 409) { report("Ricollegamento non avviato", error.status === 409 ? (view) => portalConflictNotice("relink", view) : portalFailure(error, "relink"), "danger"); await load(); return; }
+            throw error;
+          }
+          const delivered = result.payload.data.delivery_succeeded;
+          report(delivered ? "Ricollegamento avviato" : "Ricollegamento registrato", delivered ? "Il paziente riceverà le istruzioni all’indirizzo e-mail registrato." : "La consegna non è riuscita: contatta l’assistenza.", delivered ? "success" : "warning");
+          await load();
+        },
+      }) }, icon("rotate-ccw"), h("span", { text: view.relinkLabel })));
       if (view?.canRevoke) portalActions.push(h("button", { className: "button button--danger", type: "button", onClick: () => confirmationDialog({
         title: pendingInvitation ? "Ritirare l’invito al portale?" : "Revocare l’accesso al portale?",
         message: pendingInvitation ? "Il link dell’invito non potrà più essere usato. Potrai inviarne uno nuovo in seguito." : "Il paziente non potrà più accedere finché non riceverà un nuovo invito.",
         confirmLabel: view.revokeLabel, danger: true, errorMessage: (error) => portalFailure(error, "revoke"),
         onConfirm: async () => {
-          await portal.revoke(id, "PATIENT_REQUESTED");
+          try { await portal.revoke(id, "PATIENT_REQUESTED"); }
+          catch (error) {
+            // C04.2 L36 row 4: 404/409, the access changed meanwhile; close, show the current state with the explanation.
+            if (error.status === 404 || error.status === 409) { report("Revoca non eseguita", portalFailure(error, "revoke"), "danger"); await load(); return; }
+            throw error;
+          }
           report(pendingInvitation ? "Invito ritirato" : "Accesso revocato", pendingInvitation ? "Il link dell’invito non è più valido." : "Il paziente non può più accedere al portale.");
           await load();
         },
@@ -387,13 +414,30 @@ export function receptionPatientDetail({ id, reception, portal, api, store }) {
       const upcoming = appointments.filter((row) => row.status === "BOOKED").slice(0, 2); const recent = appointments.filter((row) => row.status !== "BOOKED").slice(0, 2);
       const appointmentList = (title, rows) => h("section", { className: "card reception-patient-visits" }, sectionTitle(title, h("a", { href: title === "Prossime visite" ? "/app/reception/book" : "/app/reception/agenda", "data-route": true }, h("span", { text: title === "Prossime visite" ? "Nuova prenotazione" : "Vedi tutte" }), icon("arrow-right"))), rows.length ? h("div", { className: "reception-mini-visits" }, ...rows.map((row) => { const practitioner = catalog.practitioners?.find((item) => item.public_id === row.practitioner_public_id); return h("a", { href: `/app/reception/appointments/${row.public_id}`, "data-route": true }, h("span", { className: "reception-mini-visits__date" }, icon("calendar-days"), h("span", {}, h("strong", { text: appointmentDate(row.starts_at) }), h("small", { text: appointmentTime(row.starts_at) }))), h("span", { className: "reception-mini-visits__service" }, h("span", {}, h("strong", { text: row.service_name }), practitioner ? h("small", { text: `${practitioner.first_name} ${practitioner.last_name}` }) : null), statusBadge(receptionStatusCode(row))), h("span", { className: "button button--secondary button--compact", text: "Apri" })); })) : h("p", { className: "muted", text: "Nessuna visita disponibile." }));
       const consentItem = (item) => h("li", {}, h("div", { className: "reception-consent-list__head" }, h("strong", { text: item.purpose }), h("span", { className: `badge badge--${item.tone}`, text: item.decision })), h("small", { text: item.meta }));
+      // C04 PD-11: server-side pages of the consent history inside the same disclosure (no hard limit)
+      const consentHistory = (first) => {
+        const block = h("div", { className: "reception-consent-history__page", "aria-live": "polite" });
+        const render = (view) => {
+          const go = async (target) => {
+            block.setAttribute("aria-busy", "true");
+            try { render(consentView(await api.getPatientConsents(id, target))); }
+            catch { block.replaceChildren(h("p", { className: "muted", text: "Non è stato possibile caricare lo storico. Riprova." }), nav(view)); }
+            finally { block.removeAttribute("aria-busy"); }
+          };
+          const nav = (current) => pagination({ page: current.page, hasNext: current.hasNext, onPrevious: () => go(current.page - 1), onNext: () => go(current.page + 1) });
+          const controls = view.hasPrevious || view.hasNext ? nav(view) : null;
+          controls?.setAttribute("aria-label", "Pagine dello storico dei consensi");
+          block.replaceChildren(h("ul", { className: "reception-consent-list" }, ...view.history.map(consentItem)),
+            view.historyNote ? h("p", { className: "muted", text: view.historyNote }) : null, controls);
+        };
+        render(first);
+        return h("details", { className: "reception-consent-history" }, h("summary", { text: `Storico delle registrazioni (${first.total})` }), block);
+      };
       const consentCard = h("section", { className: "card reception-consent-card" }, sectionTitle("Consensi"),
         !consents ? h("div", { className: "reception-consent-placeholder" }, icon("file-text"), h("div", {}, h("strong", { text: "Consensi non disponibili" }), h("p", { text: consentsFailed ? "Non è stato possibile caricare i consensi. Ricarica la pagina per riprovare." : "I consensi non sono consultabili con il tuo profilo." })))
           : consents.current.length ? h("ul", { className: "reception-consent-list", "aria-label": "Stato attuale dei consensi" }, ...consents.current.map(consentItem))
             : h("p", { className: "muted", text: "Nessun consenso registrato per questo paziente." }),
-        consents?.history.length ? h("details", { className: "reception-consent-history" }, h("summary", { text: `Storico delle registrazioni (${consents.history.length})` }),
-          h("ul", { className: "reception-consent-list" }, ...consents.history.map(consentItem)),
-          consents.historyNote ? h("p", { className: "muted", text: consents.historyNote }) : null) : null,
+        consents?.history.length ? consentHistory(consents) : null,
         consents ? h("p", { className: "muted reception-consent-note", text: "Sola consultazione: la registrazione dei consensi non è disponibile in quest’area." }) : null);
       const limit = h("section", { className: "reception-inline-info reception-inline-info--strong" }, icon("info"), h("div", {}, h("strong", { text: "Accesso limitato" }), h("p", { text: "Come addetto alla reception puoi gestire solo le informazioni amministrative del paziente. I contenuti clinici non sono disponibili in questa area." })));
       body.replaceChildren(...[noticeNode, header, h("div", { className: "reception-two-column reception-patient-detail-grid" }, h("div", { className: "stack" }, contactCard, form, appointmentList("Prossime visite", upcoming), appointmentList("Visite recenti", recent)), h("aside", { className: "stack" }, portalCard, consentCard, limit))].filter(Boolean));

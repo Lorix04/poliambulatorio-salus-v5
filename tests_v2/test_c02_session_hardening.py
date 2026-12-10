@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.v2.identity.models import AuditEvent, User
-from tests_v2.identity_support import create_user
+from tests_v2.identity_support import create_user, grant_portal_link
 from tests_v2.mfa_support import StepClock, code_at, mutation_headers, raw_login, seed_active_totp
 from tests_v2.test_identity_api import identity_app, login as complete_login
 
@@ -21,7 +21,7 @@ def _reasons(identity_database) -> list[str]:
 
 
 def test_a_new_login_ends_the_session_the_browser_presents(identity_database, runtime_settings) -> None:
-    create_user(identity_database, email="mario.rossi@example.com")
+    grant_portal_link(identity_database, create_user(identity_database, email="mario.rossi@example.com"))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     app = identity_app(runtime_settings)
     with TestClient(app) as browser:
         raw_login(browser, "mario.rossi@example.com")
@@ -35,7 +35,7 @@ def test_a_new_login_ends_the_session_the_browser_presents(identity_database, ru
 
 
 def test_a_failed_login_does_not_end_the_presented_session(identity_database, runtime_settings) -> None:
-    create_user(identity_database, email="mario.rossi@example.com")
+    grant_portal_link(identity_database, create_user(identity_database, email="mario.rossi@example.com"))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(identity_app(runtime_settings)) as browser:
         raw_login(browser, "mario.rossi@example.com")
         assert raw_login(browser, "mario.rossi@example.com", password="Password sbagliata ma lunga").status_code == 401

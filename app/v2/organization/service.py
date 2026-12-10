@@ -7,7 +7,7 @@ from decimal import Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.authorization.service import Principal
@@ -18,12 +18,14 @@ from app.v2.identity.errors import (
     PreconditionFailedError,
     ResourceNotFoundError,
 )
-from app.v2.identity.models import Role, User, UserRole
+from app.v2.identity.models import Invitation, Role, User, UserRole
+from app.v2.identity.security import normalize_email
 from app.v2.organization.models import (
     ClinicalCode, HealthcareService, Location, Organization, Patient, Practitioner,
     PractitionerRole, PractitionerService, ProfessionalCredential, Room, Specialty,
     StaffMember,
 )
+from app.v2.patients.models import PatientAccountLink
 from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.shared.clock import Clock
 
@@ -132,14 +134,16 @@ class OrganizationService:
             Location.organization_id == principal.organization_id,
             Location.status == "ACTIVE",
         )
-        if principal.location_id is not None:
-            statement = statement.where(Location.id == principal.location_id)
+        if principal.site_scope is not None:
+            statement = statement.where(Location.id == principal.site_scope)
         return OrganizationService._page(
             db, statement, (Location.code, Location.public_id), page, page_size
         )
 
     @staticmethod
     def list_rooms(db: DbSession, principal: Principal, page: int, page_size: int):
+        if principal.active_role_code == "PATIENT":
+            raise ForbiddenError()  # C04.1 F07: rooms are a staff catalogue; the server assigns the Patient's room
         statement = (
             select(Room)
             .join(Location, Location.id == Room.location_id)
@@ -166,6 +170,8 @@ class OrganizationService:
 
     @staticmethod
     def list_clinical_codes(db: DbSession, principal: Principal, page: int, page_size: int):
+        if principal.active_role_code == "PATIENT":
+            raise ForbiddenError()  # C04.1 F07: clinical codes are a staff catalogue
         return OrganizationService._page(
             db,
             select(ClinicalCode).where(
@@ -208,12 +214,14 @@ class OrganizationService:
     def read_service(
         db: DbSession, principal: Principal, service_public_id: UUID
     ) -> HealthcareService:
-        row = db.scalar(
-            select(HealthcareService).where(
-                HealthcareService.public_id == service_public_id,
-                HealthcareService.organization_id == principal.organization_id,
-            )
+        statement = select(HealthcareService).where(
+            HealthcareService.public_id == service_public_id,
+            HealthcareService.organization_id == principal.organization_id,
         )
+        if principal.active_role_code == "PATIENT":
+            # C04.1 F28: a non-ACTIVE service is never part of the Patient's bookable catalogue
+            statement = statement.where(HealthcareService.status == "ACTIVE")
+        row = db.scalar(statement)
         if row is None:
             raise ResourceNotFoundError()
         return row
@@ -250,10 +258,10 @@ class OrganizationService:
             PractitionerService.valid_until.is_(None)
             | (now < PractitionerService.valid_until),
         )
-        if principal.location_id is not None:
+        if principal.site_scope is not None:
             service_exists = service_exists.where(
                 PractitionerService.location_id.is_(None)
-                | (PractitionerService.location_id == principal.location_id)
+                | (PractitionerService.location_id == principal.site_scope)
             )
         statement = (
             select(Practitioner, StaffMember)
@@ -450,6 +458,7 @@ class OrganizationService:
                 raise InvalidStateError()
             if email is UNSET and phone is UNSET and address is UNSET:
                 return row  # empty PATCH: no change, no version bump, no audit
+            mailbox_before = self._mailbox(row.email)
             # BE-02: PATCH semantics - only supplied fields change; a blank value clears the field.
             for field, value in (("email", email), ("phone", phone), ("address", address)):
                 if value is not UNSET:
@@ -457,7 +466,46 @@ class OrganizationService:
             row.version += 1
             row.updated_at = now
             self._audit(db, principal, "PATIENT_UPDATED", "Patient", row.public_id, request_id)
+            if self._mailbox(row.email) != mailbox_before:
+                self._withdraw_first_time_invitation(db, principal, row.id, now, request_id)
         return row
+
+    @staticmethod
+    def _mailbox(value: str | None) -> str | None:
+        if not value:
+            return None
+        try:
+            return normalize_email(value).lookup_key
+        except ValueError:
+            return value.strip().lower()
+
+    def _withdraw_first_time_invitation(self, db: DbSession, principal: Principal, patient_id: int, now: datetime,
+                                        request_id: str | None) -> None:
+        """C04.3 SEC-C043-01: a first-time invitation belongs to the mailbox it was sent to. When the registered e-mail
+        changes, the pending first-time invitation is withdrawn as "Ritira invito" does (link and ISSUED tokens REVOKED,
+        audit PATIENT_ACCOUNT_LINK_REVOKED, reason PATIENT_EMAIL_CHANGED); Reception invites the new address. A pending
+        relink (the link already names the previous account) is left alone: its redemption refuses a different e-mail.
+        Lock order patient (held by the caller) -> invitations -> link, as the invitation and the activation; the unlocked
+        read of the link is stable under the patient lock (every move to ACTIVE takes the patient lock first)."""
+        pending = db.scalar(select(PatientAccountLink.id).where(
+            PatientAccountLink.patient_id == patient_id, PatientAccountLink.status == "PENDING",
+            PatientAccountLink.user_id.is_(None)))
+        if pending is None:
+            return
+        db.execute(select(Invitation.id).where(Invitation.patient_account_link_id == pending, Invitation.status == "ISSUED")
+                   .order_by(Invitation.id).with_for_update()).all()
+        link = db.get(PatientAccountLink, pending, with_for_update=True, populate_existing=True)
+        if link is None or link.status != "PENDING" or link.user_id is not None:
+            return
+        db.execute(update(Invitation).where(Invitation.patient_account_link_id == link.id, Invitation.status == "ISSUED")
+                   .values(status="REVOKED", revoked_at=now))
+        link.status, link.revoked_at, link.revoked_by = "REVOKED", now, principal.user_id
+        self.audit.append(
+            db, event_code="PATIENT_ACCOUNT_LINK_REVOKED", outcome="SUCCESS",
+            actor_user_id=principal.user_id, actor_session_id=principal.session_id,
+            active_role_code=principal.active_role_code, target_type="PatientAccountLink",
+            target_public_id=link.public_id, request_id=request_id, metadata={"reason_code": "PATIENT_EMAIL_CHANGED"},
+        )
 
     def create_staff(self, db: DbSession, principal: Principal, *, organization_public_id: UUID, user_public_id: UUID | None, role_code: str | None, employee_code: str, first_name: str, last_name: str, email: str, location_public_id: UUID | None, request_id: str | None) -> StaffMember:
         now = self.clock.now()

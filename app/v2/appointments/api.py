@@ -84,6 +84,23 @@ def _summary(row: Appointment) -> dict[str, object]:
     }
 
 
+def _reference_links(db: DbSession, rows: list[Appointment]) -> dict[int, dict[str, str]]:
+    """C04.1 F32: service, practitioner and location public ids of a list page in one query (the same the detail
+    returns), so a client resolves names from the catalogue instead of reading every appointment (N+1)."""
+    if not rows:
+        return {}
+    statement = (
+        select(Appointment.id, HealthcareService.public_id, Practitioner.public_id, Location.public_id)
+        .join(HealthcareService, HealthcareService.id == Appointment.healthcare_service_id)
+        .join(Practitioner, Practitioner.id == Appointment.practitioner_id)
+        .join(Location, Location.id == Appointment.location_id)
+        .where(Appointment.id.in_([row.id for row in rows]))
+    )
+    return {row_id: {"service_public_id": str(service), "practitioner_public_id": str(practitioner),
+                     "location_public_id": str(location)}
+            for row_id, service, practitioner, location in db.execute(statement)}
+
+
 def _closed_at(closures: dict[int, object], row: Appointment) -> str | None:
     """MB-03 / ADR-043: derived administrative closure instant of a CHECKED_IN appointment, or None."""
     closed = closures.get(row.id)
@@ -189,9 +206,10 @@ def list_appointments(
     invalidated = _clinical_access_invalidated(db, [row.id for row in rows if row.status == "CHECKED_IN"])
     staff = principal.active_role_code != "PATIENT"
     closures = AppointmentService.administrative_closures(db, [row.id for row in rows if row.id in invalidated]) if staff else {}
+    links = _reference_links(db, rows)
     return page_response(
         request,
-        [{**_summary(row), "clinical_access_invalidated": row.id in invalidated,
+        [{**_summary(row), **links[row.id], "clinical_access_invalidated": row.id in invalidated,
           **({"administratively_closed_at": _closed_at(closures, row)} if staff else {})} for row in rows],
         page=page,
         page_size=page_size,

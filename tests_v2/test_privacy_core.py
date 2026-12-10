@@ -122,7 +122,8 @@ def test_consent_history_is_patient_owned_and_field_minimized(identity_database)
         )
     items, total = privacy.consent_history(identity_database(), patient, page=1, page_size=25)
     assert total == 2 and {item["decision"] for item in items} == {"GRANTED", "WITHDRAWN"}
-    assert set(items[0]) == {"public_id", "notice_version", "status", "decision", "purpose_code", "collection_channel", "reason_code", "recorded_at"}
+    # C04 D9 (C031-BL-P2): `current` and `superseded` added consciously; still no operator or actor field
+    assert set(items[0]) == {"public_id", "notice_version", "status", "decision", "purpose_code", "collection_channel", "reason_code", "recorded_at", "current", "superseded"}
     outsider = scoped_principal(identity_database, fixture, "PATIENT", {"privacy.read.own"})
     with pytest.raises((ForbiddenError, ResourceNotFoundError)):
         privacy.consent_history(identity_database(), outsider, page=1, page_size=25)
@@ -140,7 +141,8 @@ def test_patient_access_log_exposes_no_actor_identity_request_or_metadata(identi
         ])
     items, total = service().access_log(identity_database(), patient, page=1, page_size=25)
     assert total == 1
-    assert items == [{"occurred_at": NOW.isoformat(), "event_code": "PATIENT_RECORD_READ", "actor_role": "DOCTOR"}]
+    # C04.2 F49 adaptation: the server adds `own` (a boolean decided by identity); still no actor identity, request or metadata
+    assert items == [{"occurred_at": NOW.isoformat(), "event_code": "PATIENT_RECORD_READ", "actor_role": "DOCTOR", "own": False}]
 
 
 def test_privacy_writers_reject_phi_or_secret_metadata(identity_database):

@@ -2,6 +2,7 @@
 
 **Status:** Accepted — FASE 29, 2026-09-17.
 **Authority:** decisione esplicita del product owner nel recovery F29; B29-01 RISOLTO.
+**Parzialmente superato da:** ADR-046 (C04.2), solo per il ricollegamento verificato dell'account precedente allo stesso paziente; la regola «niente riuso di User» resta per gli inviti di prima attivazione.
 **Supersedes:** ADR-004 integralmente; ADR-003 e ADR-020 limitatamente a multi-role,
 selezione/cambio ruolo, session transfer e classificazione timeout tramite ruoli alternativi.
 **CURRENT POST-RC1 CONTRACT:** implementato in F30 dalla revision

@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.v2.identity.delivery import InMemoryIdentityDelivery
 from app.v2.identity.models import AuditEvent, AuthThrottle
-from tests_v2.identity_support import PASSWORD, create_user
+from tests_v2.identity_support import PASSWORD, create_user, grant_portal_link
 from tests_v2.mfa_support import StepClock, audit_count, code_at, mutation_headers, raw_login, seed_active_totp
 from tests_v2.test_identity_api import ORIGIN, identity_app
 
@@ -48,7 +48,7 @@ def test_a_correct_password_on_a_second_factor_account_is_audited(identity_datab
     gets LOGIN_SUCCESS as before and no such event."""
     create_user(identity_database, email=DOCTOR, roles=("DOCTOR",))
     create_user(identity_database, email="nurse.review@example.com", roles=("NURSE",))
-    create_user(identity_database, email="mario.rossi@example.com")
+    grant_portal_link(identity_database, create_user(identity_database, email="mario.rossi@example.com"))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     seed_active_totp(identity_database, runtime_settings, DOCTOR)
     with TestClient(identity_app(runtime_settings, clock=StepClock())) as client:
         for email in (DOCTOR, "nurse.review@example.com", "mario.rossi@example.com"):

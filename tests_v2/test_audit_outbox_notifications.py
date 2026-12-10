@@ -21,7 +21,7 @@ from app.v2.identity.errors import ResourceNotFoundError
 from app.v2.patients.models import PatientAccountLink
 from app.v2.platform.database import create_session_factory, create_v2_engine
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import AUDIT_HMAC_KEY, NOW, PASSWORD, create_user
+from tests_v2.identity_support import AUDIT_HMAC_KEY, NOW, PASSWORD, create_user, grant_portal_link
 from tests_v2.test_identity_api import ORIGIN, identity_app, login
 from tests_v2.test_reports_documents import change, setup_report
 from tests_v2.scheduling_support import build_scheduling_fixture
@@ -361,7 +361,7 @@ def test_runtime_worker_can_claim_and_deliver_with_effective_privileges(
 
 def test_audit_and_notification_api_authorization(identity_database, runtime_settings):
     create_user(identity_database, email="auditor.api@example.com", roles=("AUDITOR",))
-    create_user(identity_database, email="patient.api.notifications@example.com", roles=("PATIENT",))
+    grant_portal_link(identity_database, create_user(identity_database, email="patient.api.notifications@example.com", roles=("PATIENT",)))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(identity_app(runtime_settings)) as client:
         auditor = login(client, email="auditor.api@example.com")
         assert auditor.status_code == 200
@@ -385,7 +385,9 @@ def test_audit_and_notification_api_authorization(identity_database, runtime_set
 def test_notifications_search_and_read_all_cover_the_entire_scoped_inbox(identity_database, runtime_settings):
     own_email = "inbox.phase72@example.com"
     owner = create_user(identity_database, email=own_email, roles=("PATIENT",))
+    grant_portal_link(identity_database, owner)  # C04.1 F34: PATIENT needs an ACTIVE portal link
     other = create_user(identity_database, email="other.phase72@example.com", roles=("PATIENT",))
+    grant_portal_link(identity_database, other)  # C04.1 F34: PATIENT needs an ACTIVE portal link
 
     def add_notification(db, recipient, index, state="UNREAD"):
         db.add(Notification(

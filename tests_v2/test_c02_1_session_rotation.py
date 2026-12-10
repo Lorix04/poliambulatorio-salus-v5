@@ -19,7 +19,7 @@ from app.v2.identity.errors import UnauthenticatedError
 from app.v2.identity.mfa_crypto import hash_recovery_code, mfa_keys
 from app.v2.identity.models import AuditEvent, MfaFactor, MfaRecoveryCode, Session, User
 from app.v2.identity.security import digest_secret
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, create_user, grant_portal_link
 from tests_v2.mfa_support import StepClock, code_at, mutation_headers, raw_login, seed_active_totp
 from tests_v2.test_identity_api import ORIGIN, identity_app
 from tests_v2.webauthn_support import SoftAuthenticator
@@ -141,7 +141,7 @@ def test_first_totp_enrolment_rotates_token_and_csrf(identity_database, runtime_
 def test_a_factor_added_in_an_application_session_is_not_a_level_change(identity_database, runtime_settings) -> None:
     # Patient: optional MFA, SATISFIED by the password. Adding a factor does not authenticate this session more strongly,
     # so its token and CSRF stay (the security page keeps working); the OTHER sessions are ended (ADR-042 D8).
-    create_user(identity_database, email=PATIENT, roles=("PATIENT",))
+    grant_portal_link(identity_database, create_user(identity_database, email=PATIENT, roles=("PATIENT",)))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     clock = StepClock()
     with TestClient(identity_app(runtime_settings, clock=clock)) as client:
         csrf = raw_login(client, PATIENT).json()["data"]["csrf_token"]

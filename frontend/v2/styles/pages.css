@@ -108,9 +108,10 @@
 .patient-service-choice>.icon{width:1.3rem;height:1.3rem;color:var(--salus-primary)}
 .patient-service-choice>span{display:grid;min-width:0;gap:.05rem;overflow-wrap:anywhere}
 .patient-service-choice small{color:var(--salus-secondary)}
-.patient-booking-advanced{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}
+.patient-booking-advanced{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}.patient-booking-advanced>summary{min-height:1.5rem;padding-block:.15rem;cursor:pointer}
 .patient-booking-form__actions{display:grid;grid-template-columns:.85fr 1fr;gap:.85rem;margin-top:.2rem}
 .patient-booking-form__actions .button{width:100%;justify-content:center}
+.patient-booking-form>.patient-first-button{width:100%;justify-content:center}
 .patient-booking-help{padding:1.25rem 1.2rem;background:var(--salus-light);gap:1.15rem}
 .patient-booking-guide{display:grid;gap:1rem;margin:0;padding:0;list-style:none}
 .patient-booking-guide li{display:grid;grid-template-columns:2.35rem 1fr;gap:.75rem;align-items:start}
@@ -163,7 +164,7 @@
 .patient-reports-note p{font-size:.88rem;line-height:1.45}
 .patient-section-heading{margin:1.35rem 0 .25rem;font-size:1.6rem}
 .patient-report-list{gap:1rem}
-.patient-report-row{grid-template-columns:auto minmax(15rem,1.15fr) minmax(16rem,.9fr) 9rem 10rem;gap:1.35rem;min-height:10.5rem;padding:1.2rem 1.45rem}
+.patient-report-row{grid-template-columns:auto minmax(12rem,1.15fr) minmax(12rem,.9fr) 9rem 10rem;gap:1.35rem;min-height:10.5rem;padding:1.2rem 1.45rem}
 .patient-report-row__icon{width:5rem;height:5rem}
 .patient-report-row__icon>.icon{width:2.25rem;height:2.25rem}
 .patient-report-row__copy{gap:.25rem}
@@ -705,7 +706,7 @@
   .patient-booking-guide p{font-size:.72rem;line-height:1.28}
   .patient-booking-help__contact{margin-top:.1rem;padding-top:.65rem}
   .patient-booking-help__contact p{font-size:.72rem;line-height:1.3}
-  .patient-booking-help__contact .patient-inline-link{margin-top:.2rem;font-size:.72rem}
+  .patient-booking-help__contact .patient-inline-link{min-height:1.5rem;margin-top:.2rem;font-size:.72rem}
   .patient-booking-results{margin-top:.75rem}
   .patient-slot-card{padding:.8rem .95rem;gap:.45rem}
   .patient-slot-card__header h2{font-size:1.2rem}
@@ -2143,19 +2144,6 @@
   .reception-notification__head>strong{font-size:.9rem}
   .reception-notification__meta{gap:.55rem;font-size:.69rem}
   .reception-notification__actions .button{min-width:4.5rem;min-height:2.25rem}
-  .reception-kebab-button{
-    display:grid;
-    width:2rem;
-    height:2rem;
-    place-items:center;
-    border:0;
-    background:transparent;
-    color:var(--salus-heading);
-    font-size:1.25rem;
-    line-height:1;
-    cursor:pointer;
-  }
-  .reception-kebab-button:disabled{opacity:1;cursor:default}
   .reception-notification-load-more-wrap{display:flex;justify-content:center;border-top:1px solid var(--salus-border);padding:.85rem}
   .reception-notification-load-more{min-width:14rem}
   .reception-notification-status{background:var(--salus-surface)}
@@ -2184,7 +2172,6 @@
   .reception-notification-controls{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
   .reception-notification-card{overflow:hidden}
   .reception-notification-load-more-wrap{display:flex;justify-content:center;border-top:1px solid var(--salus-border);padding:.8rem}
-  .reception-kebab-button{display:grid;width:2rem;height:2rem;place-items:center;border:0;background:transparent;color:var(--salus-heading);font-size:1.2rem}
 }
 
 @media (max-width:47.99rem){
@@ -2555,6 +2542,10 @@
   .reception-homonym-list li{grid-template-columns:minmax(0,1fr)}
   .reception-homonym-list a{grid-column:1;grid-row:auto}
 }
+/* C04.1 F49: access-log filter (Operatori / Personali / Tutti) inside the privacy card */
+.patient-privacy-section .patient-access-filter{width:min(24rem,100%);margin:0 0 .25rem}
+/* C04.1 F61: first-availability card reuses the summary list and the confirmation note */
+.patient-first-card{display:grid;gap:1rem}.patient-first-card>h2{margin:0}.patient-first-card>.muted{margin:-.5rem 0 0}.patient-first-card__facts{border-top:1px solid var(--salus-border)}.patient-first-card__actions{margin-top:0}
 /* C03 FASE J polish (real-Chrome findings J-UI-01/02/07/10), Reception selectors only */
 .reception-table .reception-row-actions .button{white-space:nowrap}
 .reception-search-input:focus-within{border-color:var(--salus-focus);outline:var(--focus-width,2px) solid var(--salus-focus);outline-offset:2px}
@@ -2575,3 +2566,7 @@
 .reception-consent-list{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}.reception-consent-list>li{display:grid;gap:.2rem;padding:.6rem 0;border-top:1px solid var(--salus-border)}.reception-consent-list>li:first-child{border-top:0}.reception-consent-list__head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem}.reception-consent-list__head strong{overflow-wrap:anywhere}.reception-consent-list small{color:var(--salus-text-secondary)}.reception-consent-history{margin-top:.75rem}.reception-consent-history>summary{cursor:pointer;font-weight:600;min-height:2.75rem;display:flex;align-items:center}.reception-consent-note{margin:.75rem 0 0;font-size:.85rem}
 /* C03.1 S6/U3: compact link to the closure queue; closures page. */
 .reception-closure-callout{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.75rem;padding:.7rem 1rem;min-height:3rem;border:1px solid var(--salus-warning);border-radius:var(--radius-md);background:var(--salus-warning-surface);color:inherit;text-decoration:none}.reception-closure-callout:hover{border-color:var(--salus-primary)}.reception-closure-callout:focus-visible{outline:var(--focus-width,2px) solid var(--salus-focus);outline-offset:2px}.reception-closure-callout__icon{display:grid;place-items:center;width:2.25rem;height:2.25rem;border-radius:50%;background:var(--salus-surface);color:var(--salus-warning)}.reception-closure-callout__text{display:grid;gap:.1rem;min-width:0}.reception-closure-callout__text small{color:var(--salus-text-secondary)}.reception-highlight--link{color:inherit;text-decoration:none}.reception-highlight--link:hover strong{text-decoration:underline}.reception-closures__filters{max-width:22rem;margin-bottom:1rem}.reception-closures__section{margin-bottom:1rem}.reception-closures__section>h2{margin:0 0 .75rem;font-size:1.18rem}
+
+/* C04-F46: explicit «Segna come letta» action in the notification rows (Patient and Reception). */
+.reception-notification__actions{flex-wrap:wrap}
+.reception-notification__mark-read{white-space:nowrap}

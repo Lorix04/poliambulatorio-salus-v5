@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.v2.identity.models import MfaFactor, MfaRecoveryCode, User
-from tests_v2.identity_support import create_user
+from tests_v2.identity_support import create_user, grant_portal_link
 from tests_v2.mfa_support import StepClock, audit_count, code_at, mutation_headers, raw_login, seed_active_totp
 from tests_v2.test_identity_api import identity_app, login as complete_login
 
@@ -85,7 +85,7 @@ def test_staff_keep_at_least_one_factor_and_a_removal_ends_the_other_sessions(id
 
 
 def test_patient_may_remove_the_last_factor_and_its_recovery_codes_stop_working(identity_database, runtime_settings) -> None:
-    create_user(identity_database, email=PATIENT, roles=("PATIENT",))
+    grant_portal_link(identity_database, create_user(identity_database, email=PATIENT, roles=("PATIENT",)))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     clock = StepClock()
     with TestClient(identity_app(runtime_settings, clock=clock)) as client:
         csrf = raw_login(client, PATIENT).json()["data"]["csrf_token"]  # optional MFA: SATISFIED without a factor
@@ -122,7 +122,7 @@ def test_factor_changes_require_a_recent_authentication(identity_database, runti
 
 
 def test_regenerated_recovery_codes_replace_the_previous_set(identity_database, runtime_settings) -> None:
-    create_user(identity_database, email=PATIENT, roles=("PATIENT",))
+    grant_portal_link(identity_database, create_user(identity_database, email=PATIENT, roles=("PATIENT",)))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     clock = StepClock()
     with TestClient(identity_app(runtime_settings, clock=clock)) as client:
         csrf = raw_login(client, PATIENT).json()["data"]["csrf_token"]
@@ -143,7 +143,7 @@ def test_regenerated_recovery_codes_replace_the_previous_set(identity_database, 
 
 
 def test_adding_a_factor_ends_the_other_sessions(identity_database, runtime_settings) -> None:
-    create_user(identity_database, email=PATIENT, roles=("PATIENT",))
+    grant_portal_link(identity_database, create_user(identity_database, email=PATIENT, roles=("PATIENT",)))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     clock = StepClock()
     app = identity_app(runtime_settings, clock=clock)
     with TestClient(app) as other, TestClient(app) as client:

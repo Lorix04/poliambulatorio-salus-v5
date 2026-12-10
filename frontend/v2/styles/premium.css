@@ -94,12 +94,13 @@
   }
 }
 
-.patient-header--home .patient-header__account {
+.patient-header .patient-header__account {
   display: flex;
   align-items: center;
   gap: .375rem;
 }
-.patient-header--home :is(.notification-trigger, .account-menu__button) {
+.patient-header .notification-trigger,
+.patient-header--home .account-menu__button {
   min-width: 44px;
   min-height: 44px;
   justify-content: center;
@@ -116,17 +117,17 @@
   width: 1.75rem;
   height: 1.75rem;
 }
-.patient-header--home .notification-trigger {
+.patient-header .notification-trigger {
   border: 1px solid var(--salus-border);
   border-radius: var(--radius-pill);
   background: var(--salus-surface);
 }
-.patient-header--home .notification-trigger > .icon {
+.patient-header .notification-trigger > .icon {
   width: 1.125rem;
   height: 1.125rem;
   stroke-width: 1.75;
 }
-.patient-header--home .notification-trigger__count:not([hidden]) {
+.patient-header .notification-trigger__count:not([hidden]) {
   position: absolute;
   inset: -.125rem -.175rem auto auto;
   min-width: 1.13rem;
@@ -153,13 +154,14 @@
   height: .8rem;
   stroke-width: 1.75;
 }
-.patient-header--home :is(.notification-trigger, .account-menu__button):hover {
+.patient-header .notification-trigger:hover,
+.patient-header--home .account-menu__button:hover {
   background-color: var(--salus-nav-hover);
 }
-html:has(.patient-header--home) .notification-drawer {
+html:has(.patient-shell) .notification-drawer {
   font-family: Geist, ui-sans-serif, system-ui, sans-serif;
 }
-html:has(.patient-header--home) .notification-drawer h2 {
+html:has(.patient-shell) .notification-drawer h2 {
   font-family: Manrope, Geist, ui-sans-serif, system-ui, sans-serif;
   font-weight: 700;
 }
@@ -169,17 +171,17 @@ html:has(.patient-header--home) .notification-drawer h2 {
     padding-inline-start: max(var(--home-header-gutter), env(safe-area-inset-left, 0px));
     padding-inline-end: max(var(--home-header-gutter), env(safe-area-inset-right, 0px));
   }
-  .patient-shell .patient-header--home .patient-nav .nav-list {
+  .patient-shell--home .patient-nav .nav-list {
     max-width: 39rem;
     height: calc(var(--premium-nav-height) - 1px);
     margin-inline: auto;
   }
-  .patient-shell .patient-header--home .patient-nav .nav-link {
+  .patient-shell--home .patient-nav .nav-link {
     gap: .18rem;
     font-size: clamp(.7rem, 2.95vw, .8rem);
     font-weight: 500;
   }
-  .patient-shell .patient-header--home .patient-nav .nav-link > .icon {
+  .patient-shell--home .patient-nav .nav-link > .icon {
     box-sizing: content-box;
     width: 1.2rem;
     height: 1.2rem;
@@ -187,22 +189,22 @@ html:has(.patient-header--home) .notification-drawer h2 {
     border-radius: var(--radius-pill);
     stroke-width: 1.8;
   }
-  .patient-shell .patient-header--home .patient-nav .nav-link[aria-current="page"] {
+  .patient-shell--home .patient-nav .nav-link[aria-current="page"] {
     background: transparent;
     box-shadow: none;
     color: var(--salus-green-700);
     font-weight: 650;
   }
-  .patient-shell .patient-header--home .patient-nav .nav-link[aria-current="page"] > .icon {
+  .patient-shell--home .patient-nav .nav-link[aria-current="page"] > .icon {
     background: var(--salus-green-100);
     stroke-width: 2.25;
   }
-  .patient-header--home .patient-nav .nav-link:focus-visible {
+  .patient-shell--home .patient-nav .nav-link:focus-visible {
     outline-offset: -3px;
   }
 }
 @media (max-width: 63.99rem) and (forced-colors: active) {
-  .patient-header--home .patient-nav .nav-link[aria-current="page"] > .icon {
+  .patient-shell--home .patient-nav .nav-link[aria-current="page"] > .icon {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -1376,7 +1378,8 @@ html:has(.patient-header--home) .notification-drawer h2 {
   .reception-dashboard .reception-metric small { grid-column: 1 / -1; }
   .reception-dashboard .reception-dashboard__appointments { padding: .85rem; }
   .reception-dashboard small, .reception-dashboard .reception-avatar, .reception-dashboard .badge { font-size: .75rem; }
-  .reception-table--queue tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem .75rem;align-items:center;padding:.75rem .85rem}
+  /* C04.2 #72: top-aligned, so an overdue card (status + «Oltre l’orario») keeps the time on the status line */
+  .reception-table--queue tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem .75rem;align-items:start;padding:.75rem .85rem}
   .reception-table--queue td { display: block; padding: 0; border: 0; }
   .reception-table--queue td::before { display: none; }
   .reception-table--queue td[data-label="Ora"], .reception-table--queue td[data-label="Data e ora"] { grid-column: 1; grid-row: 1; }

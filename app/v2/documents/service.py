@@ -206,7 +206,9 @@ class DocumentService:
 
     @staticmethod
     def summary(row):
-        return {"public_id": str(row.public_id), "kind": row.kind, "category": row.category, "status": row.status, "version": row.version}
+        # C04 D6: display metadata only (the stored name is always the generic document.<ext>); never storage key or hash
+        return {"public_id": str(row.public_id), "kind": row.kind, "category": row.category, "status": row.status, "version": row.version,
+                "file_name": row.display_filename, "mime_type": row.detected_mime, "size_bytes": row.byte_size}
 
     def _audit(self, db, principal, code, row, request_id, *, outcome=None, reason=None):
         outcome = outcome or ("FAILURE" if code == "DOCUMENT_INTEGRITY_FAILED" else "SUCCESS")

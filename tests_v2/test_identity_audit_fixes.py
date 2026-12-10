@@ -38,6 +38,7 @@ from app.v2.identity.service import BootstrapResult, IdentityService
 from app.v2.main import create_app
 from app.v2.shared.clock import FrozenClock
 from tests_v2.identity_support import (
+    grant_portal_link,
     AUDIT_HMAC_KEY,
     NOW,
     PASSWORD,
@@ -143,11 +144,11 @@ def fail_next_commit(db) -> None:
 def test_login_uses_half_open_user_role_temporal_policy(
     identity_database, valid_from, valid_until, eligible
 ) -> None:
-    create_user(
+    grant_portal_link(identity_database, create_user(  # C04.1 F34: PATIENT needs an ACTIVE portal link
         identity_database,
         valid_from=valid_from,
         valid_until=valid_until,
-    )
+    ))
     with identity_database() as db:
         if eligible:
             assert service().login(
@@ -172,6 +173,7 @@ def test_login_uses_half_open_user_role_temporal_policy(
 
 def test_expired_active_role_revokes_session_and_audits(identity_database) -> None:
     user_id = create_user(identity_database)
+    grant_portal_link(identity_database, user_id)  # C04.1 F34: PATIENT needs an ACTIVE portal link
     identity = service()
     with identity_database() as db:
         login = identity.login(
@@ -205,6 +207,7 @@ def test_expired_active_role_revokes_session_and_audits(identity_database) -> No
 
 def test_expired_active_role_audit_failure_is_fail_closed(identity_database) -> None:
     user_id = create_user(identity_database)
+    grant_portal_link(identity_database, user_id)  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with identity_database() as db:
         login = service().login(
             db,
@@ -270,6 +273,7 @@ def test_authenticated_request_returns_401_when_active_role_expires(
     identity_database, runtime_settings
 ) -> None:
     user_id = create_user(identity_database)
+    grant_portal_link(identity_database, user_id)  # C04.1 F34: PATIENT needs an ACTIVE portal link
     settings = runtime_settings.model_copy(update={"trusted_origins": "http://testserver"})
     with TestClient(
         create_app(

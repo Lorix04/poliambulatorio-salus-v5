@@ -42,6 +42,8 @@ from app.v2.notifications.service import NotificationService
 from app.v2.identity.api import router as identity_router
 from app.v2.identity.alternative_login import AlternativeLoginService
 from app.v2.identity.mfa import MfaService
+from app.v2.identity.account_api import router as account_router
+from app.v2.identity.account_security import AccountSecurityService
 from app.v2.identity.mfa_api import router as mfa_router
 from app.v2.identity.mfa_crypto import mfa_keys
 from app.v2.identity.delivery import (
@@ -205,6 +207,7 @@ def create_app(
     application.state.identity_service = identity_service
     application.state.mfa_service = mfa_service
     application.state.alternative_login = AlternativeLoginService(identity=identity_service, mfa=mfa_service)
+    application.state.account_security = AccountSecurityService(identity_service, mfa_service)
     application.state.authorization_service = authorization_service
     application.state.organization_service = organization_service
     application.state.scheduling_service = scheduling_service
@@ -373,6 +376,7 @@ def create_app(
     application.include_router(api_router)
     application.include_router(identity_router)
     application.include_router(mfa_router)
+    application.include_router(account_router)
     application.include_router(authorization_router)
     application.include_router(patients_router)
     application.include_router(organization_router)

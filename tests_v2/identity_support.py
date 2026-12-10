@@ -121,3 +121,28 @@ def complete_mfa_for_tests(client, response):
         row.idle_expires_at = row.created_at + _timedelta(minutes=30)
         row.absolute_expires_at = row.created_at + _timedelta(hours=8)
     return client.get("/api/v2/auth/session")
+
+
+def grant_portal_link(factory: sessionmaker[Session], user_id: int) -> None:
+    """C04.1 F34 TEST FIXTURE: an ACTIVE portal link for a PATIENT test account (ADR-003, IDN-INV-01).
+
+    Since C04.1 a PATIENT role is usable only with an ACTIVE PatientAccountLink. Identity tests that are about login,
+    sessions, CSRF or MFA (not about the portal link) call this after create_user so that their PATIENT account keeps a
+    valid portal link. The linked synthetic Patient belongs to the account's organization, or to a dedicated synthetic
+    organization when the role has none. The role assignment is not changed."""
+    from datetime import date as _date
+
+    with factory.begin() as db:
+        organization_id = db.scalar(select(UserRole.organization_id).where(UserRole.user_id == user_id, UserRole.is_current))
+        if organization_id is None:
+            organization = Organization(code=f"C041-PORTAL-{user_id}", name="Organizzazione sintetica portale",
+                                        created_at=NOW, updated_at=NOW)
+            db.add(organization)
+            db.flush()
+            organization_id = organization.id
+        patient = Patient(organization_id=organization_id, first_name="Paziente", last_name="Sintetico",
+                          date_of_birth=_date(1980, 1, 1), created_at=NOW, updated_at=NOW)
+        db.add(patient)
+        db.flush()
+        db.add(PatientAccountLink(patient_id=patient.id, user_id=user_id, status="ACTIVE", created_at=NOW,
+                                  created_by=user_id, activated_at=NOW))

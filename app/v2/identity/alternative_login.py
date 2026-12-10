@@ -32,12 +32,17 @@ from webauthn import generate_authentication_options, options_to_json
 from webauthn.helpers import bytes_to_base64url
 from webauthn.helpers.structs import UserVerificationRequirement
 
-from app.v2.identity.errors import InvalidTokenError, RateLimitedError, UnauthenticatedError
+from app.v2.identity.errors import (
+    InvalidTokenError, PortalAccessUnavailableError, RateLimitedError, UnauthenticatedError,
+)
 from app.v2.identity.mfa import WEBAUTHN_CHALLENGE_TTL, MfaService
 from app.v2.identity.mfa_crypto import hash_recovery_code
 from app.v2.identity.models import AuthThrottle, MfaChallenge, MfaFactor, MfaRecoveryCode, Session, User
 from app.v2.identity.security import EmailPolicyError, hash_auth_throttle, issue_secret, normalize_email
-from app.v2.identity.service import IdentityService, LoginResult, _storable_identifier, account_context, session_lifetimes
+from app.v2.identity.service import (
+    PATIENT_LINK_NOT_ACTIVE, IdentityService, LoginResult, _storable_identifier, account_context,
+    patient_portal_link_active, session_lifetimes,
+)
 
 ALTERNATIVE_FAILURE_BUDGET = 5
 ALTERNATIVE_WINDOW = timedelta(minutes=15)
@@ -115,11 +120,19 @@ class AlternativeLoginService:
                 or account_context(rows[0][1].code) != requested_context):
             return self._fail(db, bucket=bucket, row=row, user=user, scope=scope, client_host=client_host,
                               request_id=request_id, reason_code=failure_reason), None
+        link, role = rows[0]
+        if not patient_portal_link_active(db, user.id, role.code):
+            # C04.1 F34: both factors verified, no ACTIVE portal link. No session; the throttle bucket is untouched.
+            self.audit.append(
+                db, event_code="LOGIN_FAILED", outcome="DENIED", actor_user_id=user.id, active_role_code=role.code,
+                target_type="User", target_public_id=user.public_id, request_id=request_id, source_ip=client_host,
+                metadata={"reason_code": PATIENT_LINK_NOT_ACTIVE},
+            )
+            return PortalAccessUnavailableError(), None
         if recovery is not None:  # C02.1: spent only now, with every other check passed
             self._spend_recovery_code(db, user=user, recovery=recovery, client_host=client_host, request_id=request_id)
         if replacement is not None:
             user.password_hash, user.version, user.updated_at = replacement, user.version + 1, now
-        link, role = rows[0]
         idle, absolute = session_lifetimes(role.code)
         raw_token, token_hash = issue_secret()
         csrf_token, _ = issue_secret()

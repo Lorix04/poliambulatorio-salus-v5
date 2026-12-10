@@ -30,6 +30,16 @@ class Principal:
     def has(self, permission: str) -> bool:
         return permission in self.permissions
 
+    @property
+    def site_scope(self) -> int | None:
+        """Site that confines the principal's patient-facing reads and bookings.
+
+        A PATIENT is a person of the organization, never a site worker (migration 0015 treats a site-bound PATIENT role
+        as an anomaly): own data stays scoped by organization and by the ACTIVE PatientAccountLink, never by site.
+        Staff keep the site of their role. The transaction-time guard still compares the stored UserRole site.
+        """
+        return None if self.active_role_code == "PATIENT" else self.location_id
+
 
 class AuthorizationService:
     """Resolve only the Session active role; inactive roles are never unioned."""
@@ -84,7 +94,9 @@ class AuthorizationService:
             active_role_code=authenticated.role.code,
             permissions=permissions,
             organization_id=active_link.organization_id,
-            location_id=active_link.location_id,
+            # C04.1 F70: a PATIENT is a person of the organization; a legacy site on the stored role row is not carried
+            # into the principal, so no site-filtered path applies to a Patient. The stored row is left unchanged.
+            location_id=None if authenticated.role.code == "PATIENT" else active_link.location_id,
         )
 
     def require(

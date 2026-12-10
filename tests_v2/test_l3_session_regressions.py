@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app.v2.identity.models import UserRole
 from app.v2.organization.models import Organization
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, create_user, grant_portal_link
 from tests_v2.test_authorization import ORIGIN, app, login
 
 WRONG = "Password errata abbastanza lunga"
@@ -27,7 +27,7 @@ def _wrong(client: TestClient, email: str, context: str):
 
 
 def test_lockout_does_not_revoke_or_block_existing_sessions(identity_database, runtime_settings) -> None:
-    create_user(identity_database, email="paziente@example.com")
+    grant_portal_link(identity_database, create_user(identity_database, email="paziente@example.com"))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(app(runtime_settings)) as client:
         assert login(client, "paziente@example.com").status_code == 200
         cookie = client.cookies.get("salus_session")
@@ -44,7 +44,7 @@ def test_lockout_does_not_revoke_or_block_existing_sessions(identity_database, r
 @pytest.mark.parametrize("status", ["SUSPENDED", "DISABLED", "LOCKED"])
 def test_status_change_rejects_the_existing_session(identity_database, runtime_settings, status: str) -> None:
     create_user(identity_database, email="admin@example.com", roles=("SYSADMIN",))
-    create_user(identity_database, email="paziente@example.com")
+    grant_portal_link(identity_database, create_user(identity_database, email="paziente@example.com"))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(app(runtime_settings)) as client:
         assert login(client, "paziente@example.com").status_code == 200
         cookie = client.cookies.get("salus_session")
@@ -97,7 +97,7 @@ def test_role_reassignment_alone_ends_the_session_of_the_old_assignment(identity
 
 
 def test_logout_revokes_the_session_for_later_api_calls(identity_database, runtime_settings) -> None:
-    create_user(identity_database, email="paziente@example.com")
+    grant_portal_link(identity_database, create_user(identity_database, email="paziente@example.com"))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(app(runtime_settings)) as client:
         session = login(client, "paziente@example.com").json()["data"]
         cookie = client.cookies.get("salus_session")

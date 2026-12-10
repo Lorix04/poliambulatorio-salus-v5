@@ -14,7 +14,7 @@ from app.v2.clinical.service import EncounterService
 from app.v2.identity.errors import InvalidStateError
 from app.v2.organization.models import Patient
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import NOW
+from tests_v2.identity_support import NOW, grant_portal_link
 from tests_v2.scheduling_support import build_scheduling_fixture
 from tests_v2.test_appointments import book
 from tests_v2.test_encounters import phase9_services
@@ -342,30 +342,31 @@ def test_withdrawing_a_pending_invitation_locks_in_the_activation_order(identity
 
 
 def test_patient_detail_exposes_the_portal_access_state(identity_database, runtime_settings) -> None:
+    # C04.3 R1 (adaptation A8): portal_access gained relink_pending; every original key and value is still asserted.
     fixture = portal_prepare(identity_database)
     delivery = InMemoryIdentityDelivery()
     application = portal_app(runtime_settings, delivery)
     base = f"/api/v2/patients/{fixture.patient_public_id}"
     with TestClient(application) as reception:
         headers = _reception_headers(reception)
-        assert _portal_access(reception, fixture) == {"status": "NONE", "invitation_expires_at": None}
+        assert _portal_access(reception, fixture) == {"status": "NONE", "invitation_expires_at": None, "relink_available": False, "relink_pending": False}
         assert reception.post(base + "/portal-invitations", headers=headers, json={"reason_code": "PORTAL_REQUEST"}).status_code == 202
         assert _portal_access(reception, fixture) == {"status": "INVITED",
-                                                      "invitation_expires_at": (NOW + timedelta(hours=24)).isoformat()}
+                                                      "invitation_expires_at": (NOW + timedelta(hours=24)).isoformat(), "relink_available": False, "relink_pending": False}
         listed = reception.get("/api/v2/patients", params={"q": "Paziente"})
         assert listed.status_code == 200 and all("portal_access" not in row for row in listed.json()["items"])
     with TestClient(portal_app(runtime_settings, delivery, FrozenClock(NOW + timedelta(hours=25)))) as later:
         _reception_headers(later)
         assert _portal_access(later, fixture) == {"status": "INVITATION_EXPIRED",
-                                                  "invitation_expires_at": (NOW + timedelta(hours=24)).isoformat()}
+                                                  "invitation_expires_at": (NOW + timedelta(hours=24)).isoformat(), "relink_available": False, "relink_pending": False}
     with TestClient(application) as anonymous:
         assert anonymous.post("/api/v2/auth/invitations/activate", headers=ORIGIN,
                               json={"token": delivery.deliveries[-1].token, "new_password": PASSWORD}).status_code == 204
     with TestClient(application) as reception:
         headers = _reception_headers(reception)
-        assert _portal_access(reception, fixture) == {"status": "ACTIVE", "invitation_expires_at": None}
+        assert _portal_access(reception, fixture) == {"status": "ACTIVE", "invitation_expires_at": None, "relink_available": False, "relink_pending": False}
         assert reception.post(base + "/portal-link/revoke", headers=headers, json={"reason_code": "REQUESTED"}).status_code == 200
-        assert _portal_access(reception, fixture) == {"status": "REVOKED", "invitation_expires_at": None}
+        assert _portal_access(reception, fixture) == {"status": "REVOKED", "invitation_expires_at": None, "relink_available": True, "relink_pending": False}
 
 
 # --- C03-F01: operator workplace context in GET /auth/session (staff roles, MFA satisfied only) ---
@@ -398,7 +399,7 @@ def test_session_exposes_the_staff_workplace_context(identity_database, runtime_
 
 def test_session_workplace_is_absent_before_mfa_and_for_patients(identity_database, runtime_settings) -> None:
     build_scheduling_fixture(identity_database)
-    create_user(identity_database, email="workplace.patient@example.com", roles=("PATIENT",))
+    grant_portal_link(identity_database, create_user(identity_database, email="workplace.patient@example.com", roles=("PATIENT",)))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     application = application_for_session(runtime_settings)
     with TestClient(application) as client:
         pending = client.post("/api/v2/auth/login", headers=ORIGIN, json={

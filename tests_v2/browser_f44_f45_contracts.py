@@ -28,6 +28,7 @@ MUTANTS={
  'C03.4':('styles/pages.css','.reception-dashboard__rail>:only-child{grid-column:1/-1}','.reception-dashboard__rail>:only-child{}'),
  'C03.6':('styles/pages.css','.reception-agenda-rail>:only-child{grid-column:1/-1}','.reception-agenda-rail>:only-child{}'),
  'C031.U3':('styles/premium.css','.reception-table--queue tbody tr{display:grid;','.reception-table--queue tbody tr{'),
+ 'C042.U3A':('styles/premium.css','gap:.35rem .75rem;align-items:start;padding:.75rem .85rem}','gap:.35rem .75rem;align-items:center;padding:.75rem .85rem}'),
  'C031.U4':('styles/premium.css','.reception-agenda-page .reception-table--agenda td{overflow-wrap:break-word}','.reception-agenda-page .reception-table--agenda td{overflow-wrap:anywhere}'),
  'C031.U6':('styles/premium.css','.reception-appointment-page .reception-appointment-summary-list > div{align-content:start}','.reception-appointment-page .reception-appointment-summary-list > div{}'),
  'C031.U9':('styles/premium.css','.reception-slot-row.is-selected .button.reception-slot-select{background:var(--salus-primary);','.reception-slot-row.is-selected .button.reception-slot-select{'),
@@ -69,6 +70,52 @@ def mount(p,name):
  if name=='detail':expect(p.locator('.admin-sessions-table tbody tr')).to_have_count(1)
  if name=='new':expect(p.locator('#staff-role option')).to_have_count(3)
 def contained(p):assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'Document reflow failed'
+# C04.2 #72: Reception overview on the phone at controlled instants (Europe/Rome wall time). Rows start at 20:00, 21:00 and
+# 22:00 Rome of the frozen day, built with the offset of that day (winter, summer and both DST change days).
+U3_RENDER='''async()=>{const {staffShell}=await import('/js/shells.mjs');const {receptionToday}=await import('/js/reception-pages.mjs');const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome'}).format(new Date());const rome=(d,h)=>{const [y,mo,dd]=d.split('-').map(Number);const want=Date.UTC(y,mo-1,dd,h,0);let t=want;for(let k=0;k<3;k+=1){const q=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome',hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(new Date(t)).map(x=>[x.type,x.value]));t+=want-Date.UTC(+q.year,+q.month-1,+q.day,+q.hour,+q.minute);}return new Date(t).toISOString();};const names=[['Maria Annunziata Bartolomea','Castellani-Montefiori'],['Alba','Esempio'],['Luca','Rossi']];const rows=names.map((n,i)=>({public_id:'a'+i,location_public_id:'loc1',practitioner_public_id:'pr1',service_public_id:'svc1',patient:{first_name:n[0],last_name:n[1],date_of_birth:'1984-03-12'},service_name:'Visita specialistica di controllo',status:'BOOKED',version:1,starts_at:rome(day,20+i),ends_at:new Date(Date.parse(rome(day,20+i))+1800000).toISOString()}));for(let i=0;i<120;i+=1)rows.push({...rows[1],public_id:'f'+i,status:'FULFILLED'});const wrap=items=>({payload:{items,links:{},total:items.length}});const api={listServices:async()=>wrap([{public_id:'svc1',name:'Visita'}]),listLocations:async()=>wrap([{public_id:'loc1',name:'Sede demo'}]),listPractitioners:async()=>wrap([{public_id:'pr1',first_name:'Medico',last_name:'Demo'}])};const session={active_role:{role_code:'RECEPTION'},principal:{email:'qa@demo.example.com'},workplace:{organization_name:'Organizzazione demo',location_name:null}};const store={hasCapability:()=>true};const content=receptionToday({reception:{todayAgenda:async()=>rows,closureCount:async()=>128},api,session,store});document.querySelector('#app').replaceChildren(staffShell({session,store,api:{},path:'/app/reception/today',logout:()=>{},content}));return rows.slice(0,3).map(r=>new Intl.DateTimeFormat('it-IT',{timeZone:'Europe/Rome',hour:'2-digit',minute:'2-digit'}).format(new Date(r.starts_at)));}'''
+U3_MEASURE='''()=>{const top=e=>e.getBoundingClientRect().top+scrollY;const page=document.querySelector('.reception-dashboard');const head=page.querySelector('.page-header');const buttons=[...head.querySelectorAll('.cluster > .button')].map(b=>b.getBoundingClientRect());const queue=[...page.querySelectorAll('h2')].find(x=>/Da accogliere/.test(x.textContent));const rows=[...page.querySelectorAll('.reception-table tbody tr')].map(r=>Math.round(r.getBoundingClientRect().height));const small=[...page.querySelectorAll('*')].filter(e=>[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())&&e.getClientRects().length&&parseFloat(getComputedStyle(e).fontSize)<11.99).map(e=>e.textContent.trim().slice(0,30)+' '+getComputedStyle(e).fontSize);const pair=[...page.querySelectorAll('.reception-table tbody tr')].map(r=>Math.abs(r.querySelector('td[data-label="Ora"]').getBoundingClientRect().top-r.querySelector('td[data-label="Stato"]').getBoundingClientRect().top)<6);const late=[...page.querySelectorAll('.reception-table tbody tr')].map(r=>r.classList.contains('reception-table__late')&&!!r.querySelector('.reception-late'));return {pair,late,queue:Math.round(top(queue)-top(head)),sameRow:buttons.length===2&&Math.abs(buttons[0].top-buttons[1].top)<1,buttonH:buttons.map(b=>Math.round(b.height)),metrics:Math.round(page.querySelector('.reception-metrics').getBoundingClientRect().height),rows,small}}'''
+# (frozen instant, which of the three rows are overdue). 20:00 is overdue: started means starts_at <= now (reception-logic.mjs).
+U3_INSTANTS=(
+ ('2026-12-09T00:00:00+01:00',[False,False,False]),
+ ('2026-12-09T19:59:00+01:00',[False,False,False]),
+ ('2026-12-09T20:00:00+01:00',[True,False,False]),
+ ('2026-12-09T20:01:00+01:00',[True,False,False]),
+ ('2026-12-09T21:30:00+01:00',[True,True,False]),
+ ('2026-12-09T23:59:00+01:00',[True,True,True]),
+ ('2026-12-10T00:00:00+01:00',[False,False,False]),  # day change: the overview follows the new Rome day
+ ('2026-07-15T21:30:00+02:00',[True,True,False]),  # summer time (CEST)
+ ('2026-03-29T21:30:00+02:00',[True,True,False]),  # day of the change to summer time
+ ('2026-10-25T20:30:00+01:00',[True,False,False]),  # day of the change to winter time
+)
+def _u3_at(p,instant,expected,sizes):
+ p.clock.set_fixed_time(instant)
+ times=p.evaluate(U3_RENDER)
+ assert times==['20:00','21:00','22:00'],(instant,'rows are not at 20, 21 and 22 Rome',times)
+ expect(p.locator('.reception-dashboard .reception-table tbody tr')).to_have_count(3)
+ for w,hgt in sizes:
+  p.set_viewport_size({'width':w,'height':hgt})
+  m=p.evaluate(U3_MEASURE)
+  # Before (rc12, 375 px): queue 614 px below the header top, metrics 288 px, rows 450 px, buttons stacked, 11.2-11.7 px text.
+  assert m['late']==expected,(instant,w,'overdue rows differ from the frozen instant',m)
+  assert m['sameRow'],(instant,w,'the two header actions are not side by side',m)
+  assert m['queue']<=(440 if w==375 else 480),(instant,w,'the welcome queue starts too far down the overview',m)
+  assert m['metrics']<=220,(instant,w,'the day counters are not compact',m)
+  assert m['rows'] and max(m['rows'])<=300,(instant,w,'queue rows are too tall on the phone',m)
+  assert not m['small'],(instant,w,'text below 12 px on the overview',m)
+  assert m['pair'] and all(m['pair']),(instant,w,'time and status do not share the first line of each queue card',m)
+  if w==375:assert max(m['buttonH'])<=48,(instant,w,'header actions wrap at 375 px',m)
+  contained(p)
+def _u3(p):
+ for instant,expected in U3_INSTANTS:_u3_at(p,instant,expected,((375,667),(320,568)))
+ # a browser set to another time zone still shows Rome times and the same overdue rows
+ for zone in ('America/Los_Angeles','Asia/Tokyo'):
+  other=p.context.browser.new_context(viewport={'width':375,'height':667},locale='it-IT',timezone_id=zone)
+  try:
+   q=other.new_page();q.set_default_timeout(4000);errors=[];q.on('pageerror',lambda e:errors.append(str(e)))
+   q.goto(p.url);q.evaluate("async()=>{const {setupAdmin}=await import('/__fixture__.mjs');await setupAdmin();}")
+   _u3_at(q,'2026-12-09T21:30:00+01:00',[True,True,False],((375,667),))
+   assert not errors,(zone,errors)
+  finally:other.close()
 def contrast(fg,bg):
  def luminance(rgb):
   values=[int(x)/255 for x in re.findall(r'\d+',rgb)[:3]];linear=[x/12.92 if x<=.04045 else ((x+.055)/1.055)**2.4 for x in values];return sum(x*w for x,w in zip(linear,[.2126,.7152,.0722]))
@@ -328,23 +375,14 @@ def case(p,key):
    m=p.evaluate('''()=>{const rail=document.querySelector('.reception-agenda-rail');const r=rail.getBoundingClientRect(),c=rail.firstElementChild.getBoundingClientRect();return {rail:Math.round(r.width),card:Math.round(c.width),cards:rail.children.length,display:getComputedStyle(rail).display}}''')
    assert m['display']!='none' and m['cards']==1 and abs(m['rail']-m['card'])<=1,(w,'the agenda highlight card does not fill its rail',m)
   contained(p)
- elif key=='C031.U3':
+ elif key in ('C031.U3','C042.U3A'):
   # C03.1 U3 (real Chrome on rc12, 375 px): header 270 px (stacked buttons), counters 288 px, queue heading at 696 px of the
   # page and each queue row about 450 px tall. Real staffShell + receptionToday, long name, three-digit counters.
-  p.evaluate('''async()=>{const {staffShell}=await import('/js/shells.mjs');const {receptionToday}=await import('/js/reception-pages.mjs');const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome'}).format(new Date());const names=[['Maria Annunziata Bartolomea','Castellani-Montefiori'],['Alba','Esempio'],['Luca','Rossi']];const rows=names.map((n,i)=>({public_id:'a'+i,location_public_id:'loc1',practitioner_public_id:'pr1',service_public_id:'svc1',patient:{first_name:n[0],last_name:n[1],date_of_birth:'1984-03-12'},service_name:'Visita specialistica di controllo',status:'BOOKED',version:1,starts_at:day+'T2'+i+':00:00+01:00',ends_at:day+'T2'+i+':30:00+01:00'}));for(let i=0;i<120;i+=1)rows.push({...rows[1],public_id:'f'+i,status:'FULFILLED'});const wrap=items=>({payload:{items,links:{},total:items.length}});const api={listServices:async()=>wrap([{public_id:'svc1',name:'Visita'}]),listLocations:async()=>wrap([{public_id:'loc1',name:'Sede demo'}]),listPractitioners:async()=>wrap([{public_id:'pr1',first_name:'Medico',last_name:'Demo'}])};const session={active_role:{role_code:'RECEPTION'},principal:{email:'qa@demo.example.com'},workplace:{organization_name:'Organizzazione demo',location_name:null}};const store={hasCapability:()=>true};const content=receptionToday({reception:{todayAgenda:async()=>rows,closureCount:async()=>128},api,session,store});document.querySelector('#app').replaceChildren(staffShell({session,store,api:{},path:'/app/reception/today',logout:()=>{},content}));}''')
-  expect(p.locator('.reception-dashboard .reception-table tbody tr')).to_have_count(3)
-  for w,hgt in ((375,667),(320,568)):
-   p.set_viewport_size({'width':w,'height':hgt})
-   m=p.evaluate('''()=>{const top=e=>e.getBoundingClientRect().top+scrollY;const page=document.querySelector('.reception-dashboard');const head=page.querySelector('.page-header');const buttons=[...head.querySelectorAll('.cluster > .button')].map(b=>b.getBoundingClientRect());const queue=[...page.querySelectorAll('h2')].find(x=>/Da accogliere/.test(x.textContent));const rows=[...page.querySelectorAll('.reception-table tbody tr')].map(r=>Math.round(r.getBoundingClientRect().height));const small=[...page.querySelectorAll('*')].filter(e=>[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())&&e.getClientRects().length&&parseFloat(getComputedStyle(e).fontSize)<11.99).map(e=>e.textContent.trim().slice(0,30)+' '+getComputedStyle(e).fontSize);const pair=[...page.querySelectorAll('.reception-table tbody tr')].map(r=>Math.abs(r.querySelector('td[data-label="Ora"]').getBoundingClientRect().top-r.querySelector('td[data-label="Stato"]').getBoundingClientRect().top)<6);return {pair,queue:Math.round(top(queue)-top(head)),sameRow:buttons.length===2&&Math.abs(buttons[0].top-buttons[1].top)<1,buttonH:buttons.map(b=>Math.round(b.height)),metrics:Math.round(page.querySelector('.reception-metrics').getBoundingClientRect().height),rows,small}}''')
-   # Before (rc12, 375 px): queue 614 px below the header top, metrics 288 px, rows 450 px, buttons stacked, 11.2-11.7 px text.
-   assert m['sameRow'],(w,'the two header actions are not side by side',m)
-   assert m['queue']<=(440 if w==375 else 480),(w,'the welcome queue starts too far down the overview',m)
-   assert m['metrics']<=220,(w,'the day counters are not compact',m)
-   assert m['rows'] and max(m['rows'])<=300,(w,'queue rows are too tall on the phone',m)
-   assert not m['small'],(w,'text below 12 px on the overview',m)
-   assert m['pair'] and all(m['pair']),(w,'time and status do not share the first line of each queue card',m)
-   if w==375:assert max(m['buttonH'])<=48,(w,'header actions wrap at 375 px',m)
-   contained(p)
+  # C04.2 #72 (L03): the contract ran on the real clock with rows at a fixed +01:00 offset, so it passed or failed with the
+  # time of day (overdue rows from 20:00 Rome) and the season. Now the page clock is frozen at controlled instants, the rows
+  # are built from Rome wall time with the right offset, and each instant asserts which rows are overdue. C042.U3A serves the
+  # reintroduced defect (centred first-row cells) and must fail.
+  _u3(p)
  elif key=='C031.U4':
   # C03.1 U4 (real Chrome on rc12, 1024 px with the sidebar): table 682 px, Paziente 128 px, words broken mid-word
   # ("dimostrativ|a", "Pren|otata", "Ambulato|rio"). Real staffShell + receptionAgenda; priority columns Ora, Paziente,

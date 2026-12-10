@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.authorization.service import Principal
@@ -18,14 +20,57 @@ from app.v2.shared.http import strong_etag
 router = APIRouter(prefix="/api/v2", tags=["Patient Portal V2"])
 
 
+class PortalRelinkInput(BaseModel):
+    """C04.2 review L40 S1 (ADR-046 D1): a relink follows an identity check at the desk; no other reason is accepted."""
+
+    reason_code: Literal["IDENTITY_VERIFIED_AT_DESK"]
+
+
 class PortalInvitationInput(BaseModel):
     reason_code: str = Field(min_length=1, max_length=64)
 
 
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_PHONE = re.compile(r"\+?[0-9 ()./-]+")
+
+
+def _printable(value: str, field: str) -> str:
+    """Security RR SEC-03 (C04): control characters never belong to a contact; NUL would also be a database error."""
+    if any(ord(character) < 32 or ord(character) == 127 for character in value):
+        raise ValueError(f"invalid {field}")
+    return value
+
+
 class OwnProfileUpdate(BaseModel):
+    """C04 D8 (C04-F36): contacts are trimmed and validated. The e-mail cannot be removed by the patient because the
+    portal invitation needs it (PatientService.invite); blank phone and address mean "not provided"."""
+
     email: str | None = Field(default=None, max_length=320)
     phone: str | None = Field(default=None, max_length=64)
     address: str | None = Field(default=None, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str | None) -> str:
+        value = _printable((value or "").strip(), "e-mail")
+        if not _EMAIL.fullmatch(value):
+            raise ValueError("invalid e-mail")
+        return value
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, value: str | None) -> str | None:
+        value = (value or "").strip()
+        if not value:
+            return None
+        if not _PHONE.fullmatch(value) or not any(char.isdigit() for char in value):
+            raise ValueError("invalid phone")
+        return value
+
+    @field_validator("address")
+    @classmethod
+    def _address(cls, value: str | None) -> str | None:
+        return _printable((value or "").strip(), "address") or None
 
 
 def _service(request: Request):
@@ -63,6 +108,14 @@ def revoke_portal(patient_public_id: UUID, payload: PortalInvitationInput, reque
     principal = _principal(request, db, authenticated, "patient.portal.invite")
     link = _service(request).revoke(db, principal, patient_public_id=patient_public_id, reason_code=payload.reason_code, request_id=request.headers.get("X-Request-ID"))
     return {"data": {"patient_account_link_public_id": str(link.public_id), "status": link.status}}
+
+
+@router.post("/patients/{patient_public_id}/portal-link/relink", status_code=202)
+def relink_portal(patient_public_id: UUID, payload: PortalRelinkInput, request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    """C04.2 F34 / ADR-046: give the patient back the portal account previously unlinked from THIS patient."""
+    principal = _principal(request, db, authenticated, "patient.portal.invite")
+    result = _service(request).relink(db, principal, patient_public_id=patient_public_id, reason_code=payload.reason_code, request_id=request.headers.get("X-Request-ID"))
+    return {"data": {"patient_account_link_public_id": str(result.link.public_id), "status": result.link.status, "delivery_succeeded": result.delivery_succeeded}}
 
 
 @router.get("/patients/me")

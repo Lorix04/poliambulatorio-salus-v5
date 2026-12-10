@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy.orm import aliased
 
 from app.v2.clinical.models import Encounter
 from app.v2.documents.models import Document, DocumentLink
@@ -24,7 +25,12 @@ from app.v2.shared.http import require_if_match
 
 
 STAFF_COLLECTION_CHANNELS = frozenset({"IN_PERSON", "PHONE"})
-HISTORY_LIMIT = 100
+HISTORY_PAGE_SIZE = 25  # C04 PD-11: the consent history is paginated server-side (page size 1..100 at the API)
+
+# C04.1 F49: the access-log filter (applied before count and paging). «staff»: accesses by every role but the patient's
+# own (default in the API); «own»: the patient's own reads («Tu»); «all»: both. The internal audit is never filtered.
+# C04.2 F49 (C041-F2-2): «own» is decided by identity and link window, never by the role alone (see access_log).
+ACCESS_LOG_ACTORS = ("staff", "own", "all")
 
 PATIENT_VISIBLE_ACCESS_EVENTS = frozenset(
     {"PATIENT_RECORD_READ", "DOSSIER_READ", "REPORT_READ", "DOCUMENT_DOWNLOAD"}
@@ -202,10 +208,23 @@ class PrivacyService:
                 current[record.purpose_code] = record.id
         return current
 
-    def patient_consents(self, db, principal, *, patient_public_id, request_id=None):
+    @classmethod
+    def _consent_state(cls, db, patient_id):
+        """C04 D9: (current ids, corrected ids) computed over every record of the patient, never over one page.
+        Only the columns the rule needs are read."""
+        rows = db.execute(
+            select(ConsentRecord.id, ConsentRecord.purpose_code, ConsentRecord.supersedes_id, ConsentRecord.recorded_at)
+            .where(ConsentRecord.patient_id == patient_id)
+        ).all()
+        corrected = {row.supersedes_id for row in rows if row.supersedes_id is not None}
+        return set(cls._current_ids(rows).values()), corrected
+
+    def patient_consents(self, db, principal, *, patient_public_id, history_page=1, history_page_size=HISTORY_PAGE_SIZE,
+                         request_id=None):
         """C03.1 F34: Reception read of a patient's consents (permission-matrix: Reception "raccolta e stato").
-        Organization scope; current state per purpose and the newest HISTORY_LIMIT records; never the operator; one
-        CONSENT_HISTORY_READ audit per read. Purposes without records are not listed (no purpose catalogue, C2)."""
+        Organization scope; current state per purpose over every record; history paginated server-side (C04 PD-11,
+        newest first, total counted on the same statement); never the operator; one CONSENT_HISTORY_READ audit per read.
+        Purposes without records are not listed (no purpose catalogue, C2)."""
         if (principal.active_role_code != "RECEPTION" or not principal.has("privacy.consent.collect")
                 or principal.organization_id is None):
             raise ForbiddenError()
@@ -219,9 +238,13 @@ class PrivacyService:
                 .join(PrivacyNoticeVersion, PrivacyNoticeVersion.id == ConsentRecord.privacy_notice_version_id)
                 .where(ConsentRecord.patient_id == patient.id)
             )
-            records = db.execute(statement.order_by(ConsentRecord.recorded_at.desc(), ConsentRecord.id.desc())).all()
-            corrected_ids = {record.supersedes_id for record, _version in records if record.supersedes_id is not None}
-            current_ids = set(self._current_ids([record for record, _version in records]).values())
+            current_ids, corrected_ids = self._consent_state(db, patient.id)
+            current_rows = db.execute(statement.where(ConsentRecord.id.in_(current_ids))).all() if current_ids else []
+            history_rows = db.execute(
+                statement.order_by(ConsentRecord.recorded_at.desc(), ConsentRecord.id.desc())
+                .offset((history_page - 1) * history_page_size).limit(history_page_size)
+            ).all()
+            history_total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
             self._audit(db, principal, "CONSENT_HISTORY_READ", "Patient", patient.public_id, request_id)
 
         def item(record, notice_version):
@@ -237,11 +260,13 @@ class PrivacyService:
                 "superseded": record.id in corrected_ids,
             }
 
-        current = sorted((item(r, v) for r, v in records if r.id in current_ids), key=lambda x: x["purpose_code"])
+        current = sorted((item(r, v) for r, v in current_rows), key=lambda x: x["purpose_code"])
         return {
             "current": [{k: v for k, v in entry.items() if k != "superseded"} for entry in current],
-            "history": [item(r, v) for r, v in records[:HISTORY_LIMIT]],
-            "history_total": len(records),
+            "history": [item(r, v) for r, v in history_rows],
+            "history_total": history_total,
+            "history_page": history_page,
+            "history_page_size": history_page_size,
         }
 
     def consent_history(self, db, principal, *, page, page_size, request_id=None):
@@ -257,6 +282,9 @@ class PrivacyService:
                 .offset((page - 1) * page_size).limit(page_size)
             ).all()
             total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
+            # C04 D9 (C031-BL-P2): state of each row from the whole history, so a page never shows a replaced or
+            # corrected decision as the active one
+            current_ids, corrected_ids = self._consent_state(db, patient.id)
             self._audit(db, principal, "CONSENT_HISTORY_READ", "Patient", patient.public_id, request_id)
         return [
             {
@@ -268,47 +296,103 @@ class PrivacyService:
                 "collection_channel": record.collection_channel,
                 "reason_code": record.reason_code,
                 "recorded_at": record.recorded_at.isoformat(),
+                "current": record.id in current_ids,
+                "superseded": record.id in corrected_ids,
             }
             for record, notice_version in rows
         ], total
 
-    def access_log(self, db, principal, *, page, page_size, request_id=None):
+    def access_log(self, db, principal, *, page, page_size, request_id=None, actor="all"):
+        if actor not in ACCESS_LOG_ACTORS:
+            raise ValueError("unknown access-log actor filter")
         with db.begin():
             patient = self._own_patient(db, principal)
             encounter_ids = select(Encounter.public_id).where(Encounter.patient_id == patient.id)
             # review S-F6: events on never-released reports (author-private drafts) are not disclosed
             report_ids = select(Report.public_id).where(Report.patient_id == patient.id, released_report())
-            document_ids = (
+            perimeter = or_(
+                DocumentLink.patient_id == patient.id,
+                # Lotto 4 / L3-BL-C1: only attachments of a released version (FINAL/AMENDED); a draft attachment,
+                # also of a report invalidated before release, is not disclosed. Encounter-linked documents are
+                # never shown to the Patient, so their accesses are not listed either (BY DESIGN).
+                and_(Report.patient_id == patient.id, ReportVersion.status.in_(RELEASED_VERSION_STATUSES)),
+            )
+            linked_documents = (
                 select(Document.public_id)
                 .join(DocumentLink, DocumentLink.document_id == Document.id)
                 .outerjoin(ReportVersion, ReportVersion.id == DocumentLink.report_version_id)
                 .outerjoin(Report, Report.id == ReportVersion.report_id)
+            )
+            # C04.2 F49 (C041-F2-2): document links keep no history (no timestamps), so the patient a document belonged
+            # to when it was read cannot be known. A document that ever had a link outside this patient is ambiguous:
+            # the operators' accesses to it are not listed (fail-closed). The patient's own reads stay (identity below).
+            any_link, any_version, any_report, any_encounter = (
+                aliased(DocumentLink), aliased(ReportVersion), aliased(Report), aliased(Encounter))
+            foreign_link = exists(
+                select(any_link.id)
+                .outerjoin(any_version, any_version.id == any_link.report_version_id)
+                .outerjoin(any_report, any_report.id == any_version.report_id)
+                .outerjoin(any_encounter, any_encounter.id == any_link.encounter_id)
                 .where(
-                    or_(
-                        DocumentLink.patient_id == patient.id,
-                        # Lotto 4 / L3-BL-C1: only attachments of a released version (FINAL/AMENDED); a draft attachment,
-                        # also of a report invalidated before release, is not disclosed. Encounter-linked documents are
-                        # never shown to the Patient, so their accesses are not listed either (BY DESIGN).
-                        and_(Report.patient_id == patient.id, ReportVersion.status.in_(RELEASED_VERSION_STATUSES)),
-                    ),
-                    DocumentLink.status == "ACTIVE",
+                    any_link.document_id == Document.id,
+                    func.coalesce(any_link.patient_id, any_report.patient_id, any_encounter.patient_id)
+                    .is_distinct_from(patient.id),
                 )
             )
+            other_link = aliased(DocumentLink)
+            staff_documents = linked_documents.where(
+                perimeter,
+                # C04.1 F37: a revoked link keeps the accesses the patient could know, unless the document is now
+                # actively linked to another target (its later accesses would concern that target).
+                or_(
+                    DocumentLink.status == "ACTIVE",
+                    ~exists(select(other_link.id).where(
+                        other_link.document_id == DocumentLink.document_id, other_link.status == "ACTIVE",
+                        other_link.id != DocumentLink.id,
+                    )),
+                ),
+                ~foreign_link,
+            )
+            own_documents = linked_documents.where(perimeter)
+            # C04.2 F49 (C041-F2-2): «Tu» is the signed-in account itself (actor_user_id), acting as PATIENT, inside one
+            # of its link windows to THIS patient (activated_at <= occurred_at < revoked_at). Never the role alone, the
+            # e-mail, the name or the current link: another account, a previous account of the same patient, a read
+            # between two windows or an event without actor is not the patient's own.
+            window = aliased(PatientAccountLink)
+            is_own = and_(
+                AuditEvent.actor_user_id == principal.user_id,
+                AuditEvent.active_role_code == "PATIENT",
+                exists(select(window.id).where(
+                    window.patient_id == patient.id,
+                    window.user_id == principal.user_id,
+                    window.activated_at.is_not(None),
+                    window.activated_at <= AuditEvent.occurred_at,
+                    or_(window.revoked_at.is_(None), AuditEvent.occurred_at < window.revoked_at),
+                )),
+            )
+            # an event without a role is ambiguous and never listed; a PATIENT-role event that is not own never is either
+            is_staff = and_(AuditEvent.active_role_code.is_not(None), AuditEvent.active_role_code != "PATIENT")
+            records = or_(
+                and_(AuditEvent.target_type == "Patient", AuditEvent.target_public_id == patient.public_id),
+                and_(AuditEvent.target_type == "Encounter", AuditEvent.target_public_id.in_(encounter_ids)),
+                and_(AuditEvent.target_type == "Report", AuditEvent.target_public_id.in_(report_ids)),
+            )
+            own_part = and_(is_own, or_(
+                records, and_(AuditEvent.target_type == "Document", AuditEvent.target_public_id.in_(own_documents))))
+            staff_part = and_(is_staff, or_(
+                records, and_(AuditEvent.target_type == "Document", AuditEvent.target_public_id.in_(staff_documents))))
+            listed = {"own": own_part, "staff": staff_part, "all": or_(own_part, staff_part)}[actor]
             # Runtime has column-level audit grants. Never load the ORM entity:
             # its private source_ip_hash/actor_session_id are intentionally denied.
             statement = select(
                 AuditEvent.occurred_at,
                 AuditEvent.event_code,
                 AuditEvent.active_role_code,
+                is_own.label("own"),
             ).where(
                 AuditEvent.event_code.in_(PATIENT_VISIBLE_ACCESS_EVENTS),
                 AuditEvent.outcome == "SUCCESS",  # review S-F2: a refused attempt is not an access to the record
-                or_(
-                    and_(AuditEvent.target_type == "Patient", AuditEvent.target_public_id == patient.public_id),
-                    and_(AuditEvent.target_type == "Encounter", AuditEvent.target_public_id.in_(encounter_ids)),
-                    and_(AuditEvent.target_type == "Report", AuditEvent.target_public_id.in_(report_ids)),
-                    and_(AuditEvent.target_type == "Document", AuditEvent.target_public_id.in_(document_ids)),
-                ),
+                listed,
             )
             total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
             rows = list(db.execute(
@@ -321,6 +405,7 @@ class PrivacyService:
                 "occurred_at": row.occurred_at.isoformat(),
                 "event_code": row.event_code,
                 "actor_role": row.active_role_code,
+                "own": bool(row.own),  # C04.2 F49: «Tu» is decided by the server, by identity
             }
             for row in rows
         ], total

@@ -4,10 +4,12 @@ import {
 } from "./components.mjs";
 import { collectAllPages, normalizePage } from "./pagination-state.mjs";
 import { icon } from "./icons.mjs";
-import { NOTIFICATIONS_CHANGED } from "./audit-notifications.mjs";
+import { NOTIFICATIONS_CHANGED, notificationTarget } from "./audit-notifications.mjs";
 import { appointmentFacts, iconFacts, patientCatalog, reportServiceLabel, reportTitle } from "./patient-pages.mjs";
 import { appointmentStatusCode, reportStatusText } from "./clinical-projections.mjs";
 import { describeSlotAlternatives, patientAppointmentError } from "./scheduling-appointments.mjs";
+import { ACCESS_LOG_FILTERS, accessCountText, accessRowView, consentRowView, PURPOSE_NOTE } from "./patient-privacy-logic.mjs";
+import { appointmentTabs, patientChangeWindow, uniquePatientSlots } from "./patient-logic.mjs";
 import { AFTER_START_RESCHEDULE_REASONS, RECTIFICATION_REASONS, administrativeTimeline, agendaTitle, bookingFailure, closureState, commandFailure, homonymMatches, isVisitDay, lastCheckInAt, patientChoiceFacts, receptionStatusCode, rectificationFailure, startedAlready, visitDayHint } from "./reception-logic.mjs";
 
 const PAGE_SIZE = 25;
@@ -92,10 +94,9 @@ export function receptionAgenda({ reception, api, store, session, signal }) {
     const full = text ? text[0].toUpperCase("it-IT") + text.slice(1) : dateInput.value;
     dateText.textContent = window.matchMedia("(max-width: 56.25rem)").matches ? compact : full;
     dateText.title = full;
-    // C03-F06: the heading and the document title follow the selected day (app.mjs reads the h1 only at mount).
+    // C03-F06: the heading follows the selected day. C04.1 F48: the tab title stays the static «Agenda · Salus».
     const title = agendaTitle(dateInput.value, todayInRome());
     mobileTitle.textContent = title.slice("Agenda".length);
-    if (node.isConnected) document.title = `${title} · Salus`;
   };
   refreshDateText();
   const compactDates = window.matchMedia("(max-width: 56.25rem)");
@@ -596,7 +597,9 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess, catalog: know
         try {
           const items = await scheduling.search({ service_public_id: row.service_public_id, location_public_id: row.location_public_id, date_from: form.elements.date.value, date_to: form.elements.date.value, practitioner_public_id: form.elements.practitioner.value || undefined });
           if (!items.length) { slots.replaceChildren(emptyState("Nessun orario disponibile", "Prova una data diversa.")); return; }
-          const alternatives = describeSlotAlternatives(items);
+          // C04 D4 (C04-F19): a patient sees one row per time; the server assigns the room (Reception keeps room choice).
+          const choices = actor === "PATIENT" ? uniquePatientSlots(items) : items;
+          const alternatives = describeSlotAlternatives(choices);
           const professionals = new Map(catalog.practitioners.map((person) => [person.public_id, `${person.first_name} ${person.last_name}`]));
           const site = catalog.locations.find((location) => location.public_id === row.location_public_id)?.name || row.location_name;
           // The reschedule contract preserves the booked price snapshot.
@@ -604,7 +607,7 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess, catalog: know
           const day = formatDate(items[0].starts_at, { dateStyle: "long", timeZone: ROME_TZ });
           const context = [day, site, `Tariffa applicata: ${price}`].filter(Boolean).join(" · ");
           const list = h("div", { className: "slot-list appointment-reschedule-results" });
-          for (const item of items) {
+          for (const item of choices) {
             const time = dateTime(item.starts_at);
             const professional = professionals.get(item.practitioner_public_id) || "Professionista disponibile";
             const option = catalog.roomLabels.get(item.room_public_id) || alternatives.get(item.slot_id);
@@ -618,7 +621,13 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess, catalog: know
               if (actor === "PATIENT") {
                 confirmationDialog({
                   title: "Conferma nuovo orario", message, confirmLabel: "Sposta appuntamento",
-                  reasonLabel: "Richiesta del paziente", onConfirm: () => change("PATIENT_REQUEST"), errorMessage: patientAppointmentError,
+                  reasonLabel: "Richiesta del paziente", errorMessage: patientAppointmentError,
+                  onConfirm: async () => {
+                    try { await change("PATIENT_REQUEST"); } catch (error) {
+                      if (error?.code === "SLOT_ALREADY_BOOKED") form.requestSubmit();
+                      throw error;
+                    }
+                  },
                 });
               } else {
                 // C03.1 F15: after the start time the server accepts only a dedicated reason from a closed list.
@@ -1105,7 +1114,7 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
   load(); return node;
 }
 export function patientAppointments({ scheduling, api }) {
-  const node = main("patient-main patient-appointments-page", "I miei appuntamenti", "Qui trovi tutti i tuoi appuntamenti, prossimi e passati.", [routeButton("/app/patient/book", "+  Prenota una visita")]);
+  const node = main("patient-main patient-appointments-page", "I miei appuntamenti", "Qui trovi tutti i tuoi appuntamenti, prossimi e passati.", [routeButton("/app/patient/book", "+ Prenota una visita")]);
   const body = h("section", { className: "patient-appointments", "aria-live": "polite" }, loadingState()); node.append(body);
   const load = async () => {
     body.replaceChildren(loadingState());
@@ -1113,27 +1122,19 @@ export function patientAppointments({ scheduling, api }) {
       const rows = await scheduling.listAll();
       let catalog = null;
       try { catalog = await patientCatalog(api); } catch { /* Catalog enrichment is optional for list readability. */ }
-      const detailed = await Promise.all(rows.map(async (row) => {
-        try { return await scheduling.load(row.public_id); } catch { return row; }
-      }));
-      const items = detailed.map((row) => ({ row, facts: appointmentFacts(row, catalog) }));
-      const upcoming = items.filter(({ row }) => row.status === "BOOKED" && new Date(row.starts_at) >= new Date()).sort((a, b) => new Date(a.row.starts_at) - new Date(b.row.starts_at));
-      const past = items.filter(({ row }) => !upcoming.some((item) => item.row.public_id === row.public_id)).sort((a, b) => new Date(b.row.starts_at) - new Date(a.row.starts_at));
+      // C04.1 F32: the list carries service/practitioner/location public ids; names come from the catalogue (no N+1)
+      // C04 D5 (C04-F15): three distinct views; past includes cancelled visits, newest first
+      const views = appointmentTabs(rows);
       const tabs = h("div", { className: "patient-segmented", role: "group", "aria-label": "Filtra appuntamenti" });
       const sections = h("div", { className: "patient-appointment-sections" });
       const render = (filter = "upcoming") => {
         tabs.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.filter === filter)));
         sections.replaceChildren();
-        // The approved CURRENT desktop mockup keeps the recent past section visible below upcoming visits.
-        const groups = filter === "past"
-          ? [["Visite passate", past]]
-          : filter === "all"
-            ? [["Prossimi appuntamenti", upcoming], ["Visite passate", past]]
-            : [["Prossimi appuntamenti", upcoming], ["Visite passate", past]];
-        for (const [title, group] of groups) {
-          const section = h("section", { className: `patient-appointment-group${title === "Visite passate" ? " patient-appointment-group--past" : ""}` }, h("h2", { text: title }));
-          if (!group.length) section.append(emptyState(title === "Visite passate" ? "Nessuna visita passata" : "Nessun prossimo appuntamento", title === "Visite passate" ? "Le visite concluse compariranno qui." : "Puoi prenotare una nuova visita.", title === "Visite passate" ? null : routeButton("/app/patient/book", "Prenota una visita")));
-          for (const { row } of group) {
+        for (const [title, group] of views.groups(filter)) {
+          const isPast = group === views.past;
+          const section = h("section", { className: `patient-appointment-group${isPast ? " patient-appointment-group--past" : ""}` }, h("h2", { text: title }));
+          if (!group.length) section.append(emptyState(isPast ? "Nessuna visita passata" : "Nessun prossimo appuntamento", isPast ? "Le visite concluse o annullate compariranno qui." : "Puoi prenotare una nuova visita.", isPast ? null : routeButton("/app/patient/book", "Prenota una visita")));
+          for (const row of group) {
             const day = new Date(row.starts_at);
             const service = catalog?.serviceById?.get(row.service_public_id);
             const practitioner = catalog?.practitionerById?.get(row.practitioner_public_id);
@@ -1146,24 +1147,23 @@ export function patientAppointments({ scheduling, api }) {
             const richFact = (iconName, primary, secondary = null) => h("span", { className: "patient-appointment-row__fact" }, icon(iconName), h("span", {}, h("strong", { text: primary }), secondary ? h("small", { text: secondary }) : null));
             section.append(h("article", { className: "card patient-appointment-row" }, tile,
               h("div", { className: "patient-appointment-row__body" },
-                h("div", { className: "patient-appointment-row__heading" }, h("div", {}, h("h3", { text: row.service_name }), service?.description ? h("p", { className: "muted", text: service.description }) : null)),
+                h("div", { className: "patient-appointment-row__heading" }, h("div", {}, h("h3", { text: row.service_name || service?.name || "Visita" }))),
                 h("div", { className: "patient-appointment-row__facts" },
-                  practitioner ? richFact("user-round", `${practitioner.first_name} ${practitioner.last_name}`, practitioner.specialty || null) : null,
-                  location ? richFact("map-pin", location.name, location.address || null) : null
+                  practitioner ? richFact("user-round", `${practitioner.first_name} ${practitioner.last_name}`) : null,
+                  location ? richFact("map-pin", location.name) : null
                 )
               ),
               h("div", { className: "patient-appointment-row__status" }, statusBadge(appointmentStatusCode(row, "patient"))),
               h("div", { className: "patient-appointment-row__actions" },
-                h("a", { className: "button button--secondary", href: `/app/patient/appointments/${row.public_id}`, "data-route": true, text: "Dettagli" }),
-                h("span", { className: "patient-more-button", "aria-hidden": "true", text: "⋮" })
+                h("a", { className: "button button--secondary", href: `/app/patient/appointments/${row.public_id}`, "data-route": true, text: "Dettagli" })
               )
             ));
           }
           sections.append(section);
         }
       };
-      // "Vedi tutti" was the previous label; CURRENT mockup uses "Tutti".
-      for (const [filter, label, count] of [["upcoming", "Prossimi", upcoming.length], ["past", "Passati", past.length], ["all", "Tutti", rows.length]]) {
+      // "Vedi tutti" was the previous label; CURRENT mockup uses "Tutti" (C04: now a distinct view, upcoming and past).
+      for (const [filter, label, count] of [["upcoming", "Prossimi", views.upcoming.length], ["past", "Passati", views.past.length], ["all", "Tutti", rows.length]]) {
         tabs.append(h("button", { className: "patient-segmented__button", type: "button", dataset: { filter }, "aria-pressed": filter === "upcoming" ? "true" : "false", onClick: () => render(filter) }, h("span", { text: `${label} (${count})` })));
       }
       body.replaceChildren(tabs, sections); render("upcoming");
@@ -1175,7 +1175,8 @@ export function patientAppointments({ scheduling, api }) {
 export function patientAppointment({ id, scheduling, api, store }) {
   const node = h("main", { className: "patient-main patient-appointment-page", id: "main-content", tabindex: "-1" });
   const body = h("section", {}, loadingState()); node.append(body);
-  const load = async () => {
+  // C04-F40: a completed reschedule/cancellation is confirmed by a focused notice above the refreshed detail.
+  const load = async (notice) => {
     try {
       const row = await scheduling.load(id);
       let catalog = null; try { catalog = await patientCatalog(api); } catch { /* Detail remains usable without catalog labels. */ }
@@ -1204,14 +1205,15 @@ export function patientAppointment({ id, scheduling, api, store }) {
         ),
         row.status === "CHECKED_IN" && row.clinical_access_invalidated ? alertBox("La registrazione di questa visita è stata invalidata dalla struttura e non costituisce documentazione clinica valida. Per informazioni contatta la struttura sanitaria.", "warning") : h("div", { className: "patient-before-visit" }, h("span", { className: "patient-before-visit__icon" }, icon("info")), h("div", {}, h("strong", { text: "Prima della visita" }), h("p", { text: "Presentati qualche minuto prima dell’orario previsto." })))
       );
-      const actions = appointmentActions(row, { actor: "PATIENT", canManage: store.hasCapability("appointment.create") });
+      // C04 D5 (C04-F20): offer only what the server accepts; inside 24 hours the reason is shown as text
+      const changeWindow = patientChangeWindow(row);
+      const actions = changeWindow.allowed ? appointmentActions(row, { actor: "PATIENT", canManage: store.hasCapability("appointment.create") }) : [];
       const controls = h("div", { className: "patient-appointment-detail__actions" });
-      const reschedule = reschedulePanel({ api, scheduling, row, actor: "PATIENT", onSuccess: load });
+      const reschedule = reschedulePanel({ api, scheduling, row, actor: "PATIENT", onSuccess: () => load("Appuntamento spostato. Il nuovo orario è indicato qui sotto.") });
+      if (changeWindow.reason) controls.append(h("p", { className: "patient-appointment-detail__note", role: "note" }, icon("info"), h("span", { text: changeWindow.reason })));
       if (actions.includes("reschedule")) controls.append(h("button", { className: "button button--secondary", type: "button", onClick: () => { reschedule.hidden = !reschedule.hidden; if (!reschedule.hidden) reschedule.querySelector("input")?.focus(); } }, icon("calendar-days"), h("span", { text: "Sposta appuntamento" })));
-      else controls.append(h("button", { className: "button button--secondary", type: "button", disabled: true, title: "Spostamento non disponibile per questo appuntamento" }, icon("calendar-days"), h("span", { text: "Sposta appuntamento" })));
-      if (actions.includes("cancel")) controls.append(h("button", { className: "button button--danger", type: "button", onClick: () => confirmationDialog({ title: "Annullare l’appuntamento?", message: "L’operazione è definitiva. Potrai effettuare una nuova prenotazione.", confirmLabel: "Annulla appuntamento", danger: true, contextRows: [["Prestazione", row.service_name], ["Data e ora", dateTime(row.starts_at)]], reasonLabel: "Richiesta del paziente", onConfirm: async () => { await scheduling.cancel("PATIENT_REQUEST"); await load(); }, errorMessage: patientAppointmentError }) }, icon("trash"), h("span", { text: "Annulla appuntamento" })));
-      else controls.append(h("button", { className: "button button--danger", type: "button", disabled: true, title: "Annullamento non disponibile per questo appuntamento" }, icon("trash"), h("span", { text: "Annulla appuntamento" })));
-      card.append(controls);
+      if (actions.includes("cancel")) controls.append(h("button", { className: "button button--danger", type: "button", onClick: () => confirmationDialog({ title: "Annullare l’appuntamento?", message: "L’operazione è definitiva. Potrai effettuare una nuova prenotazione.", confirmLabel: "Annulla appuntamento", danger: true, contextRows: [["Prestazione", row.service_name], ["Data e ora", dateTime(row.starts_at)]], reasonLabel: "Richiesta del paziente", onConfirm: async () => { await scheduling.cancel("PATIENT_REQUEST"); await load("Appuntamento annullato."); }, errorMessage: patientAppointmentError }) }, icon("trash"), h("span", { text: "Annulla appuntamento" })));
+      if (controls.childElementCount) card.append(controls);
       const help = h("aside", { className: "card patient-appointment-help" },
         h("h2", { text: "Serve aiuto?" }),
         h("div", { className: "patient-appointment-help__body" },
@@ -1220,7 +1222,9 @@ export function patientAppointment({ id, scheduling, api, store }) {
             h("p", { text: "Per informazioni sull’appuntamento usa i recapiti ufficiali forniti dal centro." })))
       );
       body.replaceChildren(header, h("div", { className: "patient-appointment-detail-layout" }, card, help), reschedule);
-    } catch (error) { body.replaceChildren(serviceError(error, load)); }
+      if (notice) { const done = alertBox(notice, "success"); done.tabIndex = -1; body.prepend(done); done.scrollIntoView?.({ block: "start" }); // modal dialog still open here
+        setTimeout(() => { if (done.isConnected) done.focus(); }, 0); }
+    } catch (error) { body.replaceChildren(...(notice ? [alertBox(notice, "success")] : []), serviceError(error, () => load(notice))); }
   };
   load(); return node;
 }
@@ -1241,15 +1245,11 @@ export function patientReports({ api }) {
           h("a", { className: "button", href: "/app/patient/home", "data-route": true }, icon("house"), h("span", { text: "Torna alla Home" }))));
         return;
       }
-      const detailById = new Map();
-      await Promise.all(rows.map(async (row) => {
-        try { detailById.set(row.public_id, (await api.getReport(row.public_id)).payload.data); } catch { /* Metadata enrichment is optional. */ }
-      }));
       const years = [...new Set(rows.map((row) => new Date(row.created_at).getFullYear()).filter(Number.isFinite))].sort((a, b) => b - a);
       const types = [...new Set(rows.map((row) => row.report_type).filter(Boolean))];
       const filters = h("form", { className: "patient-report-filters" },
         h("label", { className: "field", for: "report-year" }, "Anno", h("select", { id: "report-year", name: "year" }, h("option", { value: "", text: "Tutti" }), ...years.map((year, index) => h("option", { value: year, text: year, selected: index === 0 || undefined })) )),
-        h("label", { className: "field", for: "report-type" }, "Tipo", h("select", { id: "report-type", name: "type" }, h("option", { value: "", text: "Tutti" }), ...types.map((type) => h("option", { value: type, text: reportTitle({ report_type: type }).replace(/^Referto\s*/i, "") || type })) )),
+        h("label", { className: "field", for: "report-type" }, "Tipo", h("select", { id: "report-type", name: "type" }, h("option", { value: "", text: "Tutti" }), ...types.map((type) => h("option", { value: type, text: reportTitle({ report_type: type }) })) )),
         h("button", { className: "button button--quiet patient-report-reset", type: "reset" }, icon("rotate-ccw"), h("span", { text: "Azzera filtri" }))
       );
       const note = h("aside", { className: "patient-reports-note" }, h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("info")), h("div", {}, h("strong", { text: "I tuoi referti" }), h("p", { text: "Qui trovi i referti finalizzati del tuo account; un referto invalidato resta elencato con lo stato «Invalidato» e non è clinicamente valido." }), h("p", { text: "Per qualsiasi dubbio sui contenuti dei referti puoi rivolgerti al tuo medico o alla nostra segreteria." })));
@@ -1260,24 +1260,25 @@ export function patientReports({ api }) {
         list.replaceChildren();
         if (!visible.length) { list.append(emptyState("Nessun referto disponibile", "Modifica i filtri oppure riprova più tardi.")); return; }
         for (const row of visible) {
-          const detail = detailById.get(row.public_id);
-          const versions = detail?.versions || [];
-          const version = versions.at?.(-1) || versions[versions.length - 1];
-          const document = version?.documents?.[0];
-          const docLabel = document ? [document.mime_type?.includes("pdf") ? "PDF disponibile" : "Documento disponibile", document.size_bytes ? `Dimensione: ${Math.round(Number(document.size_bytes) / 1024)} KB` : null].filter(Boolean).join(" · ") : `Versione ${row.version}`;
+          // C04-F43: the list is built from the summary only; reading every report here filled the Patient access log
+          // with consultations never made (N+1). Version and attachments are on the detail page (C04-F17: never row.version).
+          // C04 D6 (C04-F23): the badge uses the same words as the «Stato» field
+          const badge = statusBadge(row.status); badge.textContent = reportStatusText(row.status);
           list.append(h("article", { className: "card patient-report-row" },
             h("span", { className: `patient-round-icon patient-round-icon--document patient-report-row__icon patient-report-row__icon--${String(row.report_type || "clinical").toLowerCase()}`, "aria-hidden": "true" }, icon("file-text")),
-            h("div", { className: "patient-report-row__copy" }, h("h2", { text: reportTitle(row) }), h("span", { className: "muted", text: reportServiceLabel(row) }), h("span", { className: "patient-report-row__document" }, icon("file-text"), h("span", { text: docLabel }))),
+            h("div", { className: "patient-report-row__copy" }, h("h2", { text: reportTitle(row) }), reportServiceLabel(row) ? h("span", { className: "muted", text: reportServiceLabel(row) }) : null),
             h("div", { className: "patient-report-row__meta" },
               h("span", {}, icon("calendar-days"), h("span", {}, h("small", { text: "Data referto" }), h("strong", { text: formatDate(row.created_at, { dateStyle: "long", timeZone: ROME_TZ }) }))),
               h("span", {}, icon("shield-check"), h("span", {}, h("small", { text: "Stato" }), h("strong", { text: reportStatusText(row.status) })))
             ),
-            statusBadge(row.status),
+            badge,
             h("a", { className: "button", href: `/app/patient/reports/${row.public_id}`, "data-route": true }, h("span", { text: "Apri" }), icon("external-link"))
           ));
         }
       };
-      filters.addEventListener("change", render); filters.addEventListener("reset", () => setTimeout(render));
+      // C04 D6 (C04-F16): «Azzera filtri» clears every filter (the year select defaults to the latest year at load)
+      filters.addEventListener("change", render);
+      filters.addEventListener("reset", () => setTimeout(() => { filters.elements.year.value = ""; filters.elements.type.value = ""; render(); }));
       body.replaceChildren(h("div", { className: "patient-reports-toolbar" }, filters, note), h("h2", { className: "patient-section-heading", text: "Referti disponibili" }), list); render();
     } catch (error) { body.replaceChildren(serviceError(error, load)); }
   };
@@ -1319,10 +1320,12 @@ export function patientPrivacy({ api }) {
     } catch (error) { noticeBody.replaceChildren(serviceError(error, loadNotice)); }
   }
 
-  function history({ title, scope, label, loadPage, columns, renderRow }) {
+  function history({ title, scope, label, loadPage, columns, renderRow, footnote = null, toolbar = null, countText = null }) {
     const heading = h("h2", { tabindex: "-1", text: title });
     const items = h("div", { "aria-live": "polite" }, loadingState());
-    const section = h("section", { className: "card patient-privacy-section" }, heading, h("p", { className: "muted", text: scope }), items);
+    const section = h("section", { className: "card patient-privacy-section" }, heading, h("p", { className: "muted", text: scope }),
+      toolbar ? toolbar(() => load(1)) : null, items,
+      footnote ? h("p", { className: "muted patient-privacy-footnote", text: footnote }) : null);
     let generation = 0;
     const load = async (page = 1) => {
       const current = ++generation;
@@ -1338,7 +1341,7 @@ export function patientPrivacy({ api }) {
         const controls = pagination({ page: data.page, hasNext: data.hasNext,
           onPrevious: () => go(data.page - 1), onNext: () => go(data.page + 1) });
         controls.setAttribute("aria-label", label);
-        const count = h("p", { text: data.total === 1 ? "1 registrazione consultabile" : data.total + " registrazioni consultabili" });
+        const count = h("p", { text: countText ? countText(data.total) : data.total === 1 ? "1 registrazione consultabile" : data.total + " registrazioni consultabili" });
         const table = data.items.length ? privacyTable(columns, data.items.map(renderRow)) : emptyState("Nessuna registrazione", "Lo storico è vuoto.");
         items.replaceChildren(count, controls, table);
       } catch (error) {
@@ -1353,23 +1356,44 @@ export function patientPrivacy({ api }) {
 
   const consents = history({
     title: "I miei consensi", scope: "Decisioni registrate per il tuo profilo.", label: "Paginazione consensi",
-    loadPage: api.listOwnConsents, columns: ["Data", "Finalità", "Decisione", "Stato"],
-    renderRow: (row) => [
-      formatDate(row.recorded_at, { dateStyle: "medium", timeZone: ROME_TZ }),
-      h("div", { className: "patient-privacy-purpose" }, h("strong", { text: row.purpose_label || "Informativa " + row.notice_version }),
-        row.purpose_description ? h("small", { text: row.purpose_description }) : null),
-      h("span", { className: "patient-access-result", text: row.decision === "GRANTED" ? "Acconsento" : "Non acconsento" }),
-      h("span", { className: "patient-consent-state", text: row.decision === "GRANTED" ? "Attivo" : "Non attivo" }),
-    ],
+    loadPage: api.listOwnConsents, columns: ["Data", "Finalità", "Decisione", "Stato"], footnote: PURPOSE_NOTE,
+    renderRow: (row) => {
+      // C04 D9 (C031-BL-P2): state from the API current / superseded flags, purpose as recorded (OPEN-01)
+      const view = consentRowView(row);
+      return [
+        formatDate(row.recorded_at, { dateStyle: "medium", timeZone: ROME_TZ }),
+        h("div", { className: "patient-privacy-purpose" }, h("strong", { text: view.purpose }), h("small", { text: view.notice }),
+          view.note ? h("small", { text: view.note }) : null),
+        h("span", { className: "patient-access-result", text: view.decision }),
+        h("span", { className: `patient-consent-state patient-consent-state--${view.tone}`, text: view.state }),
+      ];
+    },
   });
+  let actor = ACCESS_LOG_FILTERS[0].value;
   const accesses = history({
     title: "Accessi ai miei dati", scope: "Accessi consultabili per il tuo profilo. Identità degli operatori e dettagli tecnici restano riservati.",
-    label: "Paginazione accessi", loadPage: api.listOwnAccessLog, columns: ["Data", "Soggetto", "Finalità"],
+    label: "Paginazione accessi", loadPage: (page, size) => api.listOwnAccessLog(page, size, actor), columns: ["Data", "Chi", "Attività"],
+    countText: (total) => accessCountText(total, actor),
+    // C04.1 F49: Operatori (default) / Personali / Tutti, filtered by the server before count and paging; a change restarts from page 1
+    toolbar: (reload) => {
+      const group = h("div", { className: "patient-segmented patient-access-filter", role: "group", "aria-label": "Filtra accessi" });
+      for (const filter of ACCESS_LOG_FILTERS) {
+        group.append(h("button", { className: "patient-segmented__button", type: "button", "aria-pressed": String(filter.value === actor),
+          dataset: { filter: filter.value }, text: filter.label, onClick: () => {
+            if (filter.value === actor) return;
+            actor = filter.value;
+            group.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.filter === actor)));
+            reload();
+          } }));
+      }
+      return group;
+    },
     renderRow: (row) => {
-      const subject = row.actor_type === "DOCTOR" ? ["heart-pulse", "Medico"] : row.actor_type === "RECEPTION" ? ["building", "Reception"] : ["shield-check", "Accesso autorizzato"];
-      return [formatDate(row.occurred_at, { dateStyle: "long", timeZone: ROME_TZ }),
-        h("span", { className: "patient-access-subject" }, icon(subject[0]), h("span", { text: subject[1] })),
-        h("span", { text: row.purpose || "Consultazione dati assistenziali" })];
+      // C04 D9: role and activity come from the API actor_role / event_code; own reads are labelled, never hidden
+      const view = accessRowView(row);
+      return [formatDate(row.occurred_at, { dateStyle: "long", timeStyle: "short", timeZone: ROME_TZ }),
+        h("span", { className: "patient-access-subject" }, icon(view.icon), h("span", { text: view.subject })),
+        h("span", { text: view.activity })];
     },
   });
   node.append(backToProfile, pageHeader("Privacy", "Consulta informativa, decisioni e accessi ai tuoi dati."),
@@ -1380,9 +1404,14 @@ export function patientPrivacy({ api }) {
 
 export function notificationsPage({ api, session, signal }) {
   const isReception = session?.active_role?.role_code === "RECEPTION";
-  const node = main(isReception ? "page-main reception-page reception-notifications-page" : "page-main", "Notifiche", "Comunicazioni del tuo account.");
+  const role = session?.active_role?.role_code;
+  // C04 D7 (C04-F21): the Patient gets the same full page (search, state filter, order, pagination) in its own shell.
+  const isPatient = role === "PATIENT";
+  const node = isReception ? main("page-main reception-page reception-notifications-page", "Notifiche", "Comunicazioni del tuo account.")
+    : isPatient ? main("patient-main patient-notifications-page", "Notifiche", "Le comunicazioni sui tuoi appuntamenti e referti.")
+      : main("page-main", "Notifiche", "Comunicazioni del tuo account.");
   const body = h("section", { className: "stack", "aria-live": "polite" }, loadingState());
-  if (!isReception) {
+  if (!isReception && !isPatient) {
     const load = async (page = 1) => {
       try {
         const { payload } = await api.listNotifications({ page, page_size: PAGE_SIZE });
@@ -1461,7 +1490,7 @@ export function notificationsPage({ api, session, signal }) {
   const notificationIconFor = (row) => String(row.type || "").startsWith("APPOINTMENT_") ? "calendar-days" : String(row.type || "").startsWith("PATIENT_") ? "user-round" : String(row.type || "").startsWith("REPORT_") ? "file-text" : "info";
   const notificationToneFor = (row) => String(row.type || "").startsWith("APPOINTMENT_") ? "appointment" : String(row.type || "").startsWith("PATIENT_") ? "patient" : String(row.type || "").startsWith("REPORT_") ? "report" : "system";
   const resourceLabelFor = (row) => ({ APPOINTMENT: "Prenotazioni", PATIENT: "Pazienti", REPORT: "Referti", AGENDA: "Agenda", SYSTEM: "Sistema" }[String(row.resource_type || "").toUpperCase()] || String(row.resource_type || "").replaceAll("_", " "));
-  const routeFor = (row) => { const type = String(row.resource_type || "").toUpperCase(); if (type.includes("APPOINTMENT")) return `/app/reception/appointments/${row.resource_public_id}`; if (type.includes("PATIENT")) return `/app/reception/patients/${row.resource_public_id}`; return null; };
+  const routeFor = (row) => notificationTarget(row, role);
   const dayKey = (value) => { const d = new Date(value); const now = new Date(); const today = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(now); const yesterday = new Date(now); yesterday.setDate(yesterday.getDate()-1); const yd = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(yesterday); const key = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(d); return key === today ? "Oggi" : key === yd ? "Ieri" : formatDate(value, { dateStyle: "long", timeZone: ROME_TZ }); };
   const mutate = async (operation, targetPage, bulk = false) => {
     if (busy) return;
@@ -1472,6 +1501,7 @@ export function notificationsPage({ api, session, signal }) {
     try {
       const outcome = await operation();
       if (bulk) feedback.textContent = outcome.updated === 1 ? "1 notifica segnata come letta." : outcome.updated ? outcome.updated + " notifiche segnate come lette." : "Nessuna notifica non letta da aggiornare.";
+      else feedback.textContent = "Notifica segnata come letta.";
       document.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
     } catch {
       feedback.replaceChildren(alertBox("Impossibile confermare l’aggiornamento. Verifica lo stato e riprova.", "danger"));
@@ -1479,6 +1509,7 @@ export function notificationsPage({ api, session, signal }) {
       list.removeAttribute("inert");
       busy = false;
       await load(targetPage);
+      if (!document.activeElement || document.activeElement === document.body) results.focus();   // C04-F42: the pressed control is gone or disabled
     }
   };
   const load = async (requestedPage = 1) => {
@@ -1511,13 +1542,18 @@ export function notificationsPage({ api, session, signal }) {
         const target = routeFor(row);
         const openAction = target
           ? h("a", { className: "button button--secondary button--compact", href: target, "data-route": true, text: "Apri" })
-          : h("button", { className: "button button--secondary button--compact", type: "button", disabled: true, title: "Questa notifica non espone una destinazione apribile", text: "Apri" });
-        const moreAction = h("button", { className: "reception-kebab-button", type: "button", title: row.state === "UNREAD" ? "Segna come letta" : "Notifica già letta", "aria-label": row.state === "UNREAD" ? `Segna come letta: ${row.title}` : `Notifica letta: ${row.title}`, disabled: row.state !== "UNREAD", onClick: () => mutate(() => api.markNotificationRead(row.public_id, `"notification:${row.public_id}:${row.version}"`), page) }, h("span", { "aria-hidden": "true", text: "⋮" }));
+          : isReception ? h("button", { className: "button button--secondary button--compact", type: "button", disabled: true, title: "Questa notifica non espone una destinazione apribile", text: "Apri" })
+            : null;
+        // C04-F46: an explicit action with visible text (the three-dot glyph looked like a menu, its name did not match its label,
+        // and read rows kept a disabled control that did nothing).
+        const markRead = row.state === "UNREAD"
+          ? h("button", { className: "button button--quiet button--compact reception-notification__mark-read", type: "button", "aria-label": `Segna come letta: ${row.title}${row.created_at ? `, ${dateTime(row.created_at)}` : ""}`, onClick: () => mutate(() => api.markNotificationRead(row.public_id, `"notification:${row.public_id}:${row.version}"`), page) }, icon("check"), h("span", { text: "Segna come letta" }))
+          : null;
         const article = h("article", { className: `reception-notification${row.state === "UNREAD" ? " is-unread" : ""}` },
           h("span", { className: `reception-notification__dot${row.state === "READ" ? " is-read" : ""}` }),
           h("span", { className: `reception-notification__icon reception-notification__icon--${notificationToneFor(row)}` }, icon(notificationIconFor(row))),
           h("div", { className: "reception-notification__copy" }, h("div", { className: "reception-notification__head" }, h("strong", { text: row.title }), row.state === "UNREAD" ? h("span", { className: "badge badge--info", text: "Nuova" }) : null), h("p", { text: row.message }), h("div", { className: "reception-notification__meta" }, row.created_at ? h("time", { datetime: row.created_at, text: dateTime(row.created_at) }) : null, row.resource_type ? h("span", { text: resourceLabelFor(row) }) : null)),
-          h("div", { className: "reception-notification__actions" }, openAction, moreAction)
+          h("div", { className: "reception-notification__actions" }, openAction, markRead)
         );
         list.append(article);
       }

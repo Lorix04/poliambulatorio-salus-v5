@@ -13,7 +13,7 @@ from app.v2.identity.models import AuditEvent
 from app.v2.main import create_app
 from app.v2.shared.clock import FrozenClock
 from app.v2.shared.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, create_user, grant_portal_link
 from tests_v2.identity_support import complete_mfa_for_tests
 
 
@@ -163,7 +163,7 @@ def test_admin_user_pagination_over_one_hundred_has_no_duplicate_or_gap(
 
 
 def test_normalized_request_id_reaches_denied_audit(identity_database, runtime_settings):
-    create_user(identity_database, email="request.id.patient@example.com")
+    grant_portal_link(identity_database, create_user(identity_database, email="request.id.patient@example.com"))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(app(runtime_settings)) as client:
         assert client.post(
             "/api/v2/auth/login",

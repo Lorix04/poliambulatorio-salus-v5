@@ -18,6 +18,7 @@ from app.v2.identity.errors import (
     InvalidStateError,
     InvalidTokenError,
     MfaRequiredError,
+    PortalAccessUnavailableError,
     RateLimitedError,
     SessionExpiredError,
     SessionRevokedError,
@@ -112,6 +113,20 @@ def account_context(role_code: str) -> str:
     raise UnauthenticatedError()
 
 
+PATIENT_LINK_NOT_ACTIVE = "PATIENT_LINK_NOT_ACTIVE"
+
+
+def patient_portal_link_active(db: DbSession, user_id: int, role_code: str) -> bool:
+    """C04.1 F34 (ADR-003, IDN-INV-01): a PATIENT role is usable only with an ACTIVE PatientAccountLink of the same user.
+    Other roles are not concerned. Plain read (no lock): the transaction-time guard takes the share lock."""
+    if role_code != "PATIENT":
+        return True
+    return bool(db.execute(
+        text("SELECT EXISTS (SELECT 1 FROM patient_account_links WHERE user_id=:user_id AND status='ACTIVE')"),
+        {"user_id": user_id},
+    ).scalar())
+
+
 @event.listens_for(DbSession, "after_begin")
 def _guard_authenticated_transaction(db, transaction, connection) -> None:
     """Lock and revalidate the Session assignment for every protected transaction."""
@@ -126,6 +141,14 @@ def _guard_authenticated_transaction(db, transaction, connection) -> None:
         text("SELECT status FROM users WHERE id=:user_id FOR SHARE"),
         {"user_id": user_id},
     ).scalar_one_or_none()
+    # C04.1 F34: a PATIENT assignment needs an ACTIVE portal link at transaction time too. Lock order users -> link ->
+    # sessions, the same as the Reception revocation (link FOR UPDATE, then the sessions).
+    portal_ok = True
+    if connection.execute(text("SELECT code FROM roles WHERE id=:role_id"), {"role_id": role_id}).scalar() == "PATIENT":
+        portal_ok = connection.execute(
+            text("SELECT id FROM patient_account_links WHERE user_id=:user_id AND status='ACTIVE' FOR SHARE"),
+            {"user_id": user_id},
+        ).first() is not None
     valid = connection.execute(
         text(
             "SELECT s.idle_expires_at, s.absolute_expires_at, ur.valid_from, ur.valid_until "
@@ -158,6 +181,7 @@ def _guard_authenticated_transaction(db, transaction, connection) -> None:
     now = clock.now()
     if (
         status != "ACTIVE"
+        or not portal_ok
         or valid is None
         or now >= valid.idle_expires_at
         or now >= valid.absolute_expires_at
@@ -541,6 +565,19 @@ class IdentityService:
                             select(MfaFactor.kind).where(MfaFactor.user_id == user.id, MfaFactor.status == "ACTIVE")
                         )))
                         mfa_state = mfa_state_for(selected_role.code, bool(active_kinds))
+                        if mfa_state == "SATISFIED" and not patient_portal_link_active(
+                            db, user.id, selected_role.code
+                        ):
+                            # C04.1 F34: verified password, no ACTIVE link. Neither counted nor reset in the throttle
+                            # bucket; a second-factor account is checked when the factor completes the login instead.
+                            self.audit.append(
+                                db, event_code="LOGIN_FAILED", outcome="DENIED", actor_user_id=user.id,
+                                active_role_code=selected_role.code, target_type="User",
+                                target_public_id=user.public_id, request_id=request_id, source_ip=client_host,
+                                metadata={"reason_code": PATIENT_LINK_NOT_ACTIVE},
+                            )
+                            failure = PortalAccessUnavailableError()
+                    if failure is None:
                         if mfa_state == "SATISFIED":
                             if throttle is not None:
                                 self._summarize_window(db, throttle)  # success after an expired window
@@ -664,7 +701,12 @@ class IdentityService:
                     ),
                     None,
                 )
-                if user is None or user.status != "ACTIVE" or len(rows) != 1 or active is None:
+                portal_closed = (
+                    active is not None
+                    and identity_session.mfa_state == "SATISFIED"
+                    and not patient_portal_link_active(db, user.id, active[1].code)
+                )  # C04.1 F34: pending sessions are checked when the second factor completes the login
+                if user is None or user.status != "ACTIVE" or len(rows) != 1 or active is None or portal_closed:
                     identity_session.revoked_at = now
                     self.audit.append(
                         db,
@@ -675,7 +717,8 @@ class IdentityService:
                         target_type="Session",
                         target_public_id=identity_session.public_id,
                         metadata={
-                            "reason_code": "ACTIVE_ROLE_NO_LONGER_ELIGIBLE"
+                            "reason_code": PATIENT_LINK_NOT_ACTIVE if portal_closed
+                            else "ACTIVE_ROLE_NO_LONGER_ELIGIBLE"
                         },
                     )
                     failure = SessionRevokedError()
@@ -910,15 +953,19 @@ class IdentityService:
     ) -> None:
         validate_password(new_password)
         with db.begin():
-            reset = db.scalar(
-                select(PasswordResetToken)
+            # C04.1 review C041-F2-1: lock the account before the token (users -> token), as the password change and the
+            # recovery request do; the token is read without a lock, then locked and re-checked under the account lock.
+            found = db.execute(
+                select(PasswordResetToken.id, PasswordResetToken.user_id)
                 .where(PasswordResetToken.token_hash == digest_secret(raw_token))
-                .with_for_update()
-            )
+            ).first()
+            if found is None:
+                raise InvalidTokenError()
+            user = db.get(User, found.user_id, with_for_update=True)
+            reset = db.get(PasswordResetToken, found.id, with_for_update=True, populate_existing=True)
             now = self.clock.now()
             if reset is None or reset.status != "ISSUED" or reset.expires_at <= now:
                 raise InvalidTokenError()
-            user = db.get(User, reset.user_id, with_for_update=True)
             if user is None or user.status != "ACTIVE":
                 raise InvalidTokenError()  # ADR-042 D7: the account left ACTIVE after the token was issued
             if user.password_hash is None:

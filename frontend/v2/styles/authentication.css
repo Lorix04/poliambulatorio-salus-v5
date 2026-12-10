@@ -525,6 +525,18 @@
 .mfa-factor .button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch-target); }
 .mfa-reauth { display: grid; gap: var(--space-3); justify-items: start; }
 .mfa-reauth .button { display: inline-flex; align-items: center; gap: var(--space-2); }
+/* C04.1 F09: own password and own sessions (same card language as the factors) */
+.account-security__form { display: grid; gap: var(--space-4); max-width: 32rem; }
+.account-security__form .field { display: grid; gap: var(--space-2); }
+.account-security__form .field input { min-height: var(--touch-target); }
+.account-security__feedback:empty { display: none; }
+.account-security__card > p { margin: 0; color: var(--salus-text-secondary); }
+.account-session-list { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.account-security__sessions { display: grid; gap: var(--space-3); }  /* C04.1 QA: list, note and action not glued */
+.account-session { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-4); padding: var(--space-4); border: 1px solid var(--salus-border); border-radius: var(--radius-md); }
+.account-session__copy { display: grid; gap: var(--space-1); min-width: 0; }
+.account-session__copy span { color: var(--salus-text-secondary); font-size: var(--font-size-body-sm); overflow-wrap: anywhere; }
+.account-session .button { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch-target); }
 .admin-mfa-reset { display: grid; gap: var(--space-3); justify-items: start; margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--salus-border); }
 .admin-mfa-reset h3, .admin-mfa-reset p { margin: 0; }
 
@@ -537,5 +549,8 @@
   .mfa-qr { justify-content: center; }
   .mfa-factor { grid-template-columns: auto minmax(0, 1fr); }
   .mfa-factor .button { grid-column: 1 / -1; justify-content: center; }
+  .account-session { grid-template-columns: auto minmax(0, 1fr); }
+  .account-session > .button, .account-session > .badge { grid-column: 1 / -1; justify-self: start; }
+  .account-session > .button { justify-self: stretch; justify-content: center; }
   .account-security__card, .account-security__workspace > * { padding: var(--space-4); }
 }

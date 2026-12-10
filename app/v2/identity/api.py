@@ -290,6 +290,26 @@ def _workplace(db: DbSession, active_user_role_id: int) -> dict[str, object]:
     return {"display_name": display_name, "organization_name": organization_name, "location_name": location_name}
 
 
+def _patient_display(db: DbSession, user_public_id) -> dict[str, object]:
+    """C04 D1 (C04-F11): the Patient's own name for the header, from the ACTIVE PatientAccountLink only (display only;
+    every data read stays on the audited /patients/me). No link: both values are None."""
+    from sqlalchemy import select
+
+    from app.v2.identity.models import User
+    from app.v2.organization.models import Patient  # local: organization depends on identity
+    from app.v2.patients.models import PatientAccountLink
+
+    row = db.execute(
+        select(Patient.first_name, Patient.last_name)
+        .join(PatientAccountLink, PatientAccountLink.patient_id == Patient.id)
+        .join(User, User.id == PatientAccountLink.user_id)
+        .where(User.public_id == user_public_id, PatientAccountLink.status == "ACTIVE")
+    ).first()
+    first_name, last_name = row if row is not None else (None, None)
+    display_name = " ".join(part for part in (first_name, last_name) if part) or None
+    return {"display_name": display_name, "first_name": first_name or None}
+
+
 def session_payload(request: Request, db: DbSession, authenticated: AuthenticatedSession) -> dict[str, object]:
     state = authenticated.session.mfa_state
     if state == "SATISFIED":
@@ -299,6 +319,8 @@ def session_payload(request: Request, db: DbSession, authenticated: Authenticate
         data = _context_data(authenticated.context, capabilities)
         if authenticated.context.active_role.role_code != "PATIENT":
             data["workplace"] = _workplace(db, authenticated.session.active_user_role_id)
+        else:
+            data["patient"] = _patient_display(db, authenticated.context.user_public_id)
         return data
     methods = request.app.state.identity_service.mfa_methods_for(db, authenticated)
     return _context_data(authenticated.context, mfa_state=state, mfa_methods=offered_mfa_methods(request, methods))
@@ -327,19 +349,23 @@ def login(
     if result.mfa_state != "SATISFIED":
         return {"data": _context_data(result.context, mfa_state=result.mfa_state,
                                       mfa_methods=offered_mfa_methods(request, result.mfa_methods))}
+    return {"data": _satisfied_login_data(request, db, result.context)}
+
+
+def _satisfied_login_data(request: Request, db: DbSession, context) -> dict[str, object]:
     capabilities = request.app.state.authorization_service.capabilities_for_user_role(
-        db, result.context.active_role.user_role_public_id
+        db, context.active_role.user_role_public_id
     )
-    return {"data": _context_data(result.context, capabilities)}
+    data = _context_data(context, capabilities)
+    if context.active_role.role_code == "PATIENT":
+        data["patient"] = _patient_display(db, context.user_public_id)  # C04-F11: same shape as GET /auth/session
+    return data
 
 
 def _application_login_response(request: Request, response: Response, db: DbSession, settings: Settings,
                                 result) -> dict[str, object]:
     _set_session_cookie(response, settings, result.raw_session_token)
-    capabilities = request.app.state.authorization_service.capabilities_for_user_role(
-        db, result.context.active_role.user_role_public_id
-    )
-    return {"data": _context_data(result.context, capabilities)}
+    return {"data": _satisfied_login_data(request, db, result.context)}
 
 
 @router.post("/login/verified/options", dependencies=[Depends(enforce_pre_auth)])

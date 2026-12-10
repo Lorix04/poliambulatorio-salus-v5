@@ -55,9 +55,9 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     forRoute: (signal) => createApiClient({ fetchImpl, getCsrfToken, onUnauthorized, routeSignal: signal }),
     getCurrentPrivacyNotice: () => request("/api/v2/privacy/notices/current"),
     // C03.1 F34: Reception read of a patient's consent state and history (audited server-side).
-    getPatientConsents: (patientPublicId) => request(`/api/v2/patients/${patientPublicId}/consents`),
+    getPatientConsents: (patientPublicId, historyPage = 1, historyPageSize = 25) => request(`/api/v2/patients/${patientPublicId}/consents?history_page=${historyPage}&history_page_size=${historyPageSize}`),
     listOwnConsents: (page = 1, pageSize = 25) => request(`/api/v2/patients/me/consents?page=${page}&page_size=${pageSize}`, { unwrap: false }),
-    listOwnAccessLog: (page = 1, pageSize = 25) => request(`/api/v2/patients/me/access-log?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listOwnAccessLog: (page = 1, pageSize = 25, actor = "staff") => request(`/api/v2/patients/me/access-log?page=${page}&page_size=${pageSize}&actor=${encodeURIComponent(actor)}`, { unwrap: false }),
     listAuditEvents: (values = {}) => request(`/api/v2/audit-events?${query(values)}`, { unwrap: false }),
     exportAuditEvents: (body) => request("/api/v2/audit-exports", { method: "POST", body, authenticated: true }),
     // C03.1 SEC-C031-01: `background` marks an unattended refresh that must not extend the idle session expiry.
@@ -111,6 +111,13 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     }),
     listMfaFactors: () => request("/api/v2/auth/mfa/factors"),
     revokeMfaFactor: (factorPublicId) => request(`/api/v2/auth/mfa/factors/${encodeURIComponent(factorPublicId)}`, { method: "DELETE", authenticated: true }),
+    // C04.1 F09: own password change (rotates the session: the caller adopts the returned session) and own sessions.
+    changePassword: (currentPassword, newPassword) => request("/api/v2/auth/password/change", {
+      method: "POST", authenticated: true, body: { current_password: currentPassword, new_password: newPassword },
+    }),
+    listOwnSessions: () => request("/api/v2/auth/sessions"),
+    revokeOwnSession: (publicId) => request(`/api/v2/auth/sessions/${encodeURIComponent(publicId)}`, { method: "DELETE", authenticated: true }),
+    revokeOtherSessions: () => request("/api/v2/auth/sessions/revoke-others", { method: "POST", authenticated: true }),
     regenerateRecoveryCodes: () => request("/api/v2/auth/mfa/recovery-codes", { method: "POST", authenticated: true, body: {} }),
     verifiedLoginOptions: () => request("/api/v2/auth/login/verified/options", { method: "POST", body: {} }),
     verifiedLogin: (payload) => request("/api/v2/auth/login/verified", { method: "POST", body: payload }),
@@ -133,6 +140,9 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     listSpecialties: (page = 1, pageSize = 25) => request(`/api/v2/specialties?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listStaff: (page = 1, pageSize = 25) => request(`/api/v2/staff?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     firstAvailable: (values) => request(`/api/v2/availability/first?${query(values)}`),
+    // C04.1 F61: across the offering sites (no location); not unwrapped, the response also states the searched range
+    firstAvailableAcross: (values) => request(`/api/v2/availability/first?${query(values)}`, { unwrap: false }),
+    availabilityLocations: (servicePublicId) => request(`/api/v2/availability/locations?${query({ service_public_id: servicePublicId })}`, { unwrap: false }),
     listAppointments: (values = {}) => request(`/api/v2/appointments?${query(values)}`, { unwrap: false }),
     listReceptionAgenda: (values = {}) => request(`/api/v2/appointments/agenda?${query(values)}`, { unwrap: false }),
     getAppointment: (publicId) => request(`/api/v2/appointments/${publicId}`, { unwrap: false }),
@@ -235,6 +245,10 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
       method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
     }),
     revokePatientPortal: (publicId, reasonCode) => request(`/api/v2/patients/${publicId}/portal-link/revoke`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
+    }),
+    // C04.2 F34 / ADR-046: relink the patient's own previous portal account (202, token to the registered e-mail).
+    relinkPatientPortal: (publicId, reasonCode) => request(`/api/v2/patients/${publicId}/portal-link/relink`, {
       method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
     }),
     getOwnPatient: () => request("/api/v2/patients/me", { unwrap: false }),

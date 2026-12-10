@@ -1,5 +1,23 @@
 export const NOTIFICATIONS_CHANGED = "salus:notifications-changed";
 
+/** C04 D7 (C04-F21): route of the resource a notification is about, for the role that reads it; null when that role
+ * has no page for it (the row then offers no «Apri»). Reception keeps its C03 mapping. */
+export function notificationTarget(row, roleCode) {
+  const type = String(row?.resource_type || "").toUpperCase();
+  const id = row?.resource_public_id;
+  if (!id) return null;
+  if (roleCode === "PATIENT") {
+    if (type === "APPOINTMENT") return `/app/patient/appointments/${id}`;
+    if (type === "REPORT") return `/app/patient/reports/${id}`;
+    return null;
+  }
+  if (roleCode === "RECEPTION") {
+    if (type.includes("APPOINTMENT")) return `/app/reception/appointments/${id}`;
+    if (type.includes("PATIENT")) return `/app/reception/patients/${id}`;
+  }
+  return null;
+}
+
 export function createAuditNotificationsController({ api }) {
   return {
     listAudit: (filters = {}) => api.listAuditEvents(filters),

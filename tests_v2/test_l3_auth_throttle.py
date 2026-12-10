@@ -23,7 +23,7 @@ from app.v2.identity.security import PasswordService
 from app.v2.identity.service import IdentityService
 from app.v2.platform.config import Settings
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import AUDIT_HMAC_KEY, NOW, PASSWORD, THROTTLE_HMAC_KEY, create_user
+from tests_v2.identity_support import AUDIT_HMAC_KEY, NOW, PASSWORD, THROTTLE_HMAC_KEY, create_user, grant_portal_link
 from tests_v2.test_identity_api import ORIGIN, identity_app
 
 EMAIL = "mario.rossi@example.com"
@@ -219,7 +219,7 @@ def test_identifier_with_control_characters_gets_the_generic_401_over_http(ident
 # --- controls that must stay true ----------------------------------------------------------------------------------
 
 def test_lockout_expires_after_fifteen_minutes_and_valid_login_resets_the_bucket(identity_database) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     _arm(identity_database, _service())
     assert _attempt(identity_database, _service(NOW + timedelta(minutes=14, seconds=59)), password=PASSWORD) == "limited"
     later = _service(NOW + timedelta(minutes=15))
@@ -229,7 +229,7 @@ def test_lockout_expires_after_fifteen_minutes_and_valid_login_resets_the_bucket
 
 
 def test_success_before_threshold_resets_the_counter(identity_database) -> None:
-    create_user(identity_database)
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     service = _service()
     assert [_attempt(identity_database, service) for _ in range(4)] == ["denied"] * 4
     assert _attempt(identity_database, service, password=PASSWORD) == "ok"
@@ -237,8 +237,8 @@ def test_success_before_threshold_resets_the_counter(identity_database) -> None:
 
 
 def test_lockout_is_scoped_to_identifier_and_client_not_global(identity_database) -> None:
-    create_user(identity_database)
-    create_user(identity_database, email="anna.bianchi@example.com")
+    grant_portal_link(identity_database, create_user(identity_database))  # C04.1 F34: PATIENT needs an ACTIVE portal link
+    grant_portal_link(identity_database, create_user(identity_database, email="anna.bianchi@example.com"))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     service = _service()
     _arm(identity_database, service, host=HOST_A)
     assert _attempt(identity_database, service, password=PASSWORD, host=HOST_B) == "ok"

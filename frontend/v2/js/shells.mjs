@@ -423,9 +423,11 @@ export function patientShell({ session, store, api, signal, path, logout, conten
   const isProfile = path === "/app/patient/profile";
   const nav = h("nav", { className: "patient-nav", "aria-label": "Portale Paziente" }, h("ul", { className: "nav-list" }, ...PATIENT_NAV.map(([href, iconName, label]) => h("li", {}, h("a", { className: "nav-link", href, "data-route": true, "aria-current": patientNavIsCurrent(path, href) ? "page" : undefined }, icon(iconName), h("span", { text: label }))))));
   if (isAppointmentDetail) nav.classList.add("patient-nav--iconic");
-  const header = h("header", { className: `patient-header${isHome ? " patient-header--home" : ""}` }, patientBrand(), nav,
+  const brandNode = patientBrand();
+  const header = h("header", { className: `patient-header${isHome ? " patient-header--home" : ""}` }, brandNode, nav,
     h("div", { className: "patient-header__account" },
-      isHome && store.hasCapability("notification.read") ? notificationButton(api, { showCount: true, signal }) : null,
+      // C04.1: the bell on every Patient page (one shared unread count); «Vedi tutte» opens the full page.
+      store.hasCapability("notification.read") ? notificationButton(api, { allHref: "/app/patient/notifications", showCount: true, signal }) : null,
       accountMenu(session, logout, {
         signal, showHeaderRole: false, compactHeaderName: true, avatarOnly: isHome,
         profileHref: isHome ? "/app/patient/profile" : undefined,
@@ -437,7 +439,14 @@ export function patientShell({ session, store, api, signal, path, logout, conten
         h("span", { text: "Cura oggi, benessere domani." }))
     : shellFooter("patient");
   const contentColumn = h("div", { className: "patient-content-column" }, content, footer);
-  return h("div", { className: `app-shell patient-shell${isAppointmentDetail ? " patient-shell--appointment-detail" : ""}${isProfile ? " patient-shell--profile" : ""}` }, header, contentColumn);
+  const shellNode = h("div", { className: `app-shell patient-shell${isHome ? " patient-shell--home" : ""}${isAppointmentDetail ? " patient-shell--appointment-detail" : ""}${isProfile ? " patient-shell--profile" : ""}` }, header, contentColumn);
+  // C04.1 F65: on phones the navigation is the bottom bar, so it follows the page in the DOM (header controls, page,
+  // navigation); from 64rem it is the header's central menu again. One element, moved on breakpoint change.
+  const compactNav = window.matchMedia("(max-width: 63.99rem)");
+  const placeNav = () => { if (compactNav.matches) contentColumn.after(nav); else brandNode.after(nav); };
+  placeNav();
+  compactNav.addEventListener("change", placeNav, signal ? { signal } : {});
+  return shellNode;
 }
 
 function authStory(context, variant) {

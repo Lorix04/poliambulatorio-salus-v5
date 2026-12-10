@@ -16,5 +16,6 @@ export function createPatientPortalController({ api }) {
     },
     invite: (patientPublicId, reasonCode) => api.invitePatientPortal(patientPublicId, reasonCode),
     revoke: (patientPublicId, reasonCode) => api.revokePatientPortal(patientPublicId, reasonCode),
+    relink: (patientPublicId, reasonCode) => api.relinkPatientPortal(patientPublicId, reasonCode),
   };
 }

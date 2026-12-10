@@ -9,7 +9,7 @@ from sqlalchemy import select, update
 
 from app.v2.identity.delivery import InMemoryIdentityDelivery
 from app.v2.identity.models import AuditEvent, MfaFactor, User
-from tests_v2.identity_support import create_user
+from tests_v2.identity_support import create_user, grant_portal_link
 from tests_v2.mfa_support import StepClock, audit_count, mutation_headers, raw_login, seed_active_totp
 from tests_v2.test_identity_api import ORIGIN, identity_app, login as complete_login
 
@@ -54,7 +54,7 @@ def test_reset_is_refused_once_the_account_is_no_longer_active(identity_database
 
 def test_status_change_revokes_reset_tokens_and_audits_the_session_revocation(identity_database, runtime_settings) -> None:
     create_user(identity_database, email="sysadmin.recovery@example.com", roles=("SYSADMIN",))
-    create_user(identity_database, email="mario.rossi@example.com")
+    grant_portal_link(identity_database, create_user(identity_database, email="mario.rossi@example.com"))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     target = _public_id(identity_database, "mario.rossi@example.com")
     delivery = InMemoryIdentityDelivery()
     app = identity_app(runtime_settings, delivery=delivery)

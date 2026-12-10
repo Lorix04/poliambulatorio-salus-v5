@@ -48,6 +48,7 @@ from app.v2.identity.errors import (
     InvalidTokenError,
     MfaCodeInvalidError,
     MfaLastFactorError,
+    PortalAccessUnavailableError,
     RateLimitedError,
     ReauthenticationRequiredError,
     ResourceNotFoundError,
@@ -174,13 +175,25 @@ class MfaService:
                 return True
         return False
 
-    def _complete(self, db, *, session: Session, user: User, client_host, request_id) -> str:
+    def _complete(self, db, *, session: Session, user: User, client_host, request_id) -> str | None:
         """Pending -> SATISFIED: normal lifetimes, LOGIN_SUCCESS, password and MFA buckets reset (ADR-042 D4/D5), and a
-        new session token and CSRF token (C02.1, C02-EXT-02). Returns the new raw token for the response cookie."""
+        new session token and CSRF token (C02.1, C02-EXT-02). Returns the new raw token for the response cookie.
+
+        C04.1 F34: a PATIENT without an ACTIVE portal link gets no application session. The pending session is revoked,
+        the denial is audited and None is returned; the caller raises PORTAL_ACCESS_UNAVAILABLE after the commit, so the
+        consumed second factor (TOTP step, recovery code) stays consumed."""
         now = self.clock.now()
-        from app.v2.identity.service import session_lifetimes
+        from app.v2.identity.service import PATIENT_LINK_NOT_ACTIVE, patient_portal_link_active, session_lifetimes
 
         role = db.get(Role, select_role_id(db, session))
+        if not patient_portal_link_active(db, user.id, role.code):
+            session.revoked_at = now
+            self.audit.append(
+                db, event_code="LOGIN_FAILED", outcome="DENIED", actor_user_id=user.id, actor_session_id=session.id,
+                active_role_code=role.code, target_type="User", target_public_id=user.public_id,
+                request_id=request_id, source_ip=client_host, metadata={"reason_code": PATIENT_LINK_NOT_ACTIVE},
+            )
+            return None
         idle, absolute = session_lifetimes(role.code)
         raw_token, session.token_hash = issue_secret()
         session.csrf_token, _ = issue_secret()
@@ -224,7 +237,7 @@ class MfaService:
         """A factor change ends every other live session of the account (ADR-042 D8)."""
         sessions = db.scalars(select(Session).where(
             Session.user_id == user.id, Session.id != keep.id, Session.revoked_at.is_(None)
-        ).with_for_update()).all()
+        ).order_by(Session.id).with_for_update()).all()  # C04.1 review C041-S1: one row order for every locker
         now = self.clock.now()
         for other in sessions:
             other.revoked_at = now
@@ -482,6 +495,8 @@ class MfaService:
                     request_id=request_id, source_ip=client_host, metadata={"reason_code": "WEBAUTHN"},
                 )
                 token = self._complete(db, session=session, user=user, client_host=client_host, request_id=request_id)
+                if token is None:
+                    failure = PortalAccessUnavailableError()
         if failure is not None:
             raise failure
         assert token is not None
@@ -624,6 +639,8 @@ class MfaService:
                     request_id=request_id, source_ip=client_host, metadata={"reason_code": method},
                 )
                 token = self._complete(db, session=session, user=user, client_host=client_host, request_id=request_id)
+                if token is None:
+                    failure = PortalAccessUnavailableError()
         if failure is not None:
             raise failure
         assert token is not None

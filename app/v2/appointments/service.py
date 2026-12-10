@@ -16,6 +16,7 @@ from app.v2.appointments.models import Appointment, AppointmentHistory, Idempote
 from app.v2.authorization.service import Principal
 from app.v2.identity.audit import AuditWriter
 from app.v2.identity.errors import (
+    ReasonNotAllowedError,
     RescheduleReasonRequiredError,
     BookingWindowClosedError,
     ForbiddenError,
@@ -48,6 +49,8 @@ if TYPE_CHECKING:
 
 # C03.1 F15 (C03 missing-features alternative C): closed reasons for moving a BOOKED visit after its start time.
 AFTER_START_RESCHEDULE_REASONS = frozenset({"LATE_ARRIVAL", "PATIENT_REQUEST_AFTER_START", "ORGANIZATIONAL_DELAY"})
+# C04.1 F08: the only reason a Patient change (cancel, reschedule from the portal) may carry.
+PATIENT_CHANGE_REASONS = frozenset({"PATIENT_REQUEST"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,7 +173,7 @@ class AppointmentService:
                 )
                 if service is None or location is None:
                     raise ResourceNotFoundError()
-                if principal.location_id is not None and location.id != principal.location_id:
+                if principal.site_scope is not None and location.id != principal.site_scope:
                     raise ResourceNotFoundError()
                 requested_start = starts_at.astimezone(UTC)
                 local_day = requested_start.astimezone(ZoneInfo(timezone_name)).date()
@@ -293,6 +296,7 @@ class AppointmentService:
                     raise PreconditionFailedError()
                 if row.status != "BOOKED":
                     raise InvalidStateError()
+                self._patient_reason(principal, reason_code)
                 self._patient_change_window(principal, row)
                 if self.clock.now() >= row.starts_at and reason_code not in AFTER_START_RESCHEDULE_REASONS:
                     raise RescheduleReasonRequiredError()  # C03.1 F15: dedicated reason once the start time has passed
@@ -356,6 +360,7 @@ class AppointmentService:
                 raise PreconditionFailedError()
             if row.status != "BOOKED":
                 raise InvalidStateError()
+            self._patient_reason(principal, reason_code)
             self._patient_change_window(principal, row)
             before = self.snapshot(row)
             row.status = "CANCELLED"
@@ -449,8 +454,8 @@ class AppointmentService:
         if closure_state is not None and principal.active_role_code != "RECEPTION":
             raise ForbiddenError()  # C03.1 S6 / review S1: the closure state is a Reception-only administrative view
         statement = select(Appointment).where(Appointment.organization_id == organization_id)
-        if principal.location_id is not None:
-            statement = statement.where(Appointment.location_id == principal.location_id)
+        if principal.site_scope is not None:
+            statement = statement.where(Appointment.location_id == principal.site_scope)
         if location_public_id is not None:
             # S1: a site filter narrows the authorized scope applied above; it never widens it.
             location_id = db.scalar(select(Location.id).where(Location.public_id == location_public_id,
@@ -504,8 +509,8 @@ class AppointmentService:
         if principal.active_role_code not in {"RECEPTION", "HEALTH_MANAGER", "PATIENT"}:
             raise ForbiddenError()
         statement = select(Appointment).where(Appointment.public_id == public_id, Appointment.organization_id == organization_id)
-        if principal.location_id is not None:
-            statement = statement.where(Appointment.location_id == principal.location_id)
+        if principal.site_scope is not None:
+            statement = statement.where(Appointment.location_id == principal.site_scope)
         if principal.active_role_code == "PATIENT":
             statement = statement.join(PatientAccountLink, PatientAccountLink.patient_id == Appointment.patient_id).where(
                 PatientAccountLink.user_id == principal.user_id,
@@ -556,8 +561,8 @@ class AppointmentService:
     def _locked_appointment(self, db, principal, public_id) -> Appointment:
         organization_id = self._organization(principal)
         statement = select(Appointment).where(Appointment.public_id == public_id, Appointment.organization_id == organization_id).with_for_update()
-        if principal.location_id is not None:
-            statement = statement.where(Appointment.location_id == principal.location_id)
+        if principal.site_scope is not None:
+            statement = statement.where(Appointment.location_id == principal.site_scope)
         if principal.active_role_code == "PATIENT":
             statement = statement.join(PatientAccountLink, PatientAccountLink.patient_id == Appointment.patient_id).where(
                 PatientAccountLink.user_id == principal.user_id,
@@ -576,6 +581,12 @@ class AppointmentService:
         self.outbox.appointment_event(db, row, event_type, request_id=request_id)
         if principal.active_role_code == "PATIENT":
             self.outbox.appointment_event(db, row, event_type, request_id=request_id, recipient_scope="RECEPTION")
+
+    @staticmethod
+    def _patient_reason(principal: Principal, reason_code: str) -> None:
+        """C04.1 F08: a closed reason for a Patient change; staff reasons follow their own rules."""
+        if principal.active_role_code == "PATIENT" and reason_code not in PATIENT_CHANGE_REASONS:
+            raise ReasonNotAllowedError()
 
     def _patient_change_window(self, principal: Principal, row: Appointment) -> None:
         if principal.active_role_code == "PATIENT":

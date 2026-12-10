@@ -1,5 +1,6 @@
 """Privacy Core HTTP contracts."""
 
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -81,15 +82,23 @@ def own_consents(request: Request, page: int = Query(1, ge=1), page_size: int = 
 
 
 @router.get("/patients/{patient_public_id}/consents")
-def patient_consents(patient_public_id: UUID, request: Request, db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
-    """C03.1 F34: Reception view of a patient's consent state and history (organization scope, audited)."""
+def patient_consents(patient_public_id: UUID, request: Request, history_page: int = Query(1, ge=1, le=100_000),
+                     history_page_size: int = Query(25, ge=1, le=100), db: Session = Depends(_db),
+                     authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    """C03.1 F34: Reception view of a patient's consent state and history (organization scope, audited).
+    C04 PD-11: the history is paginated server-side; the current state always covers every record.
+    Security RR SEC-04: the page is bounded so the OFFSET can never overflow in the database."""
     principal = _principal(request, db, authenticated, "privacy.consent.collect")
     return {"data": request.app.state.privacy_service.patient_consents(db, principal, patient_public_id=patient_public_id,
+                                                                       history_page=history_page,
+                                                                       history_page_size=history_page_size,
                                                                        request_id=request.headers.get("X-Request-ID"))}
 
 
 @router.get("/patients/me/access-log")
-def own_access_log(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+def own_access_log(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), actor: Literal["staff", "own", "all"] = Query("staff"), db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    """C04.1 F49: `actor` filters before count and paging: `staff` (default) the operators' accesses, `own` the patient's
+    own reads, `all` both."""
     principal = _principal(request, db, authenticated, "privacy.read.own")
-    items, total = request.app.state.privacy_service.access_log(db, principal, page=page, page_size=page_size, request_id=request.headers.get("X-Request-ID"))
+    items, total = request.app.state.privacy_service.access_log(db, principal, page=page, page_size=page_size, actor=actor, request_id=request.headers.get("X-Request-ID"))
     return _page(request, items, page, page_size, total)

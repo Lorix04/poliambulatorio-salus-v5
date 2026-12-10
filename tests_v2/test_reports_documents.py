@@ -320,8 +320,10 @@ def test_report_api_etag_patient_visibility_and_document_headers(identity_databa
         assert "attachment" in content.headers["content-disposition"]
         with identity_database.begin() as db:
             link=db.scalar(select(PatientAccountLink).where(PatientAccountLink.user_id==user_id));link.status="REVOKED";link.revoked_at=NOW
-        assert patient.get(path).status_code==404
-        assert patient.get(f"/api/v2/documents/{doc_id}/content").status_code==404
+        # C04.1 F34 (ADR-003, IDN-INV-01): the revoked link now ends the live session itself (401), not only the data
+        # reads (previously 404). Neither the report nor its document is reachable afterwards.
+        assert patient.get(path).status_code==401
+        assert patient.get(f"/api/v2/documents/{doc_id}/content").status_code==401
 
 def test_report_draft_queue_filters_before_pagination(identity_database):
     _, doctor, service, draft = setup_report(identity_database)

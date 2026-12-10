@@ -69,8 +69,8 @@ def _principal(request: Request, db: DbSession, authenticated: AuthenticatedSess
     )
 
 
-def slot_data(slot: ComputedSlot) -> dict[str, object]:
-    return {
+def slot_data(slot: ComputedSlot, *, with_room: bool = True) -> dict[str, object]:
+    data = {
         "slot_id": slot.slot_id,
         "starts_at": slot.starts_at.isoformat(),
         "ends_at": slot.ends_at.isoformat(),
@@ -80,6 +80,9 @@ def slot_data(slot: ComputedSlot) -> dict[str, object]:
         "location_public_id": str(slot.location_public_id),
         "timezone": slot.timezone,
     }
+    if not with_room:  # C04.1 F07: the Patient books a time; the server assigns the room (no room id disclosed)
+        del data["room_public_id"]
+    return data
 
 
 @router.get("/availability")
@@ -106,20 +109,37 @@ def availability(
         timezone_name=request.app.state.settings.organization_timezone,
         limit=limit,
     )
-    return {"items": [slot_data(row) for row in rows], "count": len(rows)}
+    with_room = principal.active_role_code != "PATIENT"
+    return {"items": [slot_data(row, with_room=with_room) for row in rows], "count": len(rows)}
+
+
+@router.get("/availability/locations")
+def offering_locations(
+    request: Request,
+    service_public_id: UUID,
+    db: DbSession = Depends(_db),
+    authenticated: AuthenticatedSession = Depends(authenticated_session),
+) -> dict[str, object]:
+    """C04.1 F61: the active sites (of the caller's scope) that offer an ACTIVE service; 404 for an unknown or
+    non-ACTIVE service. Names only: no rooms, practitioners or calendars."""
+    principal = _principal(request, db, authenticated, "appointment.search")
+    rows = _service(request).offering_locations(db, principal, service_public_id)
+    return {"items": [{"public_id": str(row.public_id), "name": row.name} for row in rows]}
 
 
 @router.get("/availability/first")
 def first_available(
     request: Request,
     service_public_id: UUID,
-    location_public_id: UUID,
     date_from: date,
     date_to: date,
+    location_public_id: UUID | None = None,
     practitioner_public_id: UUID | None = None,
     db: DbSession = Depends(_db),
     authenticated: AuthenticatedSession = Depends(authenticated_session),
 ) -> dict[str, object]:
+    """The earliest slot, a proposal only (booking re-checks it). C04.1 F61: without `location_public_id` the search runs
+    across the offering sites, with `date_to - date_from` below FIRST_SEARCH_HORIZON_DAYS (else 409 INVALID_STATE)."""
     principal = _principal(request, db, authenticated, "appointment.search")
     row = _service(request).first_available(
         db,
@@ -131,7 +151,11 @@ def first_available(
         practitioner_public_id=practitioner_public_id,
         timezone_name=request.app.state.settings.organization_timezone,
     )
-    return {"data": slot_data(row) if row else None}
+    result: dict[str, object] = {"data": slot_data(row, with_room=principal.active_role_code != "PATIENT") if row else None}
+    if location_public_id is None:
+        result["search"] = {"date_from": str(date_from), "date_to": str(date_to),
+                            "horizon_days": SchedulingService.FIRST_SEARCH_HORIZON_DAYS}
+    return result
 
 
 @router.post("/admin/availability-templates", status_code=201)

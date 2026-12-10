@@ -61,6 +61,21 @@ class ReauthenticationRequiredError(IdentityError):
     status_code = 403
 
 
+class CurrentPasswordInvalidError(IdentityError):
+    """C04.1 F09: the current password supplied to the own password change is wrong (counted in a per-account budget)."""
+
+    code = "CURRENT_PASSWORD_INVALID"
+    status_code = 422
+
+
+class PortalAccessUnavailableError(IdentityError):
+    """C04.1 F34 (ADR-003, IDN-INV-01): verified credentials of a PATIENT account without an ACTIVE portal link.
+    Raised only after the password (and the second factor, when the account has one) is verified: no enumeration."""
+
+    code = "PORTAL_ACCESS_UNAVAILABLE"
+    status_code = 403
+
+
 class RateLimitedError(IdentityError):
     code = "RATE_LIMITED"
     status_code = 429
@@ -90,6 +105,12 @@ class CareLocationRequiredError(IdentityError):
 class RescheduleReasonRequiredError(IdentityError):
     """C03.1 F15: after its start time a BOOKED visit is moved only with a dedicated reason from a closed list."""
     code = "RESCHEDULE_REASON_REQUIRED"
+    status_code = 422
+
+
+class ReasonNotAllowedError(IdentityError):
+    """C04.1 F08: a Patient change carries a controlled reason only (PATIENT_REQUEST)."""
+    code = "REASON_NOT_ALLOWED"
     status_code = 422
 
 
@@ -145,6 +166,8 @@ PUBLIC_MESSAGES = {
     "SESSION_EXPIRED": "The session has expired",
     "SESSION_REVOKED": "The session is no longer active",
     "RATE_LIMITED": "Too many attempts; try again later",
+    "CURRENT_PASSWORD_INVALID": "The current password is not correct",
+    "PORTAL_ACCESS_UNAVAILABLE": "Patient portal access is not available for this account",
     "MFA_REQUIRED": "Complete the second authentication factor to continue",
     "MFA_CODE_INVALID": "The verification code is not valid",
     "MFA_LAST_FACTOR": "The last second factor of a staff account cannot be removed",
@@ -154,6 +177,7 @@ PUBLIC_MESSAGES = {
     "DOCUMENT_SOURCE_INVALIDATED": "The document belongs to an invalidated report; open it as an acknowledged historical consultation",
     "CARE_LOCATION_REQUIRED": "Select an authorized location for the care relationship",
     "RESCHEDULE_REASON_REQUIRED": "A visit already started can be moved only with a dedicated reason",
+    "REASON_NOT_ALLOWED": "The reason is not allowed for this change",
     "FORBIDDEN": "The requested operation is not allowed",
     "RESOURCE_NOT_FOUND": "The requested resource was not found",
     "PRECONDITION_REQUIRED": "A current resource version is required",

@@ -8,7 +8,7 @@ from hashlib import sha256
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
@@ -64,6 +64,10 @@ def _candidate_id(*parts: object) -> str:
 class SchedulingService:
     SLOT_STEP = timedelta(minutes=15)
     CORE_HORIZON = timedelta(days=180)
+    # C04.1 F61: the first-availability search across sites scans at most FIRST_SEARCH_HORIZON_DAYS from date_from, in
+    # windows of FIRST_SEARCH_WINDOW_DAYS: at most ceil(60/14) = 5 windows x offering sites `compute_slots(limit=1)` calls.
+    FIRST_SEARCH_HORIZON_DAYS = 60
+    FIRST_SEARCH_WINDOW_DAYS = 14
 
     def __init__(
         self,
@@ -119,7 +123,7 @@ class SchedulingService:
         organization = db.get(Organization, organization_id)
         if service is None or location is None or organization is None or organization.status != "ACTIVE":
             raise ResourceNotFoundError()
-        if principal.location_id is not None and principal.location_id != location.id:
+        if principal.site_scope is not None and principal.site_scope != location.id:
             raise ResourceNotFoundError()
 
         assignment_statement = (
@@ -315,10 +319,62 @@ class SchedulingService:
             current_date += timedelta(days=1)
         return [slots[key] for key in sorted(slots)][:limit]
 
-    def first_available(self, *args, **kwargs) -> ComputedSlot | None:
-        kwargs["limit"] = 1
-        slots = self.compute_slots(*args, **kwargs)
-        return slots[0] if slots else None
+    def offering_locations(self, db: DbSession, principal: Principal, service_public_id: UUID) -> list[Location]:
+        """C04.1 F61: the active sites of the principal's scope that actually offer an ACTIVE service: an active
+        practitioner assignment valid there, an active availability template there, a compatible active room. One query;
+        real bookability stays with `compute_slots`. A site outside a staff site scope is filtered out, never an error."""
+        organization_id = self._scope(principal)
+        service = db.scalar(select(HealthcareService).where(
+            HealthcareService.public_id == service_public_id, HealthcareService.organization_id == organization_id,
+            HealthcareService.status == "ACTIVE"))
+        if service is None:
+            raise ResourceNotFoundError()
+        assigned_template = (
+            select(AvailabilityTemplate.id)
+            .join(PractitionerService, PractitionerService.practitioner_id == AvailabilityTemplate.practitioner_id)
+            .join(Practitioner, Practitioner.id == AvailabilityTemplate.practitioner_id)
+            .join(StaffMember, StaffMember.id == Practitioner.staff_member_id)
+            .where(
+                AvailabilityTemplate.location_id == Location.id, AvailabilityTemplate.status == "ACTIVE",
+                or_(AvailabilityTemplate.healthcare_service_id.is_(None), AvailabilityTemplate.healthcare_service_id == service.id),
+                AvailabilityTemplate.valid_until >= self.clock.now().date(),
+                PractitionerService.healthcare_service_id == service.id, PractitionerService.status == "ACTIVE",
+                or_(PractitionerService.location_id.is_(None), PractitionerService.location_id == Location.id),
+                Practitioner.status == "ACTIVE", StaffMember.status == "ACTIVE", StaffMember.organization_id == organization_id,
+            )
+        )
+        room = select(Room.id).where(Room.location_id == Location.id, Room.status == "ACTIVE",
+                                     *((Room.room_type == service.required_room_type,) if service.required_room_type is not None else ()))
+        statement = select(Location).where(Location.organization_id == organization_id, Location.status == "ACTIVE",
+                                           exists(assigned_template), exists(room))
+        if principal.site_scope is not None:
+            statement = statement.where(Location.id == principal.site_scope)
+        return list(db.scalars(statement.order_by(Location.name, Location.public_id)))
+
+    def first_available(self, db: DbSession, principal: Principal, *, service_public_id: UUID,
+                        location_public_id: UUID | None, date_from: date, date_to: date,
+                        practitioner_public_id: UUID | None, timezone_name: str) -> ComputedSlot | None:
+        """The earliest slot. With a site: `compute_slots(limit=1)` there, as before. Without a site (C04.1 F61): the
+        offering sites, scanned in FIRST_SEARCH_WINDOW_DAYS windows in date order within FIRST_SEARCH_HORIZON_DAYS; the
+        first window with any slot gives the global earliest. A proposal only: the booking re-checks everything."""
+        common = {"service_public_id": service_public_id, "practitioner_public_id": practitioner_public_id,
+                  "timezone_name": timezone_name, "limit": 1}
+        if location_public_id is not None:
+            slots = self.compute_slots(db, principal, location_public_id=location_public_id, date_from=date_from,
+                                       date_to=date_to, **common)
+            return slots[0] if slots else None
+        if date_to < date_from or (date_to - date_from).days >= self.FIRST_SEARCH_HORIZON_DAYS:
+            raise InvalidStateError()
+        sites = self.offering_locations(db, principal, service_public_id)
+        window_start = date_from
+        while window_start <= date_to and sites:
+            window_end = min(window_start + timedelta(days=self.FIRST_SEARCH_WINDOW_DAYS - 1), date_to)
+            found = [slot for site in sites for slot in self.compute_slots(
+                db, principal, location_public_id=site.public_id, date_from=window_start, date_to=window_end, **common)]
+            if found:
+                return min(found, key=lambda slot: (slot.starts_at, slot.location_public_id.int, slot.practitioner_public_id.int))
+            window_start = window_end + timedelta(days=1)
+        return None
 
     def create_template(
         self,

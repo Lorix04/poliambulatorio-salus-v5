@@ -46,7 +46,7 @@ Legenda: `O` proprio, `R` Reception scope, `C` CareRelationship/worklist, `M` ge
 | propria sessione/logout, nessun cambio ruolo utente | O | O | O | O | O | O | O |
 | leggere/modificare profilo Patient | O limitato | R demografico | C demografico | C minimo | M metadata | — | — |
 | creare/archiviare Patient | — | R | — | — | — | — | — |
-| invitare portale Patient | — | R | — | — | — | — | — |
+| invitare portale Patient; ricollegare l'account precedente dello stesso paziente (ADR-046) | — | R | — | — | — | — | — |
 | invitare account staff | — | — | — | — | M staff.manage | — | M identity.user.manage |
 | gestire assegnazione corrente / revocare sessioni | — | — | — | — | — | — | M identity.user_role.manage / identity.session.manage |
 | gestire master StaffMember/Practitioner | — | — | — | — | M | A read | — |

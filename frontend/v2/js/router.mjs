@@ -14,6 +14,7 @@ export const ROUTES = Object.freeze([
   ["/app/patient/appointments/:id", "patient-appointment", "PATIENT"], ["/app/patient/book", "patient-book", "PATIENT"],
   ["/app/patient/reports", "patient-reports", "PATIENT"], ["/app/patient/reports/:id", "patient-report", "PATIENT"],
   ["/app/patient/profile", "patient-profile", "PATIENT"], ["/app/patient/privacy", "patient-privacy", "PATIENT"],
+  ["/app/patient/notifications", "notifications", "PATIENT"],
   ["/app/doctor/today", "doctor-today", "DOCTOR"], ["/app/doctor/accesses", "doctor-accesses", "DOCTOR"], ["/app/doctor/patients", "doctor-patients", "DOCTOR"], ["/app/doctor/encounters/:id", "doctor-encounter", "DOCTOR"],
   ["/app/doctor/encounters/:id/observations", "doctor-observations", "DOCTOR"], ["/app/doctor/encounters/:id/conditions", "doctor-conditions", "DOCTOR"],
   ["/app/doctor/encounters/:id/report", "doctor-encounter-report", "DOCTOR"], ["/app/doctor/reports", "doctor-reports", "DOCTOR"],
@@ -179,4 +180,27 @@ export function createRouter({ onRoute, windowRef = window }) {
     pendingLeaveDialog?.close?.(); pendingLeaveDialog = null;
     isDirty = () => false; controller?.abort(); windowRef.removeEventListener("popstate", popstate); windowRef.removeEventListener("beforeunload", beforeunload); windowRef.document.removeEventListener("click", click);
   } };
+}
+
+/** C04-F12 / C04.1 F48: a page that renders its h1 after loading data is announced when that h1 appears (once, while the
+ * route lives). The tab title no longer depends on it (static per route, route-titles.mjs). F55b/F74: when the page shows
+ * only a service error, that error's heading becomes the page h1, so every route ends up with one h1 and one announcement.
+ * Returns true while it waits (the caller then leaves the route announcement to onHeading). */
+export function followLateHeading({ root, signal, onHeading, Observer = globalThis.MutationObserver, document = globalThis.document }) {
+  if (root.querySelector("h1") || !Observer || signal?.aborted) return false;
+  const observer = new Observer(() => {
+    if (signal?.aborted) { observer.disconnect(); return; }
+    let heading = root.querySelector("h1");
+    const errorHeading = heading ? null : root.querySelector(".service-error h2");
+    if (errorHeading) {
+      heading = document.createElement("h1");
+      heading.className = errorHeading.className;
+      heading.textContent = errorHeading.textContent;
+      errorHeading.replaceWith(heading);
+    }
+    if (heading) { observer.disconnect(); onHeading(heading.textContent.trim()); }
+  });
+  observer.observe(root, { childList: true, subtree: true });
+  signal?.addEventListener("abort", () => observer.disconnect(), { once: true });
+  return true;
 }

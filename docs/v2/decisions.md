@@ -1,5 +1,11 @@
 # Registro delle decisioni
 
+## C04.2 — 2026-12-09 (chiusura Patient)
+
+[ADR-046](adr/ADR-046-patient-portal-relink.md):
+- **Ricollegamento del portale (F34).** Dopo una revoca, la Reception può ricollegare allo STESSO paziente l'account usato in precedenza, dopo aver verificato l'identità allo sportello. L'account deriva solo dallo storico dei link del paziente, mai da una corrispondenza di e-mail; deve essere attivo, PATIENT della stessa organizzazione e mai collegato ad altri pazienti, e la sua e-mail deve coincidere con quella del paziente. Il token va all'e-mail registrata; il riscatto impone una nuova password, non apre sessioni e conserva secondo fattore e codici di recupero; sessioni e token precedenti non tornano validi. Supera ADR-021 solo per questo caso.
+- **Registro accessi (F49).** «Tu» solo per gli eventi dell'account del paziente stesso (`actor_user_id`) dentro una finestra di collegamento ACTIVE; gli eventi non attribuibili con certezza non sono elencati. Il campo `own` è calcolato dal server.
+
 ## C03.1 — 2026-12-06 (completezza Reception)
 
 [ADR-044](adr/ADR-044-reception-check-in-rectification.md):

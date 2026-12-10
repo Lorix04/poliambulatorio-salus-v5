@@ -43,7 +43,8 @@
         "/app/patient/reports",
         "/app/patient/reports/:id",
         "/app/patient/profile",
-        "/app/patient/privacy"
+        "/app/patient/privacy",
+        "/app/patient/notifications"
       ],
       "representative_forbidden_route": "/administration/users",
       "sensitive_boundary": "Il Patient vede solo il proprio Patient collegato, appuntamenti/referti/documenti autorizzati e access-log privacy minimizzato; un oggetto di un altro Patient deve essere masked 404.",

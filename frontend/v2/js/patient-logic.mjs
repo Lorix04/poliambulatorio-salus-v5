@@ -1,0 +1,139 @@
+// C04: pure rules of the Patient portal pages (no DOM), covered by tests_v2/frontend_c04_patient_*.test.mjs.
+
+const ROME_TZ = "Europe/Rome";
+const hourPart = new Intl.DateTimeFormat("en-GB", { timeZone: ROME_TZ, hour: "2-digit", hourCycle: "h23" });
+
+/** C04 D1 (C031-BL-P1): time-of-day greeting in Rome time. Night hours (before 05:00) keep «Buonasera». */
+export function patientGreeting(now = Date.now(), firstName = null) {
+  const hour = Number(hourPart.format(new Date(now)));
+  const salutation = hour >= 5 && hour < 13 ? "Buongiorno" : hour >= 13 && hour < 18 ? "Buon pomeriggio" : "Buonasera";
+  const first = String(firstName || "").trim().split(/\s+/)[0];
+  return first ? `${salutation}, ${first}` : salutation;
+}
+
+const CHANGE_WINDOW_MS = 24 * 60 * 60 * 1000;
+// api-client aborts a request on navigation (AbortError) or after 15 s (AbortSignal.timeout -> TimeoutError).
+const TRANSPORT_ABORTS = new Set(["AbortError", "TimeoutError"]);
+
+/** C04 D4 (C04-F19): one row per bookable time. Slots that differ only by room are the same choice for a patient:
+ * the server assigns the first free compatible room at commit (AppointmentService._candidate with slot_id=None). */
+export function uniquePatientSlots(slots) {
+  const seen = new Set();
+  return slots.filter((slot) => {
+    const key = JSON.stringify([slot.starts_at, slot.ends_at, slot.practitioner_public_id, slot.location_public_id, slot.healthcare_service_public_id]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** C04 D4 (C04-F18): what a failed booking means for the patient. The Idempotency-Key is kept until success, so an
+ * unknown outcome (timeout, lost connection, 5xx) is retried safely: the server replays a booking already made. */
+export function patientBookingOutcome(error) {
+  if (error?.code === "SLOT_ALREADY_BOOKED") return { kind: "slot-taken", text: "Questo orario non è più disponibile: ti mostriamo le disponibilità aggiornate." };
+  if (error?.code === "IDEMPOTENCY_REQUEST_IN_PROGRESS") return { kind: "in-progress", text: "La prenotazione è ancora in elaborazione. Attendi qualche secondo e premi di nuovo «Conferma prenotazione»: non verrà duplicata." };
+  if (TRANSPORT_ABORTS.has(error?.name) || error instanceof TypeError || Number(error?.status) >= 500) {
+    return { kind: "unknown", text: "Non abbiamo ricevuto la conferma. Premi di nuovo «Conferma prenotazione»: la prenotazione non verrà duplicata." };
+  }
+  return { kind: "failed", text: "Prenotazione non riuscita. Riprova o contatta la segreteria del centro." };
+}
+
+/** C04 D5 (C04-F20): mirrors the server rule (appointments/service.py _patient_change_window): a BOOKED visit can be
+ * moved or cancelled online until 24 hours before it starts; afterwards the reason is shown as text. */
+export function patientChangeWindow(row, now = Date.now()) {
+  if (row?.status !== "BOOKED") return { allowed: false, reason: null };
+  if (new Date(now).valueOf() <= new Date(row.starts_at).valueOf() - CHANGE_WINDOW_MS) return { allowed: true, reason: null };
+  return { allowed: false, reason: "Mancano meno di 24 ore alla visita: per spostarla o annullarla contatta la segreteria del centro." };
+}
+
+/** C04 D5 (C04-F15): upcoming = BOOKED visits not yet started (soonest first); past = every other visit, newest first. */
+export function appointmentTabs(rows, now = Date.now()) {
+  const instant = new Date(now).valueOf();
+  const time = (row) => new Date(row.starts_at).valueOf();
+  const upcoming = rows.filter((row) => row.status === "BOOKED" && time(row) >= instant).sort((a, b) => time(a) - time(b));
+  const past = rows.filter((row) => !upcoming.includes(row)).sort((a, b) => time(b) - time(a));
+  const UPCOMING = ["Prossimi appuntamenti", upcoming];
+  const PAST = ["Visite passate e annullate", past];
+  return {
+    upcoming,
+    past,
+    groups: (filter) => (filter === "past" ? [PAST] : filter === "all" ? [UPCOMING, PAST] : [UPCOMING]),
+  };
+}
+
+// C04 D8 (C04-F36): same rules as PATCH /patients/me (app/v2/patients/api.py OwnProfileUpdate).
+const PROFILE_EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const PROFILE_PHONE = /^\+?[0-9 ()./-]+$/;
+const profileValue = (value) => String(value ?? "").trim() || null;
+
+/** Field messages for the Patient contacts form ({} when valid). */
+export function profileFieldErrors(values) {
+  const errors = {};
+  const email = profileValue(values?.email);
+  if (!email) errors.email = "Inserisci l’e-mail: serve per l’accesso al portale.";
+  else if (!PROFILE_EMAIL.test(email)) errors.email = "L’e-mail non è valida: usa il formato nome@dominio.it.";
+  const phone = profileValue(values?.phone);
+  if (phone && (!PROFILE_PHONE.test(phone) || !/[0-9]/.test(phone))) errors.phone = "Il telefono può contenere solo cifre, spazi e i simboli + ( ) - . /";
+  return errors;
+}
+
+/** Names of the contact fields that really change, with the server normalization (trim, blank = not provided). */
+export function profileChanges(row, values) {
+  return ["email", "phone", "address"].filter((name) => profileValue(values?.[name]) !== profileValue(row?.[name]));
+}
+
+/** Text for a failed contacts save (412/409 are handled as stale data by the page). */
+export function profileSaveFailure(error) {
+  if (TRANSPORT_ABORTS.has(error?.name) || error instanceof TypeError) return "Salvataggio non riuscito. Verifica la connessione e riprova.";
+  if (Number(error?.status) === 422) return "Salvataggio non riuscito. Controlla i dati inseriti e riprova.";
+  if ([403, 404].includes(Number(error?.status))) return "Il profilo non è modificabile dal portale. Contatta la segreteria del centro.";
+  return "Salvataggio non riuscito. Riprova tra qualche istante.";
+}
+
+/** C04-F41: attachment size for the Patient (a small file reads 1 KB, never 0 KB). */
+export function formatFileSize(value) {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes <= 0) return null;
+  const kilobytes = Math.max(1, Math.round(bytes / 1024));
+  // review R10: from 1024 rounded KB on, the size is given in MB (never «1024 KB»)
+  if (kilobytes >= 1024) return `${new Intl.NumberFormat("it-IT", { maximumFractionDigits: 1 }).format(bytes / 1_048_576)} MB`;
+  return `${kilobytes} KB`;
+}
+
+/** C04 D6 (C04-F14): text for a failed document open/download (GET /documents/{id}/content). */
+export function documentErrorText(error) {
+  if (TRANSPORT_ABORTS.has(error?.name)) return "Il documento non è stato scaricato in tempo. Controlla la connessione e riprova.";
+  if (error?.code === "DOCUMENT_SOURCE_INVALIDATED" || Number(error?.status) === 409) return "Il documento non è più consultabile perché il referto è stato invalidato.";
+  if (Number(error?.status) === 404) return "Il documento non è più disponibile.";
+  if (Number(error?.status) === 403) return "Il documento non è consultabile con il tuo profilo.";
+  return "Non è stato possibile aprire il documento. Riprova tra qualche istante.";
+}
+
+/** C04.1 F61: the first-availability search range, `days` calendar days from `today` (ISO, Rome) inclusive. */
+export function firstSearchRange(today, days) {
+  const end = new Date(`${today}T12:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + days - 1);
+  return { date_from: today, date_to: end.toISOString().slice(0, 10) };
+}
+
+const whenFormat = new Intl.DateTimeFormat("it-IT", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: ROME_TZ });
+const amountFormat = new Intl.NumberFormat("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** C04.1 F61: the summary of a proposed first slot (site, practitioner, time, tariff) from the catalogue the page
+ * already loaded. A proposal only: the time is confirmed by the normal booking. */
+export function firstAvailabilityView(slot, catalog) {
+  const service = catalog?.serviceById?.get(slot.healthcare_service_public_id);
+  const location = catalog?.locationById?.get(slot.location_public_id);
+  const practitioner = catalog?.practitionerById?.get(slot.practitioner_public_id);
+  const amount = service?.price_amount;
+  const tariff = amount === null || amount === undefined ? "Non indicata"
+    : service.price_currency && service.price_currency !== "EUR" ? `${amountFormat.format(Number(amount))} ${service.price_currency}` : `€ ${amountFormat.format(Number(amount))}`;
+  const when = whenFormat.format(new Date(slot.starts_at));
+  return {
+    service: service?.name || "Prestazione selezionata",
+    site: location?.name || "Sede non indicata",
+    practitioner: practitioner ? `Dr. ${practitioner.first_name} ${practitioner.last_name}` : "Professionista disponibile",
+    when: when.charAt(0).toLocaleUpperCase("it-IT") + when.slice(1),
+    tariff,
+  };
+}

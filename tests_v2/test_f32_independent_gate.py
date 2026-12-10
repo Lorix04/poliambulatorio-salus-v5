@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.v2.identity.models import Session, User, UserRole
 from app.v2.organization.models import Organization
-from tests_v2.identity_support import NOW
+from tests_v2.identity_support import NOW, grant_portal_link
 from tests_v2.test_f32_projections import application, login, ORIGIN
 from tests_v2.test_organization import organization_fixture, scoped_user
 
@@ -99,7 +99,7 @@ def test_http_report_document_idor_and_nurse_assignment(identity_database, runti
         nurse_public = db.scalar(select(StaffMember.public_id).where(StaffMember.user_id == nurse.user_id))
     for role in ("RECEPTION", "AUDITOR", "SYSADMIN", "HEALTH_MANAGER", "DOCTOR", "NURSE"):
         scoped_user(identity_database, email=f"outsider.{role.lower()}@example.com", role=role, organization_id=fixture.organization_id)
-    create_user(identity_database, email="outsider.patient@example.com", roles=("PATIENT",))
+    grant_portal_link(identity_database, create_user(identity_database, email="outsider.patient@example.com", roles=("PATIENT",)))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     app = application(runtime_settings.model_copy(update={"document_storage_root": tmp_path}), service.clock)
     with TestClient(app) as client:
         session = login(client, "doctor.encounter@example.com")

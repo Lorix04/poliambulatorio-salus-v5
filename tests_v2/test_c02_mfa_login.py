@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.v2.identity.models import AuditEvent, AuthThrottle, MfaFactor, Session as IdentitySession, User
-from tests_v2.identity_support import NOW, PASSWORD, create_user
+from tests_v2.identity_support import NOW, PASSWORD, create_user, grant_portal_link
 from tests_v2.test_identity_api import ORIGIN, identity_app
 
 
@@ -59,7 +59,7 @@ def test_staff_without_factor_gets_an_enrollment_session_not_an_application_sess
 
 
 def test_patient_without_factor_gets_a_full_session(identity_database, runtime_settings) -> None:
-    create_user(identity_database, email="mario.rossi@example.com", roles=("PATIENT",))
+    grant_portal_link(identity_database, create_user(identity_database, email="mario.rossi@example.com", roles=("PATIENT",)))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(identity_app(runtime_settings)) as client:
         data = login(client, "mario.rossi@example.com").json()["data"]
         assert data["mfa_state"] == "SATISFIED" and data["capabilities"]

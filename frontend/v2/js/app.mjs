@@ -4,7 +4,8 @@ import { accountActionPage, loginPage } from "./auth-pages.mjs";
 import { createIdentityController } from "./identity-controller.mjs";
 import { createPatientPortalController } from "./patient-portal.mjs";
 import { createReceptionController } from "./reception.mjs";
-import { createRouter, isPendingMfa, landingPath } from "./router.mjs";
+import { createRouter, followLateHeading, isPendingMfa, landingPath } from "./router.mjs";
+import { routeTitle } from "./route-titles.mjs";
 import { sessionNotice } from "./auth-errors.mjs";
 import { accountSecurityPage, mfaChallengePage, mfaSetupPage, verifiedLoginPage } from "./mfa-pages.mjs";
 import { createSchedulingController } from "./scheduling-appointments.mjs";
@@ -81,7 +82,7 @@ function renderContent(route, session, routeApi, signal, setLeaveGuard) {
   const shared = { api: routeApi, store, session, identity, signal, setLeaveGuard,
     reception: createReceptionController({ api: routeApi }),
     portal: createPatientPortalController({ api: routeApi }),
-    scheduling: createSchedulingController({ api: routeApi }),
+    scheduling: createSchedulingController({ api: routeApi, assignRoom: session?.active_role?.role_code === "PATIENT" }),
     navigate: (...args) => { if (!signal.aborted) return router.navigate(...args); } };
   switch (route.name) {
     case "reception-today": return receptionToday(shared);
@@ -139,6 +140,7 @@ async function handleRoute(route, { signal, focus, setLeaveGuard }) {
   closeOverlays();
   const routeApi = api.forRoute(signal);
   const routeIdentity = createIdentityController({ api: routeApi, store });
+  let waitingHeading = false;
   const session = store.snapshot().session;
   if (!route) { await router.navigate(session ? landingPath(session) : "/staff/login", { replace: true }); return; }
   // C02 / ADR-042 D4: a password-only (pending) session reaches nothing but its second-factor step.
@@ -162,7 +164,9 @@ async function handleRoute(route, { signal, focus, setLeaveGuard }) {
     if (!roleCanOpen(route, session)) { await router.navigate(landingPath(session), { replace: true }); return; }
     let shell;
     { const content = renderContent(route, session, routeApi, signal, setLeaveGuard); const remaining = new Date(session.idle_expires_at).valueOf() - Date.now(); if (remaining > 0 && remaining <= 300000) content.prepend(alertBox("La sessione sta per scadere. Salva il lavoro e accedi di nuovo quando richiesto.", "warning")); shell = patientArea ? patientShell({ session, store, api: routeApi, signal, path: location.pathname, logout, content }) : route.role === "STAFF_ANY" ? content : staffShell({ session, store, api: routeApi, signal, path: location.pathname, logout, content }); }
-    root.replaceChildren(shell); document.title = `${root.querySelector("h1")?.textContent || "Salus"} · Salus`;
+    // C04.1 F48: static, data-free tab title per route; the visible h1 and the announcement stay separate
+    root.replaceChildren(shell); document.title = `${routeTitle(route)} · Salus`;
+    waitingHeading = followLateHeading({ root, signal, onHeading: announceRoute });
     const idleRemaining = new Date(session.idle_expires_at).getTime() - Date.now();
     if (Number.isFinite(idleRemaining) && idleRemaining > 0) {
       const warn = () => { if (!signal.aborted && !document.querySelector(".state-dialog--session[open]")) sessionExpiringDialog({ api, store, onLogout: logout }); };
@@ -171,7 +175,8 @@ async function handleRoute(route, { signal, focus, setLeaveGuard }) {
     }
   }
   document.querySelector("#assigned-role").textContent = session?.active_role?.role_display_name || "";
-  announceRoute(root.querySelector("h1")?.textContent || document.title.replace(/ · Salus$/, ""));
+  // review R5a: a page whose h1 arrives later is announced once, by followLateHeading, not first as «Salus»
+  if (!waitingHeading) announceRoute(root.querySelector("h1")?.textContent || document.title.replace(/ · Salus$/, ""));
   if (focus) requestAnimationFrame(() => { if (!signal.aborted) root.querySelector("#main-content")?.focus({ preventScroll: true }); });
 }
 

@@ -4,18 +4,24 @@
 const NETWORK = "Servizio non raggiungibile. Controlla la connessione e riprova tra poco.";
 const SERVER = "Il servizio non è disponibile in questo momento. Riprova tra poco.";
 
+// C04.1 F34: shown only after the server verified the credentials (403 PORTAL_ACCESS_UNAVAILABLE, never for a wrong password).
+const PORTAL = "Accesso al portale non disponibile. Il tuo account non è attualmente abilitato al portale paziente. Contatta la struttura per ricevere assistenza.";
+
 const BY_OPERATION = Object.freeze({
   login: {
+    PORTAL_ACCESS_UNAVAILABLE: PORTAL,
     UNAUTHENTICATED: "Credenziali non valide o accesso non consentito per questa area.",
     RATE_LIMITED: "Troppi tentativi. Attendi qualche minuto prima di riprovare oppure usa l’accesso con verifica rafforzata.",
   },
   verified: {
+    PORTAL_ACCESS_UNAVAILABLE: PORTAL,
     UNAUTHENTICATED: "Verifica non riuscita. Controlla e-mail, password e secondo fattore.",
     RATE_LIMITED: "Troppi tentativi con il codice. Attendi 15 minuti oppure, se ne hai una, usa una passkey.",
     INVALID_OR_EXPIRED_TOKEN: "La richiesta di verifica è scaduta. Riprova con la passkey.",
     INVALID_STATE_TRANSITION: "La verifica con passkey non è disponibile su questo indirizzo.",
   },
   mfa: {
+    PORTAL_ACCESS_UNAVAILABLE: PORTAL,
     MFA_CODE_INVALID: "Codice non valido. Controlla il codice e riprova.",
     RATE_LIMITED: "Troppi tentativi con il secondo fattore. Per sicurezza accedi di nuovo tra 15 minuti.",
     INVALID_OR_EXPIRED_TOKEN: "La richiesta è scaduta. Riprova.",
@@ -32,7 +38,8 @@ const BY_OPERATION = Object.freeze({
   activate: {
     INVALID_OR_EXPIRED_TOKEN: "Il codice di attivazione non è valido o è scaduto. Chiedi un nuovo invito al tuo centro Salus.",
     VALIDATION_ERROR: "La password non rispetta i requisiti: usa almeno 15 caratteri.",
-    INVALID_STATE_TRANSITION: "L’account non può essere attivato con questo codice.",
+    // ADR-046: the same 409 answers a relink redeemed with the previous password and a link no longer relinkable.
+    INVALID_STATE_TRANSITION: "Non è stato possibile completare l’attivazione. Se stai ritrovando un account già usato, scegli una password diversa da quella precedente; altrimenti chiedi un nuovo invito al tuo centro Salus.",
   },
   reset: {
     INVALID_OR_EXPIRED_TOKEN: "Il codice non è valido o è scaduto. Richiedi un nuovo recupero password.",

@@ -14,6 +14,7 @@ from app.v2.identity.security import PasswordService, digest_secret, issue_secre
 from app.v2.identity.service import IdentityService
 from app.v2.shared.clock import FrozenClock
 from tests_v2.identity_support import (
+    grant_portal_link,
     AUDIT_HMAC_KEY,
     NOW,
     PASSWORD,
@@ -118,6 +119,7 @@ def test_unavailable_delivery_fails_closed_without_account_lookup_effect(identit
 
 def test_reset_is_single_use_and_revokes_all_sessions(identity_database) -> None:
     user_id = create_user(identity_database)
+    grant_portal_link(identity_database, user_id)  # C04.1 F34: PATIENT needs an ACTIVE portal link
     identity = service()
     with identity_database() as db:
         login_result = identity.login(

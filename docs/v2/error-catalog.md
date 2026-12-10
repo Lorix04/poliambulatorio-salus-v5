@@ -34,7 +34,7 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `FORBIDDEN` | 403 | capability nota negata o azione vietata su record già visibile | `required_capability` solo se non rivela risorsa |
 | `RESOURCE_NOT_FOUND` | 404 | direct-object Patient/Encounter/Report/Document assente o invisibile | `resource_type`; non distinguere denied |
 | `VALIDATION_ERROR` | 422 | input semanticamente/formalmente invalido | `fields[] {name, reason}` |
-| `INVALID_STATE_TRANSITION` | 409 | transizione fuori FSM | `resource_state`, `requested_action` se visibili |
+| `INVALID_STATE_TRANSITION` | 409 | transizione fuori FSM. C04.2 (ADR-046): anche ricollegamento non applicabile (nessun account precedente, link vivo, account non ricollegabile, invito di prima attivazione in sospeso) e riscatto di un ricollegamento con la password precedente o su un link non più ricollegabile (il riscatto non distingue i due casi); revoca che trova un account attivato dopo la sua lettura iniziale (nessuna modifica, ripetere) | `resource_state`, `requested_action` se visibili |
 | `SLOT_ALREADY_BOOKED` | 409 | exclusion/rivalidazione fallita | `retryable:true`, search link opzionale |
 | `IDEMPOTENCY_CONFLICT` | 409 | stessa key, fingerprint diverso | nessun hash/payload |
 | `IDEMPOTENCY_REQUEST_IN_PROGRESS` | 409 | stesso command ancora in corso | `retry_after_seconds`; header Retry-After |
@@ -56,10 +56,13 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `QUALIFICATION_NOT_VALID` | 409 | practitioner/service/credential non valida | public service/practitioner solo a staff autorizzato |
 | `BOOKING_WINDOW_CLOSED` | 409 | cancel/reschedule patient <24h | `cutoff_at` aware |
 | `RESCHEDULE_REASON_REQUIRED` | 422 | C03.1 F15: spostamento di una visita `BOOKED` dopo l'orario di inizio senza motivo dedicato (`LATE_ARRIVAL`, `PATIENT_REQUEST_AFTER_START`, `ORGANIZATIONAL_DELAY`) | nessuno; ripetere con un motivo dedicato |
+| `REASON_NOT_ALLOWED` | 422 | C04.1 F08: annullamento o spostamento dal Portale Paziente con un `reason_code` diverso da `PATIENT_REQUEST` | nessuno; il Portale invia sempre `PATIENT_REQUEST` |
 | `DOCUMENT_NOT_AVAILABLE` | 409 | `PENDING_UPLOAD`/`QUARANTINED`/`ARCHIVED` | stato solo se autorizzato |
 | `DOCUMENT_SOURCE_INVALIDATED` | 409 | apertura ordinaria di un allegato il cui referto, o dal Lotto 4 l'Encounter collegato direttamente, è `ENTERED_IN_ERROR` (ADR-038 §4, ADR-041 §3); si ripete solo come consultazione storica con `?acknowledge_invalidated=true` | nessuno; mai al Patient (che riceve 404) |
 | `PAYLOAD_TOO_LARGE` | 413 | upload >10MiB | `max_bytes` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | MIME/estensione/content non ammessi | `allowed_types` |
+| `CURRENT_PASSWORD_INVALID` | 422 | C04.1 F09: password attuale errata nel cambio password del proprio account; contata nel budget per account (5 in 15 minuti, poi `RATE_LIMITED` e fine della sessione) | nessuno |
+| `PORTAL_ACCESS_UNAVAILABLE` | 403 | C04.1 F34 (ADR-003, IDN-INV-01): account PATIENT con credenziali (e secondo fattore, se presente) verificate ma senza `PatientAccountLink` ACTIVE; nessuna sessione applicativa. Mai prima della verifica della password (una password errata resta `UNAUTHENTICATED`); il bucket del throttle non viene né incrementato né azzerato. Una sessione già aperta il cui collegamento non è più ACTIVE riceve invece `SESSION_REVOKED` (motivo di audit `PATIENT_LINK_NOT_ACTIVE`) | nessuno |
 | `RATE_LIMITED` | 429 | soglia sicurezza (throttle login ADR-039; anche dal limite nginx sul login, stesso corpo JSON) | `retry_after_seconds`, Retry-After (oggi non emessi: `details` vuoto) |
 | `NOT_READY` | 503 | una capability installata richiesta dalla readiness non è disponibile | soli booleani `configuration`, `postgresql`, `alembic`; nessuna eccezione/DSN |
 | `DEPENDENCY_UNAVAILABLE` | 503 | DB/storage/worker essential unavailable | `retryable`, request ID; niente endpoint interno |

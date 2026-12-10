@@ -16,6 +16,8 @@ export function patientAppointmentError(error) {
   if (error?.code === "BOOKING_WINDOW_CLOSED") {
     return "Puoi modificare l’appuntamento fino a 24 ore prima della visita. Per assistenza contatta la segreteria.";
   }
+  // C04 D4: the panel behind the dialog is refreshed when the chosen time is taken meanwhile.
+  if (error?.code === "SLOT_ALREADY_BOOKED") return "Questo orario non è più disponibile: ti mostriamo le disponibilità aggiornate.";
 }
 
 export function describeSlotAlternatives(slots) {
@@ -34,7 +36,9 @@ export function describeSlotAlternatives(slots) {
   return descriptions;
 }
 
-export function createSchedulingController({ api }) {
+// C04 D4 (C04-F19): assignRoom omits slot_id, so the server assigns the first free compatible room at commit
+// (AppointmentService._candidate with slot_id=None). app.mjs enables it for the PATIENT role only.
+export function createSchedulingController({ api, assignRoom = false }) {
   let selectedSlot = null;
   let selectedAppointment = null;
   let bookingKey = null;
@@ -69,8 +73,8 @@ export function createSchedulingController({ api }) {
         location_public_id: selectedSlot.location_public_id,
         practitioner_public_id: selectedSlot.practitioner_public_id,
         starts_at: selectedSlot.starts_at,
-        slot_id: selectedSlot.slot_id,
       };
+      if (!assignRoom) body.slot_id = selectedSlot.slot_id;
       if (patientPublicId) body.patient_public_id = patientPublicId;
       const fingerprint = JSON.stringify(body);
       if (fingerprint !== bookingBody) { bookingKey = null; bookingBody = fingerprint; }
@@ -130,12 +134,13 @@ export function createSchedulingController({ api }) {
     async reschedule(reasonCode) {
       if (!selectedAppointment?.etag) throw new Error("Carica prima la visita corrente.");
       if (!selectedSlot) throw new Error("Seleziona prima il nuovo slot.");
-      const result = await api.rescheduleAppointment(selectedAppointment.public_id, {
+      const body = {
         starts_at: selectedSlot.starts_at,
         practitioner_public_id: selectedSlot.practitioner_public_id,
-        slot_id: selectedSlot.slot_id,
         reason_code: reasonCode,
-      }, selectedAppointment.etag);
+      };
+      if (!assignRoom) body.slot_id = selectedSlot.slot_id;
+      const result = await api.rescheduleAppointment(selectedAppointment.public_id, body, selectedAppointment.etag);
       selectedAppointment = { ...result.payload.data, etag: result.headers.get("ETag") };
       return selectedAppointment;
     },

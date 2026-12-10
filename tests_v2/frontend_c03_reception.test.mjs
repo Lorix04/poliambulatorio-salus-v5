@@ -164,7 +164,7 @@ test("appointment command failures say what changed and what to do", () => {
 test("C03-F22: portal card states follow portal_access and the server rules for invite and revoke", () => {
   assert.deepEqual(portalAccessView(undefined), null);
   assert.deepEqual(portalAccessView({ status: "NONE", invitation_expires_at: null }),
-    { label: "Nessun accesso al portale", tone: "", detail: null, canInvite: true, canRevoke: false, revokeLabel: null, inviteBlocked: null });
+    { label: "Nessun accesso al portale", tone: "", detail: null, canInvite: true, canRevoke: false, revokeLabel: null, inviteBlocked: null, canRelink: false, relinkLabel: null });
   const invited = portalAccessView({ status: "INVITED", invitation_expires_at: "2026-09-03T05:30:00Z" });
   assert.equal(invited.label, "Invito inviato"); assert.match(invited.detail, /Scade il 3 settembre 2026/);
   assert.equal(invited.canInvite, true); assert.equal(invited.canRevoke, true); assert.equal(invited.revokeLabel, "Ritira invito");
@@ -214,7 +214,8 @@ test("C03-F05/F06: agenda rows and title use the visit-day rule and the selected
   assert.equal(table.includes("10 min di ritardo"), false);
   const agenda = functionBody(workflow, "receptionAgenda", "fullReceptionName");
   assert.match(agenda, /agendaTitle\(/);
-  assert.match(agenda, /document\.title = /);
+  // C04.1 F48 (approved: "update the tests that require the dynamic title"): the tab title is the static route title
+  assert.doesNotMatch(agenda, /document\.title = /);
   assert.equal(agenda.includes("in attesa"), false, "the late count is not a waiting count");
 });
 

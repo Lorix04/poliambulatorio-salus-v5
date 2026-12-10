@@ -28,7 +28,7 @@ export const h = (tag, attributes = {}, ...children) => {
 };
 export const brand = () => h("a", { className: "brand", href: "/", "data-route": true, "aria-label": "Salus" }, h("img", { className: "brand__mark", src: "/assets/brand/salus-mark.svg", alt: "", width: "38", height: "38" }), h("span", { className: "brand__word", text: "Salus" }));
 export function initials(value = "") { return value.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "S"; }
-export function displayName(session) { return session?.principal?.display_name || session?.principal?.name || session?.principal?.email || "Account Salus"; }
+export function displayName(session) { return session?.patient?.display_name || session?.principal?.display_name || session?.principal?.name || session?.principal?.email || "Account Salus"; }
 export function formatDate(value, options = { dateStyle: "medium" }) { if (!value) return "Non disponibile"; const date = new Date(value); return Number.isNaN(date.valueOf()) ? String(value) : new Intl.DateTimeFormat("it-IT", options).format(date); }
 export function statusBadge(code) { const [label, tone] = STATUS[code] || [String(code || "Non disponibile").replaceAll("_", " "), ""]; return h("span", { className: `badge${tone ? ` badge--${tone}` : ""}`, dataset: { status: code || "" }, text: label }); }
 export function loadingState(label = "Caricamento…") { return h("div", { role: "status", "aria-busy": "true" }, h("p", { text: label }), h("div", { className: "skeleton skeleton--row", "aria-hidden": "true" }), h("div", { className: "skeleton skeleton--row", "aria-hidden": "true" })); }
@@ -181,10 +181,10 @@ export function confirmationDialog({ title, message, confirmLabel = "Conferma", 
   dialog.lastChild.append(cancel, confirm); mountDialog(dialog); cancel.focus(); return dialog;
 }
 
-export function staleDataAlert(onReview) {
+export function staleDataAlert(onReview, title = "Questa scheda è stata modificata da un altro utente.") {
   return h("div", { className: "stale-data-alert", role: "alert" },
     h("span", { className: "stale-data-alert__icon", "aria-hidden": "true" }, icon("file-text")),
-    h("strong", { text: "Questa scheda è stata modificata da un altro utente." }),
+    h("strong", { text: title }),
     h("p", { text: "I dati visualizzati potrebbero non essere aggiornati. Rivedi le informazioni prima di salvare nuovamente." }),
     h("button", { type: "button", className: "button button--secondary", text: "Rivedi dati", onClick: onReview }));
 }

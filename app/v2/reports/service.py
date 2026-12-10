@@ -133,6 +133,8 @@ class ReportService:
             from app.v2.clinical.models import Encounter
             encounter = db.get(Encounter, row.encounter_id)
             result["encounter_public_id"] = str(encounter.public_id)
+            if principal.active_role_code == "PATIENT":
+                self._patient_context(db, row, encounter, result)
             if principal.active_role_code == "PATIENT" and row.status == "ENTERED_IN_ERROR":
                 result["invalidated"] = True
             else:
@@ -178,7 +180,34 @@ class ReportService:
                 query = query.where(Report.status == status)
             total = db.scalar(select(func.count()).select_from(query.subquery()))
             rows = list(db.scalars(query.order_by(Report.created_at.desc(), Report.public_id).offset((page-1)*page_size).limit(page_size)))
-            return [{**self.summary(row), "encounter_public_id": str(db.get(Encounter, row.encounter_id).public_id)} for row in rows], total
+            items = [{**self.summary(row), "encounter_public_id": str(db.get(Encounter, row.encounter_id).public_id)} for row in rows]
+            if principal.active_role_code == "PATIENT" and rows:
+                # C04.1 F60: the booked service's name, one lookup for the page (encounter -> appointment -> service)
+                from app.v2.appointments.models import Appointment
+                from app.v2.organization.models import HealthcareService
+                names = dict(db.execute(select(Encounter.id, HealthcareService.name)
+                                        .join(Appointment, Appointment.id == Encounter.appointment_id)
+                                        .join(HealthcareService, HealthcareService.id == Appointment.healthcare_service_id)
+                                        .where(Encounter.id.in_({row.encounter_id for row in rows}))).all())
+                for item, row in zip(items, rows):
+                    if names.get(row.encounter_id):
+                        item["service_name"] = names[row.encounter_id]
+            return items, total
+
+    @staticmethod
+    def _patient_context(db, row, encounter, result):
+        """C04.1 F60 + F49, PATIENT branch only: the booked service's name (encounter -> appointment -> service) and the
+        patient's own name and date of birth, read in the report transaction (covered by its REPORT_READ audit), so the
+        report page needs no second identity read. `service_name` is omitted when the service cannot be resolved."""
+        from app.v2.appointments.models import Appointment
+        from app.v2.organization.models import HealthcareService, Patient
+        service_name = db.scalar(select(HealthcareService.name).join(
+            Appointment, Appointment.healthcare_service_id == HealthcareService.id).where(Appointment.id == encounter.appointment_id))
+        if service_name:
+            result["service_name"] = service_name
+        patient = db.get(Patient, row.patient_id)
+        result["patient"] = {"first_name": patient.first_name, "last_name": patient.last_name,
+                             "date_of_birth": patient.date_of_birth.isoformat()}
 
     @staticmethod
     def summary(row):

@@ -248,10 +248,23 @@ export function consentView(data) {
   });
   const history = (data?.history || []).map(entry);
   const total = Number(data?.history_total ?? history.length);
+  // C04 PD-11: the history is a server page (history_page / history_page_size); the current state covers every record
+  const page = Number(data?.history_page ?? 1);
+  const size = Number(data?.history_page_size ?? (history.length || 1));
+  const first = (page - 1) * size + 1;
+  const last = first + history.length - 1;
+  const paged = total > history.length || page > 1;
   return {
     current: (data?.current || []).map(entry),
     history,
-    historyNote: total > history.length ? `Sono mostrate le ${history.length} registrazioni più recenti di ${total}.` : null,
+    total,
+    page,
+    hasPrevious: page > 1,
+    hasNext: last < total,
+    // page 1 holds the newest records, so it keeps the C03.1 wording; later pages name their range
+    historyNote: !paged || !history.length ? null
+      : page === 1 ? `Sono mostrate le ${history.length} registrazioni più recenti di ${total}.`
+        : first === last ? `Registrazione ${first} di ${total}` : `Registrazioni ${first}–${last} di ${total}`,
   };
 }
 
@@ -262,14 +275,37 @@ export function portalAccessView(portal, patient = null) {
   const inviteBlocked = !patient ? null
     : patient.status !== "ACTIVE" ? "Il paziente non è attivo: l’invito al portale non è disponibile."
       : !patient.email ? "Per inviare l’invito serve un indirizzo e-mail: aggiungilo nei contatti del paziente." : null;
-  const view = (label, tone, detail, canInvite, revokeLabel) => ({ label, tone, detail, canInvite: canInvite && !inviteBlocked, canRevoke: Boolean(revokeLabel), revokeLabel, inviteBlocked: canInvite ? inviteBlocked : null });
+  // C04.2 F34 / ADR-046: when the server says the relink applies, it replaces the first-time invitation (which could not
+  // activate: the e-mail already belongs to the previous account). The server re-checks every condition.
+  const relink = portal.status !== "ACTIVE" && portal.relink_available === true;
+  const invitationPending = portal.status === "INVITED" || portal.status === "INVITATION_EXPIRED";
+  const pendingRelink = invitationPending && (portal.relink_pending === true || relink);
+  // C04.3 R1: a relink is pending but the previous account can no longer be relinked. The server refuses both resends
+  // (409), so only the withdrawal is offered; the reason is not named (it may concern the account, not this patient).
+  const relinkBlocked = pendingRelink && !relink;
+  const view = (label, tone, detail, canAct, revokeLabel) => ({
+    label, tone, detail, canInvite: canAct && !pendingRelink && !relink && !inviteBlocked, canRevoke: Boolean(revokeLabel), revokeLabel,
+    inviteBlocked: canAct && !relinkBlocked ? inviteBlocked : null, canRelink: canAct && relink && !inviteBlocked,
+    relinkLabel: canAct && relink ? (pendingRelink ? "Reinvia ricollegamento" : "Ricollega account precedente") : null,
+    ...(relinkBlocked ? { relinkBlocked: true } : {}), // only in the new state: the other card states keep their shape
+  });
+  if (relinkBlocked) return view("Ricollegamento non più possibile", "warning", RELINK_BLOCKED, true, "Ritira invito");
   switch (portal.status) {
     case "INVITED": return view("Invito inviato", "info", portal.invitation_expires_at ? `Scade il ${longDay.format(new Date(portal.invitation_expires_at))}` : null, true, "Ritira invito");
-    case "INVITATION_EXPIRED": return view("Invito scaduto", "warning", "Invia un nuovo invito per attivare l’accesso.", true, "Ritira invito");
+    case "INVITATION_EXPIRED": return view("Invito scaduto", "warning", pendingRelink ? "Reinvia il ricollegamento per riattivare l’accesso." : "Invia un nuovo invito per attivare l’accesso.", true, "Ritira invito");
     case "ACTIVE": return view("Accesso attivo", "success", null, false, "Revoca accesso");
-    case "REVOKED": return view("Accesso revocato", "danger", "Puoi inviare un nuovo invito se il paziente lo richiede.", true, null);
+    case "REVOKED": return view("Accesso revocato", "danger", relink ? "Dopo aver verificato l’identità del paziente puoi ricollegare l’account usato in precedenza." : "Puoi inviare un nuovo invito se il paziente lo richiede.", true, null);
     default: return view("Nessun accesso al portale", "", null, true, null);
   }
+}
+
+const RELINK_BLOCKED = "Non è più possibile ricollegare l’account precedente: il link inviato non può essere usato. Ritira l’invito; se il paziente vuole accedere al portale, verifica i suoi dati prima di procedere.";
+
+/** C04.3 R1: message of a 409 on invite / relink, chosen on the state reloaded after the refusal (`view` = portalAccessView
+ * of the fresh portal_access): a relink that can no longer be completed is named as such; otherwise the action's message. */
+export function portalConflictNotice(action, view) {
+  if (view?.relinkBlocked) return `${RELINK_BLOCKED} La scheda è stata aggiornata.`; // the notice title names the action
+  return portalFailure({ status: 409 }, action);
 }
 
 /** Portal command failure, by action: the invite and revoke endpoints use 404 and 409 for different reasons. */
@@ -278,7 +314,10 @@ export function portalFailure(error, action) {
   if (status === 401 || status === 403) return "Non hai l’autorizzazione per questa operazione. Accedi di nuovo o contatta l’amministratore.";
   if (action === "invite" && status === 409) return "Invito non inviato: il paziente ha già un accesso attivo oppure non ha un indirizzo e-mail. La scheda è stata aggiornata.";
   if (action === "invite" && status === 404) return "Invito non inviato: il paziente non è più attivo o non è disponibile. La scheda è stata aggiornata.";
+  if (action === "relink" && status === 409) return "Ricollegamento non disponibile: l’account precedente non può più essere ricollegato oppure il collegamento è cambiato. La scheda è stata aggiornata.";
+  if (action === "relink" && status === 404) return "Ricollegamento non riuscito: il paziente non è più attivo o non è disponibile. La scheda è stata aggiornata.";
   if (action === "revoke" && status === 404) return "Non c’è più un invito o un accesso da revocare: la scheda è stata aggiornata da un’altra operazione.";
+  if (action === "revoke" && status === 409) return "Revoca non eseguita: lo stato dell’accesso è appena cambiato (ad esempio l’invito è stato attivato). La scheda è stata aggiornata: verifica e riprova.";
   return "Operazione non completata. Verifica la connessione e riprova.";
 }
 

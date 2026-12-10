@@ -174,7 +174,8 @@ def generate_demo_dataset(settings: Settings, session_factory, *, seed: int,
                 db.add(user); db.flush()
                 db.add(UserRole(public_id=_uuid4(seed, f"user-role-{code}"), user_id=user.id,
                                 role_id=roles[code].id, active=True, organization_id=org.id,
-                                location_id=location.id))
+                                # a PATIENT is organization-wide, never site-bound (migration 0015, C04-F06)
+                                location_id=None if code == "PATIENT" else location.id))
                 users[code] = user
 
             patients = [Patient(public_id=_uuid4(seed, f"patient-{i}"), organization_id=org.id,

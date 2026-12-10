@@ -42,6 +42,8 @@ IDENTITY_AUDIT_CODES = frozenset(
         "INVITATION_USED",
         "PASSWORD_RESET_REQUESTED",
         "PASSWORD_RESET_COMPLETED",
+        "PASSWORD_CHANGED",  # C04.1 F09: own password change (no secret in metadata)
+        "PASSWORD_CHANGE_FAILED",  # C04.1 F09: wrong current password, counted in the per-account budget
         "ACCESS_DENIED",
         "USER_ROLE_ASSIGNED",
         "USER_ROLE_REASSIGNED",
@@ -75,6 +77,8 @@ IDENTITY_AUDIT_CODES = frozenset(
         "PATIENT_ACCOUNT_LINK_CREATED",
         "PATIENT_ACCOUNT_LINK_ACTIVATED",
         "PATIENT_ACCOUNT_LINK_REVOKED",
+        "PATIENT_ACCOUNT_LINK_RELINK_ISSUED",  # C04.2 F34 / ADR-046: Reception asks to relink the previous account
+        "PATIENT_ACCOUNT_LINK_RELINKED",  # C04.2 F34 / ADR-046: the patient redeemed the relink token
         "CARE_RELATIONSHIP_CREATED",
         "CARE_RELATIONSHIP_REVOKED",
         "DOSSIER_READ",

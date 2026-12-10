@@ -14,7 +14,7 @@ from app.v2.identity.models import AuditEvent, Permission, Role, RolePermission,
 from app.v2.main import create_app
 from app.v2.organization.models import Organization
 from app.v2.shared.clock import FrozenClock
-from tests_v2.identity_support import NOW, PASSWORD, complete_mfa_for_tests, create_user
+from tests_v2.identity_support import NOW, PASSWORD, complete_mfa_for_tests, create_user, grant_portal_link
 
 
 ORIGIN = {"Origin": "http://testserver"}
@@ -115,7 +115,7 @@ def test_session_capabilities_use_only_current_assignment(
 def test_default_deny_is_audited_and_does_not_expose_admin_data(
     identity_database, runtime_settings,
 ) -> None:
-    create_user(identity_database, email="patient@example.com", roles=("PATIENT",))
+    grant_portal_link(identity_database, create_user(identity_database, email="patient@example.com", roles=("PATIENT",)))  # C04.1 F34: PATIENT needs an ACTIVE portal link
     with TestClient(app(runtime_settings)) as client:
         assert login(client, "patient@example.com").status_code == 200
         denied = client.get("/api/v2/admin/users")

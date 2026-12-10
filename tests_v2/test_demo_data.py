@@ -95,3 +95,19 @@ def test_reference_time_must_be_aware(identity_database, owner_settings, tmp_pat
     with pytest.raises(DemoDataError, match="timezone-aware"):
         generate_demo_dataset(owner_settings, identity_database, seed=1,
                               reference_time=datetime(2026, 9, 14), storage_root=tmp_path / "docs")
+
+
+def test_demo_patient_role_is_organization_wide_and_staff_roles_stay_site_bound(identity_database, owner_settings, tmp_path):
+    """C04-F06 (C031-BL-E6-N2): migration 0015 treats a site-bound PATIENT role as an anomaly."""
+    from app.v2.identity.models import Role, UserRole
+    generate_demo_dataset(owner_settings, identity_database, seed=20260914,
+                          reference_time=REFERENCE, storage_root=tmp_path / "documents")
+    with identity_database() as db:
+        rows = db.execute(select(Role.code, UserRole.organization_id, UserRole.location_id)
+                          .join(Role, Role.id == UserRole.role_id)).all()
+    by_code = {code: (organization_id, location_id) for code, organization_id, location_id in rows}
+    assert by_code["PATIENT"][0] is not None and by_code["PATIENT"][1] is None
+    assert all(location_id is not None for code, (_org, location_id) in by_code.items() if code != "PATIENT")
+    # C04.2 review L06 item 6: the dict above keeps one row per role; every PATIENT row must hold, not only the last one
+    patient_rows = [(organization_id, location_id) for code, organization_id, location_id in rows if code == "PATIENT"]
+    assert patient_rows and all(org is not None and location is None for org, location in patient_rows)

@@ -96,7 +96,7 @@ class CareRelationshipService:
 
     def revoke_for_appointment(self, db: DbSession, appointment_id: int, principal: Principal, reason: str) -> None:
         now = self.clock.now()
-        rows = list(db.scalars(select(CareRelationship).where(CareRelationship.appointment_id == appointment_id, CareRelationship.status == "ACTIVE").with_for_update()))
+        rows = list(db.scalars(select(CareRelationship).where(CareRelationship.appointment_id == appointment_id, CareRelationship.status == "ACTIVE").order_by(CareRelationship.id).with_for_update()))
         for row in rows:
             row.status = "REVOKED"; row.revoked_at = now; row.revoked_by = principal.user_id
             row.reason_code = reason; row.version += 1; row.updated_at = now
@@ -124,7 +124,7 @@ class CareRelationshipService:
         now = self.clock.now()
         rows = list(db.scalars(select(CareRelationship).where(
             CareRelationship.encounter_id == encounter_id, CareRelationship.source == "ENCOUNTER",
-            CareRelationship.status == "ACTIVE").with_for_update()))
+            CareRelationship.status == "ACTIVE").order_by(CareRelationship.id).with_for_update()))
         for row in rows:
             row.status = "REVOKED"; row.revoked_at = now; row.revoked_by = principal.user_id
             row.reason_code = "CHECK_IN_RECTIFIED"; row.version += 1; row.updated_at = now

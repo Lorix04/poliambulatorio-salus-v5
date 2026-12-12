@@ -1,0 +1,203 @@
+"""C05.2-final EXT-C051-01 / EXT-C052-02 (ADR-049): server-issued operation tokens and server-side reconciliation.
+
+One token = the identity of ONE logical clinical operation, issued BEFORE the mutation and bound to the caller (user,
+organization), the operation name and its target. The secret key (``op_`` + 256 random bits, base64url) is returned once
+and sent as Idempotency-Key; the database keeps only its SHA-256 digest. ``operation_id`` (public_id) is the handle used to
+read the outcome, cancel an unused token or acknowledge a settled one. The token alone grants nothing: every execution and
+every status read re-checks the caller's authorization (session, active role, permission, care relationship and scope);
+the token, its status and its listing carry no clinical content.
+
+Status (read-only, computed): NOT_EXECUTED (issued, usable, no write holds it) / IN_PROGRESS (a write holds the row lock) /
+COMPLETED (consumed; result reference only while the target is still visible to the caller) / NOT_RECONCILABLE (consumed,
+target no longer visible) / EXPIRED (unused past usable_until: can never execute) / CANCELLED (can never execute).
+A refused write (4xx) rolls back with the token, which stays NOT_EXECUTED: nothing was written (the live response carries
+the refusal; the server does not persist failed attempts).
+
+Scope of this phase: DOCTOR only, the seven protected Doctor creates. Nurse and Reception reuse the same contract later
+(C06/C07) by adding their role and operations to OPERATIONS; no permission code is added (each operation keeps its own).
+"""
+from __future__ import annotations
+
+import secrets
+from datetime import timedelta
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DbSession
+
+from app.v2.appointments.models import OperationToken
+from app.v2.clinical.models import Encounter
+from app.v2.identity.api import _db, authenticated_mutation, authenticated_session
+from app.v2.identity.errors import ForbiddenError, InvalidStateError, ReasonNotAllowedError, ResourceNotFoundError
+from app.v2.identity.service import AuthenticatedSession
+from app.v2.shared.idempotency import TOKEN_PREFIX, key_digest
+from app.v2.shared.pagination import page_response
+
+USABLE = timedelta(hours=12)      # an unused token is refused afterwards (the client limit is the server limit)
+RETENTION = timedelta(days=30)    # owner purge after this (C08); a purged op_ key is OPERATION_UNKNOWN, never a write
+ISSUING_ROLES = frozenset({"DOCTOR"})
+# operation -> (permission required to issue, target types). The same names as the idempotency operations of the APIs.
+OPERATIONS: dict[str, tuple[str, frozenset[str]]] = {
+    "clinical.observation.create": ("observation.create", frozenset({"Encounter"})),
+    "clinical.allergy.create": ("observation.create", frozenset({"Encounter"})),
+    "clinical.medication.create": ("observation.create", frozenset({"Encounter"})),
+    "clinical.problem.create": ("observation.create", frozenset({"Encounter"})),
+    "clinical.participant.assign": ("encounter.manage", frozenset({"Encounter"})),
+    "report.create": ("report.manage", frozenset({"Encounter"})),
+    "document.upload": ("document.upload", frozenset({"Encounter", "ReportVersion"})),
+}
+READ_PERMISSIONS = frozenset(permission for permission, _targets in OPERATIONS.values())
+
+OperationName = Literal["clinical.observation.create", "clinical.allergy.create", "clinical.medication.create", "clinical.problem.create",
+                        "clinical.participant.assign", "report.create", "document.upload"]
+
+
+class IssueInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # RV22 OT-04: no mass assignment of state, user or key
+    operation: OperationName
+    target_type: Literal["Encounter", "ReportVersion"]
+    target_public_id: UUID
+
+
+class OperationTokenService:
+    def __init__(self, clock, encounters, documents) -> None:
+        self.clock, self.encounters, self.documents = clock, encounters, documents
+
+    def issue(self, db: DbSession, principal, *, operation: str, target_type: str, target_public_id: UUID) -> tuple[OperationToken, str]:
+        if principal.active_role_code not in ISSUING_ROLES:
+            raise ForbiddenError()
+        permission, targets = OPERATIONS[operation]
+        if target_type not in targets:
+            raise ReasonNotAllowedError()
+        if not principal.has(permission):
+            raise ForbiddenError()
+        key = TOKEN_PREFIX + secrets.token_urlsafe(32)
+        now = self.clock.now()
+        with db.begin():
+            # No visibility check of the target here (no existence oracle): the binding is checked at execution, where
+            # the normal authorization runs, and the result is shown only while the target is visible (status reads).
+            token = OperationToken(user_id=principal.user_id, organization_id=principal.organization_id, operation=operation,
+                                   target_type=target_type, target_public_id=target_public_id, key_digest=key_digest(key), status="ISSUED",
+                                   created_at=now, usable_until=now + USABLE, retain_until=now + RETENTION)
+            db.add(token); db.flush()
+        return token, key
+
+    def _own(self, db, principal, operation_id, *, lock=False):
+        statement = select(OperationToken).where(OperationToken.public_id == operation_id, OperationToken.user_id == principal.user_id,
+                                                 OperationToken.organization_id == principal.organization_id)
+        token = db.scalar(statement.with_for_update() if lock else statement)
+        if token is None:
+            raise ResourceNotFoundError()
+        return token
+
+    def _target_visible(self, db, principal, token) -> bool:
+        try:
+            if token.target_type == "ReportVersion":
+                self.documents.target(db, principal, "ReportVersion", token.target_public_id, "CLINICAL", upload=False)
+                return True
+            return db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.public_id == token.target_public_id)
+                             .with_only_columns(Encounter.id)) is not None
+        except ResourceNotFoundError:
+            return False
+
+    def _status(self, db, principal, token) -> dict[str, object]:
+        out: dict[str, object] = {"operation_id": str(token.public_id), "operation": token.operation, "target_type": token.target_type,
+                                  "target_public_id": str(token.target_public_id), "created_at": token.created_at.isoformat(),
+                                  "usable_until": token.usable_until.isoformat()}
+        if token.status == "CANCELLED":
+            out["status"] = "CANCELLED"
+        elif token.status == "CONSUMED":
+            if self._target_visible(db, principal, token):
+                out.update(status="COMPLETED", result_resource_type=token.result_resource_type, result_public_id=str(token.result_public_id))
+            else:
+                out["status"] = "NOT_RECONCILABLE"
+        else:
+            # A write holding the token row (FOR UPDATE until its commit) makes it IN_PROGRESS; KEY SHARE + SKIP LOCKED never
+            # waits and never writes.
+            free = db.scalar(select(OperationToken.id).where(OperationToken.id == token.id).with_for_update(key_share=True, skip_locked=True))
+            if free is None:
+                out["status"] = "IN_PROGRESS"
+            else:
+                current = db.scalar(select(OperationToken.status).where(OperationToken.id == token.id).execution_options(populate_existing=True))
+                out["status"] = "EXPIRED" if current == "ISSUED" and self.clock.now() >= token.usable_until else (
+                    "NOT_EXECUTED" if current == "ISSUED" else "IN_PROGRESS")
+        return out
+
+    def status(self, db, principal, operation_id: UUID) -> dict[str, object]:
+        with db.begin():
+            return self._status(db, principal, self._own(db, principal, operation_id))
+
+    def pending(self, db, principal, target_public_id: UUID) -> list[dict[str, object]]:
+        """This caller's unsettled operations on one target (not cancelled, not acknowledged, still retained)."""
+        with db.begin():
+            rows = db.scalars(select(OperationToken).where(
+                OperationToken.user_id == principal.user_id, OperationToken.organization_id == principal.organization_id,
+                OperationToken.target_public_id == target_public_id, OperationToken.status != "CANCELLED",
+                OperationToken.acknowledged_at.is_(None), OperationToken.retain_until > self.clock.now(),
+            ).order_by(OperationToken.created_at, OperationToken.id)).all()
+            return [self._status(db, principal, row) for row in rows]
+
+    def cancel(self, db, principal, operation_id: UUID) -> dict[str, object]:
+        with db.begin():
+            token = self._own(db, principal, operation_id, lock=True)  # waits for an in-flight write holding the row
+            if token.status != "ISSUED":
+                raise InvalidStateError()
+            token.status, token.cancelled_at = "CANCELLED", self.clock.now()
+            db.flush()
+            return self._status(db, principal, token)
+
+    def acknowledge(self, db, principal, operation_id: UUID) -> dict[str, object]:
+        with db.begin():
+            token = self._own(db, principal, operation_id, lock=True)
+            if token.status == "ISSUED" and self.clock.now() < token.usable_until:
+                raise InvalidStateError()  # still executable: cancel it instead of hiding it
+            if token.acknowledged_at is None:
+                token.acknowledged_at = self.clock.now()
+                db.flush()
+            return self._status(db, principal, token)
+
+
+router = APIRouter(prefix="/api/v2/operations", tags=["Operation tokens V2"])
+
+
+def _principal(request: Request, db: DbSession, authenticated: AuthenticatedSession):
+    return request.app.state.authorization_service.require_any(db, authenticated, READ_PERMISSIONS, request_id=request.headers.get("X-Request-ID"))
+
+
+@router.post("", status_code=201)
+def issue(payload: IssueInput, request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    principal = _principal(request, db, authenticated)
+    service = request.app.state.operation_token_service
+    token, key = service.issue(db, principal, operation=payload.operation, target_type=payload.target_type, target_public_id=payload.target_public_id)
+    return {"data": {"operation_id": str(token.public_id), "key": key, "operation": token.operation, "target_type": token.target_type,
+                     "target_public_id": str(token.target_public_id), "status": "NOT_EXECUTED", "created_at": token.created_at.isoformat(),
+                     "usable_until": token.usable_until.isoformat()}}
+
+
+@router.get("")
+def pending(request: Request, target_public_id: UUID = Query(...), db: DbSession = Depends(_db),
+            authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _principal(request, db, authenticated)
+    items = request.app.state.operation_token_service.pending(db, principal, target_public_id)
+    return page_response(request, items, page=1, page_size=max(len(items), 1), total=len(items))
+
+
+@router.get("/{operation_id}")
+def status(operation_id: UUID, request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    principal = _principal(request, db, authenticated)
+    return {"data": request.app.state.operation_token_service.status(db, principal, operation_id)}
+
+
+@router.post("/{operation_id}/cancel")
+def cancel(operation_id: UUID, request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    principal = _principal(request, db, authenticated)
+    return {"data": request.app.state.operation_token_service.cancel(db, principal, operation_id)}
+
+
+@router.post("/{operation_id}/acknowledge")
+def acknowledge(operation_id: UUID, request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    principal = _principal(request, db, authenticated)
+    return {"data": request.app.state.operation_token_service.acknowledge(db, principal, operation_id)}

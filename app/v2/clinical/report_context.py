@@ -39,6 +39,12 @@ class ClinicalReportContext:
             )
             if "dossier.read" not in capabilities or (write and practitioner != row.responsible_practitioner_id):
                 raise ResourceNotFoundError()
+            # C05 SEC-F1 (care-relationship-policy.md, user decision D-C05-02): a report or document write needs a valid
+            # relationship bound to THIS encounter (ACTIVE_CARE, or FOLLOW_UP inside its window). Another relationship
+            # with the patient (e.g. LONGITUDINAL, or a later visit) keeps continuity reads but never reopens writes.
+            if write and db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.id == row.id)
+                                   .with_only_columns(Encounter.id)) is None:
+                raise ResourceNotFoundError()
         elif principal.active_role_code == "NURSE" and not write:
             staff_id = self.encounters._staff_id(db, principal)
             if row.status not in {"PLANNED", "IN_PROGRESS"}:

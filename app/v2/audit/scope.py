@@ -8,7 +8,7 @@ from sqlalchemy import and_, false, or_, select
 
 from app.v2.appointments.models import Appointment
 from app.v2.clinical.models import Encounter
-from app.v2.clinical.models import CareRelationship, Observation
+from app.v2.clinical.models import Allergy, CareRelationship, MedicationStatement, Observation, Problem
 from app.v2.clinical.care_relationships import relationship_scope
 from app.v2.documents.models import Document
 from app.v2.identity.models import AuditEvent
@@ -46,6 +46,13 @@ def auditor_scope(principal):
     if location is not None:
         observations = observations.where(Encounter.location_id == location)
     target('Observation', observations)
+    # C05.2 C052-AUD-01: allergies, problems and medications are owned like Observation, through their immutable origin
+    # encounter; an assertion without an origin encounter (patient level) cannot prove a site and is organization-wide only.
+    for model in (Allergy, Problem, MedicationStatement):
+        owned = select(model.public_id).join(Encounter, Encounter.id == model.encounter_id).where(Encounter.organization_id == organization)
+        if location is not None:
+            owned = owned.where(Encounter.location_id == location)
+        target(model.__name__, owned)
     target('CareRelationship', select(CareRelationship.public_id).where(relationship_scope(organization, location)))
     locations = select(Location.public_id).where(Location.organization_id == organization)
     rooms = select(Room.public_id).join(Location, Location.id == Room.location_id).where(Location.organization_id == organization)
@@ -60,5 +67,8 @@ def auditor_scope(principal):
         target('Organization', select(Organization.public_id).where(Organization.id == organization))
         for model in (Patient, StaffMember, HealthcareService, PrivacyNoticeVersion, Document):
             target(model.__name__, select(model.public_id).where(model.organization_id == organization))
+        for model in (Allergy, Problem, MedicationStatement):
+            target(model.__name__, select(model.public_id).join(Patient, Patient.id == model.patient_id).where(
+                model.encounter_id.is_(None), Patient.organization_id == organization))
 
     return or_(*predicates)

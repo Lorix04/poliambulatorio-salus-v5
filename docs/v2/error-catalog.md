@@ -36,8 +36,11 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `VALIDATION_ERROR` | 422 | input semanticamente/formalmente invalido | `fields[] {name, reason}` |
 | `INVALID_STATE_TRANSITION` | 409 | transizione fuori FSM. C04.2 (ADR-046): anche ricollegamento non applicabile (nessun account precedente, link vivo, account non ricollegabile, invito di prima attivazione in sospeso) e riscatto di un ricollegamento con la password precedente o su un link non più ricollegabile (il riscatto non distingue i due casi); revoca che trova un account attivato dopo la sua lettura iniziale (nessuna modifica, ripetere) | `resource_state`, `requested_action` se visibili |
 | `SLOT_ALREADY_BOOKED` | 409 | exclusion/rivalidazione fallita | `retryable:true`, search link opzionale |
-| `IDEMPOTENCY_CONFLICT` | 409 | stessa key, fingerprint diverso | nessun hash/payload |
+| `IDEMPOTENCY_CONFLICT` | 409 | stessa key, fingerprint diverso. C05.1 FE-50: vale anche per i create clinici del Doctor e per l'upload (stessa chiave con contenuto o destinazione diversi) | nessun hash/payload |
 | `IDEMPOTENCY_REQUEST_IN_PROGRESS` | 409 | stesso command ancora in corso | `retry_after_seconds`; header Retry-After |
+| `OPERATION_UNKNOWN` | 409 | C05.2-final (ADR-049): chiave `op_` che non è un token vivo di questo account (falsificata, di un altro utente, eliminata dopo la conservazione). Mai una prima esecuzione | nessun dettaglio del token |
+| `OPERATION_EXPIRED` | 409 | C05.2-final (ADR-049): token non usato oltre `usable_until` (12 h): non esegue più | nessun dato; emettere un nuovo token dopo la riconciliazione |
+| `OPERATION_CANCELLED` | 409 | C05.2-final (ADR-049): scrittura con un token annullato: una copia tardiva non scrive (annullare un token non `ISSUED` dà invece `INVALID_STATE_TRANSITION`) | nessun dato |
 | `CONCURRENT_MODIFICATION` | 409 | ETag/version non corrente | `current_version` solo se leggibile; refetch |
 | `PRECONDITION_FAILED` | 412 | `If-Match` malformed, stale o riferito ad altra risorsa | nessun tag corrente; refetch autorizzato |
 | `PRECONDITION_REQUIRED` | 428 | mutation versionata senza `If-Match` | nessun dettaglio |
@@ -56,7 +59,11 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `QUALIFICATION_NOT_VALID` | 409 | practitioner/service/credential non valida | public service/practitioner solo a staff autorizzato |
 | `BOOKING_WINDOW_CLOSED` | 409 | cancel/reschedule patient <24h | `cutoff_at` aware |
 | `RESCHEDULE_REASON_REQUIRED` | 422 | C03.1 F15: spostamento di una visita `BOOKED` dopo l'orario di inizio senza motivo dedicato (`LATE_ARRIVAL`, `PATIENT_REQUEST_AFTER_START`, `ORGANIZATIONAL_DELAY`) | nessuno; ripetere con un motivo dedicato |
+| `VALIDATION_ERROR` (motivi clinici chiusi) | 422 | C05 / ADR-047: `reason_code` fuori dalla lista chiusa per invalidazione di Encounter, Observation e Referto (`WRONG_PATIENT`, `WRONG_ENCOUNTER`, `DATA_ENTRY_ERROR`, `DUPLICATE_RECORD`), correzione di Observation (`TRANSCRIPTION_ERROR`, `MEASUREMENT_ERROR`, `UNIT_ERROR`) o amendment del Referto (`CLINICAL_CORRECTION`, `ADDENDUM`, `TRANSCRIPTION_ERROR`); verificato dopo l'autenticazione e prima dei controlli di autorizzazione sulla risorsa | `fields[] {name, reason}`; mai il testo inviato |
 | `REASON_NOT_ALLOWED` | 422 | C04.1 F08: annullamento o spostamento dal Portale Paziente con un `reason_code` diverso da `PATIENT_REQUEST` | nessuno; il Portale invia sempre `PATIENT_REQUEST` |
+| `REASON_NOT_ALLOWED` (asserzioni) | 422 | C05.2 / ADR-048: metodo di verifica, esito o motivo fuori dalle liste chiuse rilevato dal servizio, oppure data di risoluzione futura o anteriore all'inizio | nessuno |
+| `INVALID_STATE_TRANSITION` (asserzioni) | 409 | C05.2 / ADR-048: verifica, correzione, annullamento o risoluzione non ammessi dallo stato corrente (es. già verificata, `SUPERSEDED`, allergia da accesso invalidato da verificare prima di correggerla) | nessuno; rileggere il dossier |
+| `VALIDATION_ERROR` (catalogo) | 422 | C05.2 / ADR-048 §6: osservazione o tipo di referto rifiutati dal catalogo dell'organizzazione (definizione INACTIVE, `value_type` o unità non ammessi da una definizione ACTIVE) | nessuno |
 | `DOCUMENT_NOT_AVAILABLE` | 409 | `PENDING_UPLOAD`/`QUARANTINED`/`ARCHIVED` | stato solo se autorizzato |
 | `DOCUMENT_SOURCE_INVALIDATED` | 409 | apertura ordinaria di un allegato il cui referto, o dal Lotto 4 l'Encounter collegato direttamente, è `ENTERED_IN_ERROR` (ADR-038 §4, ADR-041 §3); si ripete solo come consultazione storica con `?acknowledge_invalidated=true` | nessuno; mai al Patient (che riceve 404) |
 | `PAYLOAD_TOO_LARGE` | 413 | upload >10MiB | `max_bytes` |

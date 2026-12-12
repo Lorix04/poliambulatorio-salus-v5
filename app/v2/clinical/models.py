@@ -6,10 +6,10 @@ from datetime import datetime
 
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, Identity, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.v2.platform.database import EntityBase
+from app.v2.platform.database import Base, EntityBase
 
 
 class CareRelationship(EntityBase):
@@ -149,16 +149,19 @@ class Allergy(EntityBase):
     __tablename__ = "allergies"
     __table_args__ = (
         CheckConstraint("assertion IN ('UNKNOWN','KNOWN_ABSENT','PRESENT')", name="ck_allergies_assertion"),
-        CheckConstraint("clinical_status IN ('ACTIVE','RESOLVED','ENTERED_IN_ERROR')", name="ck_allergies_status"),
+        CheckConstraint("clinical_status IN ('ACTIVE','RESOLVED','ENTERED_IN_ERROR','SUPERSEDED')", name="ck_allergies_status"),  # C05.2 ADR-048
         CheckConstraint("assertion <> 'PRESENT' OR clinical_code_id IS NOT NULL", name="ck_allergies_present_code"),
         Index("ix_allergies_patient_status", "patient_id", "clinical_status"),
-        Index("uq_allergies_active_coded_item", "patient_id", "clinical_code_id", unique=True, postgresql_where=text("assertion = 'PRESENT' AND clinical_status = 'ACTIVE' AND clinical_code_id IS NOT NULL")),
+        Index("uq_allergies_active_coded_item", "patient_id", "clinical_code_id", unique=True, postgresql_where=text("assertion = 'PRESENT' AND clinical_status = 'ACTIVE' AND clinical_code_id IS NOT NULL AND verification_status <> 'REFUTED'")),
     )
     encounter_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("encounters.id", ondelete="RESTRICT"), nullable=True)
     patient_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("patients_v2.id", ondelete="RESTRICT"), nullable=False)
     recorder_staff_member_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False)
     clinical_code_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("clinical_codes.id", ondelete="RESTRICT"), nullable=True)
     assertion: Mapped[str] = mapped_column(String(24), nullable=False)
+    # C05.2 ADR-048: verification state (provenance stays recorder/encounter/recorded_at) and correction chain.
+    verification_status: Mapped[str] = mapped_column(String(24), nullable=False, default="UNCONFIRMED", server_default=text("'UNCONFIRMED'"))
+    replaces_allergy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     clinical_status: Mapped[str] = mapped_column(String(24), nullable=False, default="ACTIVE", server_default=text("'ACTIVE'"))
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -168,7 +171,7 @@ class Allergy(EntityBase):
 class MedicationStatement(EntityBase):
     __tablename__ = "medication_statements"
     __table_args__ = (
-        CheckConstraint("status IN ('ACTIVE','COMPLETED','ENTERED_IN_ERROR')", name="ck_medication_statements_status"),
+        CheckConstraint("status IN ('ACTIVE','COMPLETED','ENTERED_IN_ERROR','SUPERSEDED')", name="ck_medication_statements_status"),  # C05.2 ADR-048
         CheckConstraint("ended_at IS NULL OR started_at IS NULL OR started_at <= ended_at", name="ck_medication_statements_range"),
         Index("ix_medication_statements_patient_status", "patient_id", "status"),
     )
@@ -178,6 +181,9 @@ class MedicationStatement(EntityBase):
     clinical_code_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("clinical_codes.id", ondelete="RESTRICT"), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     dosage_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # C05.2 ADR-048: verification state (provenance stays recorder/encounter/recorded_at) and correction chain.
+    verification_status: Mapped[str] = mapped_column(String(24), nullable=False, default="UNCONFIRMED", server_default=text("'UNCONFIRMED'"))
+    replaces_medication_statement_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -187,7 +193,7 @@ class MedicationStatement(EntityBase):
 class Problem(EntityBase):
     __tablename__ = "problems"
     __table_args__ = (
-        CheckConstraint("status IN ('ACTIVE','RESOLVED','ENTERED_IN_ERROR')", name="ck_problems_status"),
+        CheckConstraint("status IN ('ACTIVE','RESOLVED','ENTERED_IN_ERROR','SUPERSEDED')", name="ck_problems_status"),  # C05.2 ADR-048
         CheckConstraint("resolved_at IS NULL OR onset_at IS NULL OR onset_at <= resolved_at", name="ck_problems_range"),
         Index("ix_problems_patient_status", "patient_id", "status"),
     )
@@ -197,7 +203,64 @@ class Problem(EntityBase):
     clinical_code_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("clinical_codes.id", ondelete="RESTRICT"), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     onset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # C05.2 ADR-048: verification state (provenance stays recorder/encounter/recorded_at) and correction chain.
+    verification_status: Mapped[str] = mapped_column(String(24), nullable=False, default="UNCONFIRMED", server_default=text("'UNCONFIRMED'"))
+    replaces_problem_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default=text("1"))
+
+
+class AssertionAssessment(EntityBase):
+    """C05.2 ADR-048: append-only record of a verify/correct/invalidate/resolve operation on an assertion (no free text)."""
+    __tablename__ = "assertion_assessments"
+    assertion_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    allergy_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("allergies.id", ondelete="RESTRICT"), nullable=True)
+    problem_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("problems.id", ondelete="RESTRICT"), nullable=True)
+    medication_statement_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("medication_statements.id", ondelete="RESTRICT"), nullable=True)
+    acting_encounter_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("encounters.id", ondelete="RESTRICT"), nullable=False)
+    actor_staff_member_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False)
+    operation: Mapped[str] = mapped_column(String(24), nullable=False)
+    method_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reason_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    from_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    to_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    from_verification: Mapped[str] = mapped_column(String(24), nullable=False)
+    to_verification: Mapped[str] = mapped_column(String(24), nullable=False)
+    target_version: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    replacement_allergy_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("allergies.id", ondelete="RESTRICT"), nullable=True)
+    replacement_problem_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("problems.id", ondelete="RESTRICT"), nullable=True)
+    replacement_medication_statement_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("medication_statements.id", ondelete="RESTRICT"), nullable=True)
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ObservationDefinition(EntityBase):
+    """C05.2 ADR-048 §6 / D-15: per-organization controlled definition of an observation code (QA/demo content only)."""
+    __tablename__ = "observation_definitions"
+    organization_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    clinical_code_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("clinical_codes.id", ondelete="RESTRICT"), nullable=False)
+    value_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ObservationDefinitionUnit(Base):
+    """C05.2 ADR-048 §6: allowed unit codes of an observation definition."""
+    __tablename__ = "observation_definition_units"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    definition_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("observation_definitions.id", ondelete="RESTRICT"), nullable=False)
+    unit_code: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class ReportType(EntityBase):
+    """C05.2 ADR-048 §6 / D-15: per-organization controlled report type (QA/demo content only)."""
+    __tablename__ = "report_types"
+    organization_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

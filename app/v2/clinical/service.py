@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import exists, func, or_, select
-from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import Session as DbSession, aliased
 
 from app.v2.appointments.models import Appointment
 from app.v2.appointments.service import AppointmentService
 from app.v2.authorization.service import Principal
 from app.v2.clinical.care_relationships import CareRelationshipService
+from app.v2.clinical.catalogs import check_observation
 from app.v2.clinical.models import (
+    AssertionAssessment,
     Allergy,
     CareRelationship,
     Encounter,
@@ -22,11 +25,12 @@ from app.v2.clinical.models import (
     Problem,
 )
 from app.v2.identity.audit import AuditWriter
-from app.v2.identity.errors import ForbiddenError, InvalidStateError, PreconditionFailedError, ResourceNotFoundError
+from app.v2.identity.errors import ForbiddenError, InvalidStateError, PreconditionFailedError, ReasonNotAllowedError, ResourceNotFoundError
 from app.v2.identity.models import Role, UserRole
 from app.v2.organization.models import (
     ClinicalCode,
     HealthcareService,
+    Location,
     Patient,
     Practitioner,
     PractitionerService,
@@ -34,6 +38,7 @@ from app.v2.organization.models import (
     StaffMember,
 )
 from app.v2.shared.clock import Clock
+from app.v2.shared.idempotency import IdempotencyGuard, IdempotencyRequest
 
 
 
@@ -48,6 +53,22 @@ def _audit_denied_read(audit, db: DbSession, principal: Principal, target_type: 
                      metadata={"permission_code": "clinical.dossier.read", "reason_code": "OUT_OF_SCOPE"})
 
 # ADR-044 D1: closed administrative reasons of a check-in rectification (never free text in history or audit).
+# C05.2 ADR-048 §3: closed lists for the assertion lifecycle. QA/demo placeholders PENDING professional validation
+# (C05_2_CLINICAL_VALIDATION_MATRIX.md M2, M3); the EIE reasons are those of ADR-047.
+ASSERTION_VERIFICATION_METHODS = frozenset({"CLINICAL_HISTORY_REVIEW", "PATIENT_CONFIRMATION", "DOCUMENT_REVIEW"})
+ASSERTION_CORRECTION_REASONS = frozenset({"TRANSCRIPTION_ERROR"})
+ASSERTION_EIE_REASONS = frozenset({"WRONG_PATIENT", "WRONG_ENCOUNTER", "DATA_ENTRY_ERROR", "DUPLICATE_RECORD"})
+# kind -> (model, assessment kind, status column, resolved status, resolution date column, start column, replaces column,
+#          assessment target column, assessment replacement column, correctable content fields)
+ASSERTION_KINDS = {
+    "allergies": (Allergy, "ALLERGY", "clinical_status", "RESOLVED", None, None, "replaces_allergy_id", "allergy_id", "replacement_allergy_id", ("assertion", "note")),
+    "problems": (Problem, "PROBLEM", "status", "RESOLVED", "resolved_at", "onset_at", "replaces_problem_id", "problem_id", "replacement_problem_id", ("onset_at", "note")),
+    "medications": (MedicationStatement, "MEDICATION", "status", "COMPLETED", "ended_at", "started_at", "replaces_medication_statement_id",
+                    "medication_statement_id", "replacement_medication_statement_id", ("dosage_text", "started_at")),
+}
+ASSERTION_AUDIT_CODES = {"CONFIRMED": "ASSERTION_VERIFIED", "REFUTED": "ASSERTION_REFUTED", "CORRECT": "ASSERTION_CORRECTED",
+                         "ENTER_IN_ERROR": "ASSERTION_ENTERED_IN_ERROR", "RESOLVE": "ASSERTION_RESOLVED"}
+
 RECTIFICATION_REASONS = frozenset({
     "WRONG_APPOINTMENT_SELECTED", "WRONG_PATIENT_IDENTIFIED", "PATIENT_NOT_PRESENT", "DUPLICATE_ARRIVAL_REGISTRATION",
 })
@@ -144,10 +165,32 @@ class EncounterService:
             self._audit(db, principal, "ENCOUNTER_CREATED", encounter.public_id, request_id)
         return appointment, encounter
 
-    def list(self, db: DbSession, principal: Principal, *, page: int, page_size: int) -> tuple[list[Encounter], int]:
+    def list(self, db: DbSession, principal: Principal, *, page: int, page_size: int, local_date: date | None = None,
+             statuses: tuple[str, ...] | None = None, location_public_id: UUID | None = None, order: str = "created",
+             timezone_name: str = "Europe/Rome") -> tuple[list[Encounter], int]:
+        """C05.1 FE-69: optional worklist filters applied in SQL AFTER the authorization filters of _visible_statement and
+        BEFORE counting/paginating, so counts and pages never include (or reveal) encounters the caller cannot see.
+        local_date is the organization's local day [00:00, 24:00) (DST-aware); location_public_id only narrows."""
         statement = self._visible_statement(db, principal)
+        if local_date is not None or order != "created":
+            statement = statement.join(Appointment, Appointment.id == Encounter.appointment_id)
+        if local_date is not None:
+            zone = ZoneInfo(timezone_name)
+            day_start = datetime.combine(local_date, time.min, zone).astimezone(UTC)
+            day_end = datetime.combine(local_date + timedelta(days=1), time.min, zone).astimezone(UTC)
+            statement = statement.where(Appointment.starts_at >= day_start, Appointment.starts_at < day_end)
+        if statuses:
+            statement = statement.where(Encounter.status.in_(statuses))
+        if location_public_id is not None:
+            statement = statement.where(Encounter.location_id == select(Location.id).where(
+                Location.public_id == location_public_id, Location.organization_id == principal.organization_id).scalar_subquery())
         total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
-        return list(db.scalars(statement.order_by(Encounter.created_at, Encounter.public_id).offset((page - 1) * page_size).limit(page_size))), total
+        ordering = {
+            "created": (Encounter.created_at, Encounter.public_id),
+            "starts_at": (Appointment.starts_at, Encounter.public_id),
+            "-starts_at": (Appointment.starts_at.desc(), Encounter.public_id.desc()),
+        }[order]
+        return list(db.scalars(statement.order_by(*ordering).offset((page - 1) * page_size).limit(page_size))), total
 
     def read(self, db: DbSession, principal: Principal, public_id: UUID, *, request_id: str | None) -> Encounter:
         try:
@@ -210,6 +253,13 @@ class EncounterService:
             if appointment.status == "CHECKED_IN" and row.started_at is None:
                 before = self.appointments.snapshot(appointment); appointment.status = "CANCELLED"; appointment.cancelled_at = now; appointment.updated_at = now; appointment.version += 1
                 db.add(self.appointments._history(appointment, principal, "CANCELLED", reason_code, before, self.appointments.snapshot(appointment)))
+                # C05.1 ARC-15c (user decision §7): the same administrative trail as any cancellation, atomic with the
+                # invalidation: audit APPOINTMENT_CANCELLED with an administrative reason (never the clinical one) and a
+                # product event for the Patient only (the Doctor is the author). One logical event per appointment version
+                # (uq_outbox_events_logical_event); a repeated command is refused (masked 404 / If-Match) before reaching this point.
+                self.appointments._audit(db, principal, "APPOINTMENT_CANCELLED", appointment.public_id, request_id, "ENCOUNTER_ENTERED_IN_ERROR")
+                if self.appointments.outbox is not None:
+                    self.appointments.outbox.appointment_event(db, appointment, "APPOINTMENT_CANCELLED", request_id=request_id, recipient_scope="PATIENT")
             elif appointment.status == "CHECKED_IN" and self.appointments.outbox is not None:
                 # C03.1 F26: the started visit now needs a Reception administrative closure (ADR-043 D3). The event
                 # carries no clinical reason; the worker skips it if the closure happened before processing.
@@ -368,6 +418,16 @@ class ClinicalRecordService:
         self.audit = audit
         self.encounters = encounters
         self.relationships = relationships
+        self.idempotency = IdempotencyGuard(clock)  # C05.1 FE-50
+
+    def _replayed(self, db: DbSession, principal: Principal, model, public_id: UUID, encounter_public_id: UUID):
+        """C05.1 FE-50: a replay is re-authorized like a read of the encounter; a result the caller can no longer see,
+        or that does not belong to this encounter, is answered like an unknown id (masked 404)."""
+        encounter = db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.public_id == encounter_public_id))
+        row = None if encounter is None else db.scalar(select(model).where(model.public_id == public_id, model.encounter_id == encounter.id))
+        if row is None:
+            raise ResourceNotFoundError()
+        return row
 
     def dossier(self, db: DbSession, principal: Principal, patient_public_id: UUID, *, request_id: str | None) -> dict[str, object]:
         if principal.organization_id is None or principal.active_role_code not in {"DOCTOR", "NURSE"}:
@@ -398,12 +458,21 @@ class ClinicalRecordService:
                 observation_query = observation_query.where(Observation.encounter_id.in_(task_encounters))
             show_observations = full_dossier or "task.observations.read" in capabilities
             show_assertions = full_dossier or "task.assertions.read" in capabilities
+            observations = [self.observation_dict(row, db, detail=full_dossier) for row in db.scalars(observation_query.order_by(Observation.effective_at.desc(), Observation.recorded_at.desc(), Observation.id.desc()))] if show_observations else []
+            if principal.active_role_code == "DOCTOR" and observations:
+                # C05 RV-SEC C05-S1: the encounter is named only when this doctor can see it (other sites, other doctors'
+                # episodes stay anonymous); the Doctor UI only needs it for the encounter on screen.
+                visible = {str(value) for value in db.scalars(self.encounters._visible_statement(db, principal)
+                           .where(Encounter.patient_id == patient.id).with_only_columns(Encounter.public_id))}
+                for item in observations:
+                    if item["encounter_public_id"] not in visible:
+                        item["encounter_public_id"] = None
             result = {
                 "patient": {"public_id": str(patient.public_id), "first_name": patient.first_name, "last_name": patient.last_name, "date_of_birth": patient.date_of_birth.isoformat()},
-                "observations": [self.observation_dict(row, db) for row in db.scalars(observation_query.order_by(Observation.effective_at.desc(), Observation.recorded_at.desc(), Observation.id.desc()))] if show_observations else [],
-                "allergies": [self.assertion_dict(row, db) for row in db.scalars(select(Allergy).where(Allergy.patient_id == patient.id).order_by(Allergy.recorded_at.desc()))] if full_dossier or "alerts.read" in capabilities else [],
-                "medications": [self.assertion_dict(row, db) for row in db.scalars(self._assertions(MedicationStatement, patient.id, current_only=not full_dossier))] if show_assertions else [],
-                "problems": [self.assertion_dict(row, db) for row in db.scalars(self._assertions(Problem, patient.id, current_only=not full_dossier))] if show_assertions else [],
+                "observations": observations,
+                "allergies": [self.assertion_dict(row, db, detail=full_dossier, viewer_user_id=principal.user_id) for row in db.scalars(select(Allergy).where(Allergy.patient_id == patient.id).order_by(Allergy.recorded_at.desc()))] if full_dossier or "alerts.read" in capabilities else [],
+                "medications": [self.assertion_dict(row, db, detail=full_dossier, viewer_user_id=principal.user_id) for row in db.scalars(self._assertions(MedicationStatement, patient.id, current_only=not full_dossier))] if show_assertions else [],
+                "problems": [self.assertion_dict(row, db, detail=full_dossier, viewer_user_id=principal.user_id) for row in db.scalars(self._assertions(Problem, patient.id, current_only=not full_dossier))] if show_assertions else [],
             }
             self._audit(db, principal, "DOSSIER_READ", patient.public_id, request_id, "Patient")
         return result
@@ -474,10 +543,13 @@ class ClinicalRecordService:
         return [{"public_id": str(row.public_id), "display_name": f"{row.first_name} {row.last_name}",
                  "task_scope": row.task_scope, "version": row.version} for row in rows], total
 
-    def assign_nurse(self, db: DbSession, principal: Principal, *, encounter_public_id: UUID, staff_public_id: UUID, task_scope: str, request_id: str | None) -> EncounterParticipant:
+    def assign_nurse(self, db: DbSession, principal: Principal, *, encounter_public_id: UUID, staff_public_id: UUID, task_scope: str, request_id: str | None, idempotency: IdempotencyRequest | None = None) -> EncounterParticipant:
         if task_scope not in {"VITAL_SIGNS", "CLINICAL_RECORD"}:
             raise InvalidStateError()
         with db.begin():
+            stored = self.idempotency.claim(db, principal, idempotency, resource_type="EncounterParticipant")
+            if stored is not None:
+                return self._replayed(db, principal, EncounterParticipant, stored, encounter_public_id)
             encounter = self.encounters._locked_visible(db, principal, encounter_public_id)
             if principal.active_role_code != "DOCTOR" or not self.encounters._can_manage(db, principal, encounter, allow_nurse=False) or encounter.status not in {"PLANNED", "IN_PROGRESS"}:
                 raise ForbiddenError()
@@ -493,9 +565,13 @@ class ClinicalRecordService:
             row = EncounterParticipant(encounter_id=encounter.id, staff_member_id=staff.id, role_code="NURSE", task_scope=task_scope, status="ACTIVE", started_at=now, version=1)
             db.add(row); db.flush()
             self._audit(db, principal, "ENCOUNTER_PARTICIPANT_ASSIGNED", encounter.public_id, request_id, "Encounter")
+            self.idempotency.complete(db, principal, idempotency, resource_type="EncounterParticipant", public_id=row.public_id)
         return row
 
     def end_participation(self, db: DbSession, principal: Principal, *, participant_public_id: UUID, expected_version: int, request_id: str | None) -> EncounterParticipant:
+        # C05 RV-SEC C05-S3: a DOCTOR command; any other role is refused before the lookup (no existence oracle).
+        if principal.active_role_code != "DOCTOR":
+            raise ForbiddenError()
         with db.begin():
             statement = select(EncounterParticipant.encounter_id).join(Encounter, Encounter.id == EncounterParticipant.encounter_id).where(
                 EncounterParticipant.public_id == participant_public_id, Encounter.organization_id == principal.organization_id,
@@ -510,6 +586,11 @@ class ClinicalRecordService:
             row = db.scalar(select(EncounterParticipant).where(EncounterParticipant.public_id == participant_public_id).with_for_update())
             if encounter is None or row is None:
                 raise ResourceNotFoundError()
+            # C05 SEC-F5 (permission-matrix 403/404): an encounter this doctor cannot see is answered like an unknown id,
+            # with the same relationship re-check as assign_nurse (the participant UUID is no existence oracle).
+            if principal.active_role_code == "DOCTOR" and db.scalar(
+                    self.encounters._visible_statement(db, principal).where(Encounter.id == encounter.id).with_only_columns(Encounter.id)) is None:
+                raise ResourceNotFoundError()
             if principal.active_role_code != "DOCTOR" or not self.encounters._can_manage(db, principal, encounter, allow_nurse=False):
                 raise ForbiddenError()
             if row.version != expected_version:
@@ -520,14 +601,19 @@ class ClinicalRecordService:
             self._audit(db, principal, "ENCOUNTER_PARTICIPANT_ENDED", encounter.public_id, request_id, "Encounter")
         return row
 
-    def create_observation(self, db: DbSession, principal: Principal, *, encounter_public_id: UUID, clinical_code_public_id: UUID, value_type: str, value_numeric=None, value_text=None, value_boolean=None, unit_code=None, reference_low=None, reference_high=None, effective_at=None, status="FINAL", request_id=None) -> Observation:
+    def create_observation(self, db: DbSession, principal: Principal, *, encounter_public_id: UUID, clinical_code_public_id: UUID, value_type: str, value_numeric=None, value_text=None, value_boolean=None, unit_code=None, reference_low=None, reference_high=None, effective_at=None, status="FINAL", request_id=None, idempotency: IdempotencyRequest | None = None) -> Observation:
         with db.begin():
+            stored = self.idempotency.claim(db, principal, idempotency, resource_type="Observation")
+            if stored is not None:
+                return self._replayed(db, principal, Observation, stored, encounter_public_id)
             encounter, staff = self._write_context(db, principal, encounter_public_id, action="OBSERVATION")
             code = self._code(db, clinical_code_public_id, principal.organization_id)
+            check_observation(db, organization_id=encounter.organization_id, clinical_code_id=code.id, value_type=value_type, unit_code=unit_code)
             now = self.clock.now()
             row = Observation(encounter_id=encounter.id, patient_id=encounter.patient_id, author_staff_member_id=staff.id, clinical_code_id=code.id, value_type=value_type, value_numeric=value_numeric, value_text=value_text, value_boolean=value_boolean, unit_code=unit_code, reference_low=reference_low, reference_high=reference_high, effective_at=effective_at or now, recorded_at=now, status=status, version=1, updated_at=now)
             db.add(row); db.flush()
             self._audit(db, principal, "OBSERVATION_CREATED", row.public_id, request_id, "Observation")
+            self.idempotency.complete(db, principal, idempotency, resource_type="Observation", public_id=row.public_id)
         return row
 
     def correct_observation(self, db: DbSession, principal: Principal, *, public_id: UUID, expected_version: int, reason_code: str, value_type: str, value_numeric=None, value_text=None, value_boolean=None, unit_code=None, reference_low=None, reference_high=None, request_id=None) -> Observation:
@@ -545,6 +631,11 @@ class ClinicalRecordService:
                 raise InvalidStateError()  # already superseded: correct the current member of the chain instead
             if principal.active_role_code == "NURSE" and current.author_staff_member_id != staff.id:
                 raise ForbiddenError()
+            if value_type != current.value_type:
+                # C05 RV-SEC C05-S4 / AD-C05-06: a correction replaces the value of the same observation (same clinical
+                # code), so a TEXT or BOOLEAN observation is never turned into a number; invalidate it instead.
+                raise InvalidStateError()
+            check_observation(db, organization_id=encounter.organization_id, clinical_code_id=current.clinical_code_id, value_type=value_type, unit_code=unit_code)
             now = self.clock.now()
             current.version += 1
             current.updated_at = now
@@ -573,17 +664,128 @@ class ClinicalRecordService:
             self._audit(db, principal, "OBSERVATION_ENTERED_IN_ERROR", row.public_id, request_id, "Observation")
         return row
 
-    def create_assertion(self, db: DbSession, principal: Principal, *, kind: str, encounter_public_id: UUID, clinical_code_public_id: UUID | None, payload: dict[str, object], request_id: str | None):
+    def create_assertion(self, db: DbSession, principal: Principal, *, kind: str, encounter_public_id: UUID, clinical_code_public_id: UUID | None, payload: dict[str, object], request_id: str | None, idempotency: IdempotencyRequest | None = None):
         models = {"allergy": Allergy, "medication": MedicationStatement, "problem": Problem}
         model = models[kind]
         with db.begin():
+            stored = self.idempotency.claim(db, principal, idempotency, resource_type=model.__name__)
+            if stored is not None:
+                return self._replayed(db, principal, model, stored, encounter_public_id)
             encounter, staff = self._write_context(db, principal, encounter_public_id, action="CLINICAL_RECORD")
             code = self._code(db, clinical_code_public_id, principal.organization_id) if clinical_code_public_id else None
             now = self.clock.now()
             row = model(encounter_id=encounter.id, patient_id=encounter.patient_id, recorder_staff_member_id=staff.id, clinical_code_id=code.id if code else None, recorded_at=now, version=1, **payload)
             db.add(row); db.flush()
             self._audit(db, principal, "CLINICAL_ASSERTION_CREATED", row.public_id, request_id, model.__name__)
+            self.idempotency.complete(db, principal, idempotency, resource_type=model.__name__, public_id=row.public_id)
         return row
+
+    def assess_assertion(self, db: DbSession, principal: Principal, *, acting_encounter_public_id: UUID, kind: str, public_id: UUID,
+                         operation: str, expected_version: int, method_code: str | None = None, outcome: str | None = None,
+                         reason_code: str | None = None, effective_at: datetime | None = None,
+                         clinical_code_public_id: UUID | None = None, content: dict[str, object] | None = None,
+                         request_id: str | None = None):
+        """C05.2 ADR-048: verify (A), correct (B), invalidate (C) or resolve (D) an allergy, problem or medication from the
+        acting IN_PROGRESS encounter of the same patient. DOCTOR only (no RBAC change: active role + observation.create
+        from ACTIVE_CARE). The target may come from any encounter of the patient, including an invalidated one, which is
+        never written or locked. Returns (target, replacement-or-None)."""
+        if kind not in ASSERTION_KINDS:
+            raise ResourceNotFoundError()
+        model, assessment_kind, status_col, resolved, date_col, start_col, replaces_col, target_col, replacement_col, fields = ASSERTION_KINDS[kind]
+        with db.begin():
+            if principal.active_role_code != "DOCTOR":
+                raise ForbiddenError()
+            encounter, staff = self._write_context(db, principal, acting_encounter_public_id, action="ASSESSMENT")
+            # Lock order (ADR-048 §5): acting encounter -> live relationships (FOR SHARE) -> target. The target is resolved
+            # through the acting encounter's patient (same organization), so another patient's row is an unknown id.
+            target = db.scalar(select(model).where(model.public_id == public_id, model.patient_id == encounter.patient_id)
+                               .with_for_update().execution_options(populate_existing=True))
+            if target is None:
+                raise ResourceNotFoundError()
+            if target.version != expected_version:
+                raise PreconditionFailedError()
+            status, verification = getattr(target, status_col), target.verification_status
+            invalid_origin = target.encounter_id is not None and db.scalar(
+                select(Encounter.status).where(Encounter.id == target.encounter_id)) == "ENTERED_IN_ERROR"
+            needs_verification = invalid_origin and status == "ACTIVE" and verification == "UNCONFIRMED"
+            now = self.clock.now()
+            new_status, new_verification, replacement = status, verification, None
+            if operation == "VERIFY":
+                if method_code not in ASSERTION_VERIFICATION_METHODS or outcome not in ("CONFIRMED", "REFUTED"):
+                    raise ReasonNotAllowedError()
+                if status != "ACTIVE" or verification != "UNCONFIRMED" or (model is Allergy and target.assertion != "PRESENT"):
+                    raise InvalidStateError()
+                new_verification = outcome
+            elif operation == "CORRECT":
+                if reason_code not in ASSERTION_CORRECTION_REASONS:
+                    raise ReasonNotAllowedError()
+                if model is Allergy:
+                    # RV04 CS-A2 / M16 (open clinical question): a transcription correction never flips polarity
+                    # (PRESENT <-> KNOWN_ABSENT/UNKNOWN); that goes through VERIFY->REFUTED or ENTER_IN_ERROR.
+                    # CS-A8: PRESENT needs a coded allergen (422 here instead of a 409 from the CHECK at flush).
+                    corrected = (content or {}).get("assertion")
+                    if corrected != target.assertion or (corrected == "PRESENT" and clinical_code_public_id is None):
+                        raise ReasonNotAllowedError()
+                if status != "ACTIVE" or verification not in ("UNCONFIRMED", "CONFIRMED") or needs_verification:
+                    raise InvalidStateError()
+                new_status = "SUPERSEDED"
+            elif operation == "ENTER_IN_ERROR":
+                if reason_code not in ASSERTION_EIE_REASONS:
+                    raise ReasonNotAllowedError()
+                if status in ("ENTERED_IN_ERROR", "SUPERSEDED"):
+                    raise InvalidStateError()
+                new_status = "ENTERED_IN_ERROR"
+            elif operation == "RESOLVE":
+                if status != "ACTIVE" or verification not in ("UNCONFIRMED", "CONFIRMED") or needs_verification or (
+                        model is Allergy and target.assertion != "PRESENT"):
+                    raise InvalidStateError()
+                start = getattr(target, start_col) if start_col else None
+                if effective_at is None or effective_at > now or (start is not None and effective_at < start):
+                    raise ReasonNotAllowedError()
+                new_status = resolved
+            else:
+                raise ReasonNotAllowedError()
+            if operation != "VERIFY" and method_code is not None:
+                raise ReasonNotAllowedError()
+            setattr(target, status_col, new_status)
+            target.verification_status = new_verification
+            if operation == "RESOLVE" and date_col:
+                setattr(target, date_col, effective_at)
+            target.version += 1
+            db.flush()
+            if operation == "CORRECT":
+                code = self._code(db, clinical_code_public_id, principal.organization_id) if clinical_code_public_id else None
+                values = {name: (content or {}).get(name) for name in fields}
+                if model is Allergy:
+                    values["clinical_status"] = "ACTIVE"
+                    if values.get("assertion") not in ("UNKNOWN", "KNOWN_ABSENT", "PRESENT"):
+                        raise ReasonNotAllowedError()
+                else:
+                    values["status"] = "ACTIVE"
+                    if code is None:
+                        raise ReasonNotAllowedError()
+                replacement = model(encounter_id=encounter.id, patient_id=target.patient_id, recorder_staff_member_id=staff.id,
+                                    clinical_code_id=code.id if code else None, recorded_at=now, version=1, **{replaces_col: target.id}, **values)
+                db.add(replacement); db.flush()
+            db.add(AssertionAssessment(
+                assertion_kind=assessment_kind, **{target_col: target.id}, acting_encounter_id=encounter.id, actor_staff_member_id=staff.id,
+                operation=operation, method_code=method_code if operation == "VERIFY" else None,
+                reason_code=reason_code if operation in ("CORRECT", "ENTER_IN_ERROR") else None,
+                from_status=status, to_status=new_status, from_verification=verification, to_verification=new_verification,
+                target_version=target.version, **({replacement_col: replacement.id} if replacement is not None else {}),
+                effective_at=effective_at if operation == "RESOLVE" else now, recorded_at=now))
+            db.flush()
+            code_name = ASSERTION_AUDIT_CODES[new_verification if operation == "VERIFY" else operation]
+            # Audit metadata stays inside the ADR-039 allowlist; the full detail lives in the append-only assertion_assessments row.
+            metadata = {"reason_code": reason_code} if operation in ("CORRECT", "ENTER_IN_ERROR") else {}
+            self.audit.append(db, event_code=code_name, outcome="SUCCESS", actor_user_id=principal.user_id, actor_session_id=principal.session_id,
+                              active_role_code=principal.active_role_code, target_type=model.__name__, target_public_id=target.public_id,
+                              request_id=request_id, metadata=metadata)
+            if replacement is not None:
+                # C05.2 AUD01-R1: the replacement is a new assertion row; audit its creation (empty metadata) so the Auditor of
+                # the acting encounter's site sees it come into existence, as every other assertion does.
+                self._audit(db, principal, "CLINICAL_ASSERTION_CREATED", replacement.public_id, request_id, model.__name__)
+        return target, replacement
 
     def _write_context(self, db: DbSession, principal: Principal, encounter_public_id: UUID, *, action: str) -> tuple[Encounter, StaffMember]:
         encounter = db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.public_id == encounter_public_id).with_for_update())
@@ -595,6 +797,14 @@ class ClinicalRecordService:
         if not allowed_status or not self.encounters._can_manage(db, principal, encounter, allow_nurse=True):
             raise InvalidStateError()
         if principal.active_role_code == "DOCTOR":
+            if action == "ASSESSMENT":
+                # C05.2 ADR-048 §5 (RV01 F10): the target may come from another (possibly just invalidated) encounter, so the
+                # acting encounter lock alone does not serialize with a revocation: lock the live relationships FOR SHARE
+                # (every revoker takes FOR UPDATE on them) before the capabilities are read.
+                db.execute(select(CareRelationship.id).where(
+                    CareRelationship.patient_id == encounter.patient_id,
+                    CareRelationship.practitioner_id == encounter.responsible_practitioner_id,
+                    CareRelationship.status == "ACTIVE").order_by(CareRelationship.id).with_for_update(read=True)).all()
             capabilities = self.relationships.effective_capabilities(db, patient_id=encounter.patient_id, practitioner_id=encounter.responsible_practitioner_id)
             needed = "follow_up.act" if action == "CORRECTION" and encounter.status == "COMPLETED" else "observation.create"
             if needed not in capabilities:
@@ -656,7 +866,9 @@ class ClinicalRecordService:
         """Lotto 2 review S-F1: a NURSE task gets the CURRENT (ACTIVE) problems/medications only; the Doctor keeps history."""
         statement = select(model).where(model.patient_id == patient_id)
         if current_only:
-            statement = statement.where(model.status == "ACTIVE")
+            # C05.2 ADR-048 §4 (RV01 F5): a refuted assertion is history, never current (Nurse task view included).
+            status_column = model.clinical_status if model is Allergy else model.status
+            statement = statement.where(status_column == "ACTIVE", model.verification_status != "REFUTED")
         return statement.order_by(model.recorded_at.desc())
 
     def _nurse_task_encounters(self, db: DbSession, principal: Principal, patient_id: int) -> list[int]:
@@ -679,17 +891,27 @@ class ClinicalRecordService:
         return row
 
     @staticmethod
-    def observation_dict(row: Observation, db: DbSession) -> dict[str, object]:
+    def observation_dict(row: Observation, db: DbSession, *, detail: bool = False) -> dict[str, object]:
         code = db.get(ClinicalCode, row.clinical_code_id)
-        return {"public_id": str(row.public_id), "code": code.code, "display": code.display, "value_type": row.value_type, "value_numeric": str(row.value_numeric) if row.value_numeric is not None else None, "value_text": row.value_text, "value_boolean": row.value_boolean, "unit_code": row.unit_code, "effective_at": row.effective_at.isoformat(), "status": row.status, "version": row.version, **ClinicalRecordService._provenance(row, db)}
+        result = {"public_id": str(row.public_id), "code": code.code, "display": code.display, "value_type": row.value_type, "value_numeric": str(row.value_numeric) if row.value_numeric is not None else None, "value_text": row.value_text, "value_boolean": row.value_boolean, "unit_code": row.unit_code, "effective_at": row.effective_at.isoformat(), "status": row.status, "version": row.version, **ClinicalRecordService._provenance(row, db)}
+        if detail:
+            # C05.2 §12 / Q-F05: author and recording time for full-dossier readers only (RV03 F4: no staff names for
+            # task or alert-only readers), so the history block can state date, author and provenance.
+            author = db.get(StaffMember, row.author_staff_member_id)
+            result["recorder"] = {"display_name": f"{author.first_name} {author.last_name}"} if author else None
+            result["recorded_at"] = row.recorded_at.isoformat()
+        return result
 
     @staticmethod
     def _provenance(row: Observation, db: DbSession) -> dict[str, object]:
         # ADR-037: correction provenance and currency for current clinical projections (originals stay FINAL in storage).
         replaces = db.scalar(select(Observation.public_id).where(Observation.id == row.replaces_observation_id)) if row.replaces_observation_id else None
         superseded_by = db.scalar(select(Observation.public_id).where(Observation.replaces_observation_id == row.id))
-        encounter_invalidated = db.scalar(select(Encounter.status).where(Encounter.id == row.encounter_id)) == "ENTERED_IN_ERROR"
+        encounter_status, encounter_public_id = db.execute(select(Encounter.status, Encounter.public_id).where(Encounter.id == row.encounter_id)).one()
+        encounter_invalidated = encounter_status == "ENTERED_IN_ERROR"
         return {
+            # C05 FE-42: the Doctor UI offers correction only on rows recorded in the encounter on screen.
+            "encounter_public_id": str(encounter_public_id),
             "replaces_public_id": str(replaces) if replaces else None,
             "superseded_by_public_id": str(superseded_by) if superseded_by else None,
             "correction_reason_code": row.correction_reason_code,
@@ -698,16 +920,60 @@ class ClinicalRecordService:
         }
 
     @staticmethod
-    def assertion_dict(row, db: DbSession) -> dict[str, object]:
+    def assertion_dict(row, db: DbSession, *, detail: bool = True, viewer_user_id: int | None = None) -> dict[str, object]:
         code = db.get(ClinicalCode, row.clinical_code_id) if row.clinical_code_id else None
         status = row.clinical_status if hasattr(row, "clinical_status") else row.status
         invalid_source = row.encounter_id is not None and db.scalar(select(Encounter.status).where(Encounter.id == row.encounter_id)) == "ENTERED_IN_ERROR"
         result = {"public_id": str(row.public_id), "code": code.code if code else None, "display": code.display if code else None, "status": status, "assertion": getattr(row, "assertion", None), "recorded_at": row.recorded_at.isoformat(), "version": row.version, "source_encounter_invalidated": invalid_source}
-        if isinstance(row, Allergy):
-            # ADR-037: an allergy statement (presence or absence) known only from an invalidated encounter stays visible but
-            # requires authorized clinical verification. The schema allows one active coded allergy per patient
-            # (uq_allergies_active_coded_item) and offers no verify API yet, so no automatic confirmation is inferred.
-            result["verification_required"] = bool(invalid_source and status == "ACTIVE")
+        # ADR-037: an allergy statement (presence or absence) known only from an invalidated encounter stays visible but
+        # requires authorized clinical verification; never inferred automatically (C05.2 ADR-048 §4: a doctor's
+        # verification, confirmed or refuted, settles it). RV04 CS-A6: exposed for every kind (B and D are refused
+        # until a verification settles it).
+        result["verification_required"] = bool(invalid_source and status == "ACTIVE" and row.verification_status == "UNCONFIRMED")
+        # C05.2 ADR-048 §4: verification state (distinct from provenance), current flag and correction chain.
+        result["verification_status"] = row.verification_status
+        # C05.2-final EXT-C052-01: catalogue id of the coded concept (as the create forms already use), so a CORRECT can be
+        # compared with the replacement it produced.
+        result["clinical_code_public_id"] = str(code.public_id) if code else None
+        result["is_current"] = status == "ACTIVE" and row.verification_status != "REFUTED"
+        replaces_column = next(spec[6] for spec in ASSERTION_KINDS.values() if spec[0] is type(row))
+        replaces_id = getattr(row, replaces_column)
+        result["replaces_public_id"] = str(db.scalar(select(type(row).public_id).where(type(row).id == replaces_id))) if replaces_id else None
+        model = type(row)
+        superseded_by = db.scalar(select(model.public_id).where(getattr(model, replaces_column) == row.id))
+        result["superseded_by_public_id"] = str(superseded_by) if superseded_by else None
+        # Decisions 4-5: provenance (who recorded it) stays distinct from the assessment history (who verified, corrected,
+        # invalidated or resolved it, when, how and why). Staff names only: the dossier is a staff projection.
+        recorder = db.get(StaffMember, row.recorder_staff_member_id)
+        target_column = next(spec[7] for spec in ASSERTION_KINDS.values() if spec[0] is model)
+        replacement_column = next(spec[8] for spec in ASSERTION_KINDS.values() if spec[0] is model)
+        replacement_model = aliased(model)
+        rows = db.execute(
+            select(AssertionAssessment, StaffMember.first_name, StaffMember.last_name, replacement_model.public_id, Encounter.status, StaffMember.user_id)
+            .join(StaffMember, StaffMember.id == AssertionAssessment.actor_staff_member_id)
+            .join(Encounter, Encounter.id == AssertionAssessment.acting_encounter_id)
+            .outerjoin(replacement_model, replacement_model.id == getattr(AssertionAssessment, replacement_column))
+            .where(getattr(AssertionAssessment, target_column) == row.id)
+            .order_by(AssertionAssessment.recorded_at, AssertionAssessment.id)).all()
+        history = [{
+            "operation": item.operation, "method_code": item.method_code, "reason_code": item.reason_code,
+            "from_status": item.from_status, "to_status": item.to_status,
+            "from_verification": item.from_verification, "to_verification": item.to_verification,
+            "effective_at": item.effective_at.isoformat(), "recorded_at": item.recorded_at.isoformat(),
+            # C05.2-final EXT-C052-01: the version this entry produced (an If-Match command can only produce expected+1) and
+            # whether the reader is its author; neither tells the reader anything new.
+            "target_version": item.target_version,
+            "actor": {"display_name": f"{first} {last}", "is_self": viewer_user_id is not None and actor_user_id == viewer_user_id},
+            "replacement_public_id": str(replacement) if replacement else None,
+            "acting_encounter_invalidated": acting_status == "ENTERED_IN_ERROR",
+        } for item, first, last, replacement, acting_status, actor_user_id in rows]
+        # RV04 CS-A1 / M15 (open clinical question): the state set by an assessment whose acting encounter was later
+        # invalidated is kept (never reverted automatically) but flagged for clinical review.
+        result["assessment_encounter_invalidated"] = bool(history and history[-1]["acting_encounter_invalidated"])
+        if detail:
+            # RV03 F4 / RV04 CS-A4: staff names and the assessment history only for full dossier readers (not alert-only).
+            result["recorder"] = {"display_name": f"{recorder.first_name} {recorder.last_name}"} if recorder else None
+            result["history"] = history
         return result
 
     def _audit(self, db, principal, code, public_id, request_id, target_type):

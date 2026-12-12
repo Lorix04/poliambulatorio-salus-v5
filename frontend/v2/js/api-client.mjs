@@ -1,3 +1,6 @@
+/** C05.1 FE-50: no header at all without a key (the server keeps its unchanged non-idempotent behaviour). */
+const idempotencyHeaders = (key) => (key ? { "Idempotency-Key": key } : {});
+
 export class ApiError extends Error {
   constructor(status, payload) {
     super(payload?.message ?? "Request failed");
@@ -34,7 +37,11 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     let payload = null;
     if (response.status !== 204) {
       // C02: a proxy error page (502/504 HTML) is not JSON; it must surface as an ApiError, never as a SyntaxError.
-      try { payload = await response.json(); } catch (error) { if (response.ok) throw error; payload = null; }
+      // C05.1 EXT-C05-01: a 2xx whose body cannot be read is still a confirmed outcome: keep its status for the caller.
+      try { payload = await response.json(); } catch (error) {
+        if (response.ok) { signal?.throwIfAborted(); const unreadable = new ApiError(response.status, null); unreadable.bodyUnreadable = true; throw unreadable; }
+        payload = null;
+      }
     }
     // Some transports finish parsing despite cancellation. Never publish stale data.
     signal?.throwIfAborted();
@@ -46,8 +53,10 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     return payload?.data ?? null;
   }
 
+  // C05.1 FE-69: an array value becomes a repeated parameter (status=A&status=B), as FastAPI list queries expect.
   const query = (values) => new URLSearchParams(
-    Object.entries(values).filter(([, value]) => value !== undefined && value !== null),
+    Object.entries(values).filter(([, value]) => value !== undefined && value !== null)
+      .flatMap(([key, value]) => (Array.isArray(value) ? value.map((item) => [key, item]) : [[key, value]])),
   ).toString();
 
   return {
@@ -71,12 +80,15 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     }),
     listReports: (page = 1, pageSize = 25, encounterPublicId = null, status = null) => request(`/api/v2/reports?${query({ page, page_size: pageSize, encounter_public_id: encounterPublicId, status })}`, { unwrap: false }),
     getReport: (id) => request(`/api/v2/reports/${id}`, { unwrap: false }),
-    createReport: (encounter, body) => request(`/api/v2/encounters/${encounter}/reports`, { method:"POST", body, authenticated:true, unwrap:false }),
+    // C05.1 FE-50: the clinical creates take an optional Idempotency-Key (one per logical operation, see doctor-logic).
+    createReport: (encounter, body, idempotencyKey) => request(`/api/v2/encounters/${encounter}/reports`, { method:"POST", body, authenticated:true, unwrap:false, extraHeaders: idempotencyHeaders(idempotencyKey) }),
     changeReport: (id, action, body, etag) => request(`/api/v2/reports/${id}/${action}`, { method:action === "draft" ? "PATCH" : "POST", body, authenticated:true, unwrap:false, extraHeaders:{"If-Match":etag} }),
-    async uploadDocument(form) {
+    async uploadDocument(form, idempotencyKey) {
       const signal = requestSignal();
-      const response = await fetchImpl("/api/v2/documents", { method:"POST", credentials:"include", cache:"no-store", headers:{"X-CSRF-Token":getCsrfToken()}, body:form, signal });
-      const payload = await response.json();
+      const response = await fetchImpl("/api/v2/documents", { method:"POST", credentials:"include", cache:"no-store", headers:{"X-CSRF-Token":getCsrfToken(), ...idempotencyHeaders(idempotencyKey)}, body:form, signal });
+      // C05 D-19: a proxy refusal (e.g. nginx 413) has no JSON body; its status still decides the message.
+      const payload = await response.json().catch(() => (response.ok ? null : {}));
+      if (response.ok && payload === null) { const unreadable = new ApiError(response.status, {}); unreadable.bodyUnreadable = true; throw unreadable; }
       signal?.throwIfAborted();
       if (response.status === 401) onUnauthorized();
       if (!response.ok) throw new ApiError(response.status, payload);
@@ -176,11 +188,16 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
       method: "POST", authenticated: true, unwrap: false,
       extraHeaders: { "If-Match": etag },
     }),
-    listEncounters: (page = 1, pageSize = 25) => request(`/api/v2/encounters?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listEncounters: (page = 1, pageSize = 25, filters = {}) => request(`/api/v2/encounters?${query({ page, page_size: pageSize, ...filters })}`, { unwrap: false }),
     getEncounter: (publicId) => request(`/api/v2/encounters/${publicId}`, { unwrap: false }),
     listNurseOptions: (id, page, pageSize) => request(`/api/v2/encounters/${id}/participant-options?${query({ page, page_size: pageSize })}`, { unwrap: false }),
     listNurseAssignments: (id, page, pageSize) => request(`/api/v2/encounters/${id}/participants?${query({ page, page_size: pageSize })}`, { unwrap: false }),
-    assignNurse: (id, body) => request(`/api/v2/encounters/${id}/participants`, { method: "POST", authenticated: true, body }),
+    // C05.2-final ADR-049: server-issued operation tokens (the key is the Idempotency-Key of ONE logical create; memory only).
+    issueOperation: (body) => request("/api/v2/operations", { method: "POST", authenticated: true, body }),
+    pendingOperations: async (targetPublicId) => (await request(`/api/v2/operations?${query({ target_public_id: targetPublicId })}`, { unwrap: false }))?.payload?.items ?? [],
+    cancelOperation: (id) => request(`/api/v2/operations/${id}/cancel`, { method: "POST", authenticated: true }),
+    acknowledgeOperation: (id) => request(`/api/v2/operations/${id}/acknowledge`, { method: "POST", authenticated: true }),
+    assignNurse: (id, body, idempotencyKey) => request(`/api/v2/encounters/${id}/participants`, { method: "POST", authenticated: true, body, extraHeaders: idempotencyHeaders(idempotencyKey) }),
     endNurseAssignment: (id, etag) => request(`/api/v2/encounter-participants/${id}/end`, {
       method: "POST", authenticated: true, extraHeaders: { "If-Match": etag },
     }),
@@ -192,11 +209,26 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
       method: "POST", authenticated: true, unwrap: false,
       extraHeaders: { "If-Match": etag },
     }),
-    getDossier: (patientPublicId) => request(`/api/v2/patients/${patientPublicId}/dossier`),
-    createObservation: (encounterPublicId, body) => request(`/api/v2/encounters/${encounterPublicId}/observations`, {
-      method: "POST", authenticated: true, body, unwrap: false,
+    // C05 FE-42 (ADR-037, D-C05-01): invalidation and correction take a reason from the closed lists in doctor-logic.mjs.
+    enterEncounterInError: (publicId, reasonCode, etag) => request(`/api/v2/encounters/${publicId}/entered-in-error`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
+      extraHeaders: { "If-Match": etag },
     }),
-    createClinicalAssertion: (encounterPublicId, kind, body) => request(`/api/v2/encounters/${encounterPublicId}/${kind}`, { method: "POST", authenticated: true, body, unwrap: false }),
+    correctObservation: (publicId, body, etag) => request(`/api/v2/observations/${publicId}`, {
+      method: "PATCH", authenticated: true, body, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    enterObservationInError: (publicId, reasonCode, etag) => request(`/api/v2/observations/${publicId}/entered-in-error`, {
+      method: "POST", authenticated: true, body: { reason_code: reasonCode }, unwrap: false,
+      extraHeaders: { "If-Match": etag },
+    }),
+    getDossier: (patientPublicId) => request(`/api/v2/patients/${patientPublicId}/dossier`),
+    createObservation: (encounterPublicId, body, idempotencyKey) => request(`/api/v2/encounters/${encounterPublicId}/observations`, {
+      method: "POST", authenticated: true, body, unwrap: false, extraHeaders: idempotencyHeaders(idempotencyKey),
+    }),
+    createClinicalAssertion: (encounterPublicId, kind, body, idempotencyKey) => request(`/api/v2/encounters/${encounterPublicId}/${kind}`, { method: "POST", authenticated: true, body, unwrap: false, extraHeaders: idempotencyHeaders(idempotencyKey) }),
+    // C05.2 ADR-048: assertion lifecycle (verification | correction | entered-in-error | resolution), If-Match of the version read.
+    assessAssertion: (encounterPublicId, kind, publicId, action, body, etag) => request(`/api/v2/encounters/${encounterPublicId}/assertions/${kind}/${publicId}/${action}`, { method: "POST", authenticated: true, body, unwrap: false, extraHeaders: { "If-Match": etag } }),
     listClinicalCodes: (page = 1, pageSize = 100) => request(`/api/v2/clinical-codes?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     governanceOrganization: () => request("/api/v2/governance/organization"),
     governanceLocations: (page = 1) => request(`/api/v2/governance/locations?page=${page}`, { unwrap: false }),

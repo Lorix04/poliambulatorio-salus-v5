@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends, Query, Request, Response, UploadFile, File, Form
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, UploadFile, File, Form
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, WithJsonSchema
 from sqlalchemy.orm import Session
@@ -9,6 +9,11 @@ from app.v2.identity.service import AuthenticatedSession
 from app.v2.shared.http import strong_etag, require_if_match
 from app.v2.shared.pagination import page_response
 from app.v2.documents.storage import MAX_BYTES, StorageError
+from app.v2.shared.idempotency import KEY_PATTERN, idempotency_request, mark_replay
+from hashlib import sha256
+
+# C05.1 FE-50: optional Idempotency-Key on report create and document upload (absent = unchanged behaviour).
+IdempotencyKey = Header(default=None, alias="Idempotency-Key", pattern=KEY_PATTERN)
 
 router = APIRouter(prefix="/api/v2", tags=["Reports and documents"])
 
@@ -20,10 +25,15 @@ class CreateInput(DraftInput):
 
 class AmendmentInput(DraftInput):
     base_version: int = Field(ge=1)
-    reason_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z0-9_]+$")
+    # C05 D-C05-01 (ADR-047): closed list of amendment reasons.
+    reason_code: Literal["CLINICAL_CORRECTION", "ADDENDUM", "TRANSCRIPTION_ERROR"]
 
 class ReasonInput(BaseModel):
     reason_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z0-9_]+$")
+
+class ReportInvalidationInput(BaseModel):
+    # C05 D-C05-01 (ADR-047): same closed list as encounter and observation invalidation.
+    reason_code: Literal["WRONG_PATIENT", "WRONG_ENCOUNTER", "DATA_ENTRY_ERROR", "DUPLICATE_RECORD"]
 
 def principal(request, db, authenticated, permission):
     return request.app.state.authorization_service.require(db, authenticated, permission, request_id=request.headers.get("X-Request-ID"))
@@ -34,10 +44,12 @@ def output(row, response, service):
     return {"data": service.summary(row)}
 
 @router.post("/encounters/{public_id}/reports", status_code=201)
-def create(public_id: UUID, payload: CreateInput, request: Request, response: Response, db: Session=Depends(_db), auth: AuthenticatedSession=Depends(authenticated_mutation)):
+def create(public_id: UUID, payload: CreateInput, request: Request, response: Response, db: Session=Depends(_db), auth: AuthenticatedSession=Depends(authenticated_mutation), idempotency_key: str | None=IdempotencyKey):
     actor = principal(request, db, auth, "report.manage")
     service = request.app.state.report_service
-    row = service.create(db, actor, encounter_public_id=public_id, **payload.model_dump(), request_id=request.headers.get("X-Request-ID"))
+    idem = idempotency_request("report.create", actor, idempotency_key, scope=(public_id,), payload=payload.model_dump(mode="json"))
+    row = service.create(db, actor, encounter_public_id=public_id, **payload.model_dump(), request_id=request.headers.get("X-Request-ID"), idempotency=idem)
+    mark_replay(response, idem)
     return output(row, response, service)
 
 @router.get("/reports")
@@ -73,22 +85,26 @@ def amend(public_id: UUID, payload: AmendmentInput, request: Request, response: 
     return mutation("amendments", public_id, payload.model_dump(), request, response, db, auth)
 
 @router.post("/reports/{public_id}/entered-in-error")
-def invalidate(public_id: UUID, payload: ReasonInput, request: Request, response: Response, db: Session=Depends(_db), auth: AuthenticatedSession=Depends(authenticated_mutation)):
+def invalidate(public_id: UUID, payload: ReportInvalidationInput, request: Request, response: Response, db: Session=Depends(_db), auth: AuthenticatedSession=Depends(authenticated_mutation)):
     return mutation("entered-in-error", public_id, payload.model_dump(), request, response, db, auth)
 
 DocumentUploadFile = Annotated[UploadFile, File(), WithJsonSchema({"type": "string", "format": "binary"})]
 
 
 @router.post("/documents", status_code=201)
-async def upload(request: Request, *, target_type: Literal["Patient", "Encounter", "ReportVersion"]=Form(...), target_public_id: UUID=Form(...), kind: Literal["CLINICAL", "ADMINISTRATIVE"]=Form(...), category: str | None=Form(None, max_length=64), file: DocumentUploadFile, db: Session=Depends(_db), auth: AuthenticatedSession=Depends(authenticated_mutation)):
+async def upload(request: Request, *, target_type: Literal["Patient", "Encounter", "ReportVersion"]=Form(...), target_public_id: UUID=Form(...), kind: Literal["CLINICAL", "ADMINISTRATIVE"]=Form(...), category: str | None=Form(None, max_length=64), file: DocumentUploadFile, response: Response, db: Session=Depends(_db), auth: AuthenticatedSession=Depends(authenticated_mutation), idempotency_key: str | None=IdempotencyKey):
     actor = principal(request, db, auth, "document.upload")
     data = await file.read(MAX_BYTES+1)
     if len(data)>MAX_BYTES:
         return JSONResponse(status_code=413, content={"code":"PAYLOAD_TOO_LARGE","message":"Document exceeds the size limit","details":{"max_bytes":MAX_BYTES}})
+    # C05.1 FE-50: the fingerprint covers the target, kind, category, file name, declared type and the bytes' SHA-256.
+    idem = idempotency_request("document.upload", actor, idempotency_key, scope=(target_type, target_public_id), payload={
+        "kind": kind, "category": category, "filename": file.filename, "declared_mime": file.content_type, "sha256": sha256(data).hexdigest()})
     try:
-        result = request.app.state.document_service.upload(db, actor, target_type=target_type, target_public_id=target_public_id, kind=kind, category=category, data=data, filename=file.filename, declared_mime=file.content_type, request_id=request.headers.get("X-Request-ID"))
+        result = request.app.state.document_service.upload(db, actor, target_type=target_type, target_public_id=target_public_id, kind=kind, category=category, data=data, filename=file.filename, declared_mime=file.content_type, request_id=request.headers.get("X-Request-ID"), idempotency=idem)
     except StorageError:
         return JSONResponse(status_code=415, content={"code":"UNSUPPORTED_MEDIA_TYPE","message":"Document format or storage validation failed","details":{"allowed_types":["application/pdf","image/jpeg","image/png"]}})
+    mark_replay(response, idem)
     return {"data": result}
 
 @router.get("/documents/{public_id}/content")

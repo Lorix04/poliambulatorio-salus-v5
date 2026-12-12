@@ -21,7 +21,8 @@ test("Decision 2: allergy states are confirmed, to verify, none known, or unavai
 });
 
 test("Decision 1: a preliminary value never replaces a missing definitive value", async () => {
-  const pages = await read("doctor-pages.mjs");
+  // C05.2 A01.w: the notice text moved to the shared clinical-projections.mjs (missingValueNotice), used by doctor-pages.
+  const pages = (await read("doctor-pages.mjs")) + (await read("clinical-projections.mjs"));
   assert.ok(pages.includes("Nessun valore definitivo corrente per"));
   assert.ok(pages.includes("un valore preliminare non lo sostituisce"));
 });
@@ -60,13 +61,19 @@ test("Delta review F-01: a coded absence statement is specific, never a general 
   assert.equal(allergyOverview([{ assertion: "KNOWN_ABSENT", status: "ACTIVE", code: null }]).state, "NONE_KNOWN");
   assert.equal(allergyOverview([{ assertion: "KNOWN_ABSENT", status: "ACTIVE", code: "PEN", display: "Penicillina" }]).state, "UNAVAILABLE");
   const pages = await read("doctor-pages.mjs");
-  assert.match(pages, /render:\(row\)=>h\("strong", \{ text: row\.assertion \? allergyStatementText\(row\) : row\.display/);
+  // C05.2 adaptation (A–D UI): the same expression moved to the shared assertionItemText helper used by the list cell.
+  assert.match(pages, /const assertionItemText = \(row\) => \(row\.assertion \? allergyStatementText\(row\) : row\.display/);
+  assert.match(pages, /render:\(row\)=>h\("div", \{\}, h\("strong", \{ text: assertionItemText\(row\) \}\)/);
 });
 
 test("Delta review F-03/F-04: the banner lists every confirmed allergy; pending statements use neutral wording", async () => {
   const pages = await read("doctor-pages.mjs");
-  assert.match(pages, /confirmed\.map\(\(row\) => row\.display \|\| "Allergia presente"\)\.join\(", "\)/);
-  assert.ok(pages.includes("Dichiarazione allergica da verificare: "));
+  // C05.2 adaptation (ADR-048 §4): every documented allergy is still listed; each now carries its verification qualifier.
+  assert.match(pages, /confirmed\.map\(\(row\) => `\$\{row\.display \|\| "Allergia presente"\} \(\$\{allergyTier\(row\) === "DOCUMENTED_VERIFIED" \? "verificata" : "non verificata"\}\)`\)\.join\(", "\)/);
+  // C05.2 adaptation (§16 CS52-02): the neutral pending wording moved, unchanged, to pendingAllergyNotice (per-cause provenance).
+  const assertionLogic = await read("doctor-assertion-logic.mjs");
+  assert.ok(assertionLogic.includes("Dichiarazione allergica da verificare: "));
+  assert.match(pages, /alertBox\(pendingAllergyNotice\(verification\), "warning"\)/);
   const workflow = await read("workflow-pages.mjs");
   assert.match(workflow, /row\.status === "CHECKED_IN" && row\.clinical_access_invalidated \? alertBox\("La registrazione di questa visita/);
 });
@@ -81,7 +88,7 @@ test("Q-F05: a definitive value invalidated directly, with only a preliminary le
   assert.deepEqual(missingCurrentValues(rows).map((r) => r.public_id), ["eie"]);
   const fixed = [{ public_id: "new", code: "BP", status: "FINAL", effective_at: "2026-11-29T14:00:00Z", is_current: true }, ...rows];
   assert.deepEqual(missingCurrentValues(fixed), []);
-  const pages = await read("doctor-pages.mjs");
+  const pages = (await read("doctor-pages.mjs")) + (await read("clinical-projections.mjs"));  // C05.2 A01.w
   assert.ok(pages.includes("l'ultimo valore definitivo registrato è stato invalidato"));
 });
 

@@ -1,5 +1,12 @@
 # Registro delle decisioni
 
+## C05.2-final — 2026-12-12 (chiusura tecnica Doctor)
+
+[ADR-049](adr/ADR-049-server-operation-tokens-and-reconciliation.md), [ADR-048](adr/ADR-048-clinical-assertion-lifecycle-and-controlled-catalogs.md) rev. 5:
+- **Token di operazione lato server (EXT-C051-01, EXT-C052-02).** I sette create del Doctor usano un token emesso dal server, legato a utente, organizzazione, operazione e bersaglio, consumato nella stessa transazione della scrittura. La riconciliazione è in sola lettura e sopravvive a riautenticazione, ricarica, chiusura della scheda e riavvio del browser, senza dati nel browser. Un nuovo valore identico richiede un'azione esplicita. Nessuna modifica RBAC; scadenza 12 h, conservazione 30 giorni (job di eliminazione in C08).
+- **Riconciliazione delle valutazioni A–D (EXT-C052-01).** Dopo un 412 la UI confronta i dati della voce di storia alla versione attesa+1 (metodo ed esito, motivo, data, sostituta) e il suo autore (`is_self`). Non dichiara mai «non applicata» senza prova.
+- **Catene di correzione delle allergie (M3c/M3b).** Mitigazione tecnica: avviso prudenziale «da rivalutare», nessuna conclusione automatica. La regola clinica resta aperta (validazione professionale).
+
 ## C04.2 — 2026-12-09 (chiusura Patient)
 
 [ADR-046](adr/ADR-046-patient-portal-relink.md):

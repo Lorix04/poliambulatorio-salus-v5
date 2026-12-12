@@ -1,31 +1,42 @@
 import { alertBox, confirmationDialog, h, loadingState, serviceError, setBusy, validationSummary } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
+import { assertionFailure, createServerOperation, outcomeText, serverOperationNotice } from "./doctor-logic.mjs";
 
 const taskTypes = {
   VITAL_SIGNS: "Rilevazione parametri",
   CLINICAL_RECORD: "Supporto alla cartella clinica",
 };
 
-export function nurseAssignmentPanel(api, encounterId) {
+export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
   const title = h("h2", { id: "nurse-assignments-title", tabindex: "-1", text: "Attività infermieristiche" });
   const feedback = h("div", { role: "status" });
   const body = h("div", { className: "stack" }, loadingState());
   const panel = h("section", { className: "card doctor-card stack", "aria-labelledby": title.id }, title, feedback, body);
   let pending = false;
+  // C05.2-final RV21 A2 (WCAG 2.4.3): replacing the feedback may remove the control that had focus; the new notice takes it.
+  const show = (node) => { node.tabIndex = -1; feedback.replaceChildren(node); node.focus(); };
+  // C05.2-final ADR-049: one server operation token per assignment (server-side reconciliation, memory only).
+  const assignOps = createServerOperation({ api, operation: "clinical.participant.assign", targetType: "Encounter", targetId: encounterId });
 
   const update = async (operation, success) => {
     if (pending) return;
     pending = true;
     feedback.replaceChildren();
     try {
-      await operation();
+      try { await operation(); }
+      catch (error) {
+        // C05.2 EXT-C051-02: an IDEMPOTENCY_* 409 is the outcome of this very request (in progress, key reuse), not a changed
+        // list: the caller classifies it and keeps the key when the outcome is uncertain.
+        // C05.2-final ADR-049: an OPERATION_* 409 (token unknown, expired, cancelled) is also the outcome of this request.
+        if (/^(IDEMPOTENCY|OPERATION)_/.test(String(error?.code || "")) || (error.status !== 409 && error.status !== 412 && error.status !== 404)) throw error;
+        await load();
+        feedback.append(alertBox("Le attività sono cambiate. Verifica l’elenco aggiornato.", "warning"));
+        title.focus();
+        return;
+      }
+      // C05.2 EXT-C051-02: the write is confirmed; a failed list refresh is reported as such and never invites a repeat.
       feedback.textContent = success;
-      await load();
-      title.focus();
-    } catch (error) {
-      if (error.status !== 409 && error.status !== 412 && error.status !== 404) throw error;
-      await load();
-      feedback.append(alertBox("Le attività sono cambiate. Verifica l’elenco aggiornato.", "warning"));
+      if (await load() === false) feedback.replaceChildren(alertBox(`${success} L’elenco non si è aggiornato: ricarica la pagina. Non ripetere l’operazione: è già registrata.`, "warning"));
       title.focus();
     } finally {
       pending = false;
@@ -64,19 +75,37 @@ export function nurseAssignmentPanel(api, encounterId) {
     const form = h("form", { className: "stack", novalidate: true },
       h("label", { className: "field" }, "Infermiere", nurse),
       h("label", { className: "field" }, "Tipo di attività", task), submit);
-    form.onsubmit = async (event) => {
-      event.preventDefault();
-      if (pending || validationSummary(form)) return;
+    const send = async (options = {}) => {
       setBusy(submit, true);
+      const body = { staff_public_id: nurse.value, task_scope: task.value }; let key = null;
       try {
-        await update(() => api.assignNurse(encounterId, {
-          staff_public_id: nurse.value, task_scope: task.value,
-        }), "Attività assegnata.");
+        const ready = await assignOps.prepare(options);
+        if (ready.kind !== "ready") {
+          // C05.2-final ADR-049: an earlier assignment recorded, in progress or not verifiable: no new write without a choice.
+          const notice = serverOperationNotice(ready);
+          const box = alertBox(outcomeText(notice), "warning");
+          if (notice.action) box.lastElementChild.append(h("button", { className: "button button--secondary", type: "button", text: notice.action,
+            onClick: () => send(ready.kind === "completed-before" ? { newValue: ready.rows } : { acknowledged: ready.rows }) }));
+          show(box);
+          return;
+        }
+        key = ready.key;
+        await update(() => api.assignNurse(encounterId, body, key), "Attività assegnata.");
+        assignOps.settle("done");
       } catch (error) {
-        feedback.replaceChildren(serviceError(error));
+        // C05.1 EXT-C05-01: a 5xx or a lost response may follow a committed assignment; the next submit asks the server.
+        const outcome = assertionFailure(error, "participants");
+        assignOps.settle(outcome.kind);
+        show(["uncertain", "confirmed", "conflict"].includes(outcome.kind) ? alertBox(outcomeText(outcome), "warning") : serviceError(error));
       } finally {
+        assignOps.release(key);
         setBusy(submit, false);
       }
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (pending || validationSummary(form)) return;
+      send();
     };
     return form;
   };
@@ -88,8 +117,10 @@ export function nurseAssignmentPanel(api, encounterId) {
         collectAllPages((page, size) => api.listNurseAssignments(encounterId, page, size)),
       ]);
       body.replaceChildren(assignmentList(assignments.items), assignmentForm(options.items));
+      return true;
     } catch (error) {
       body.replaceChildren(serviceError(error, load));
+      return false;
     }
   }
 

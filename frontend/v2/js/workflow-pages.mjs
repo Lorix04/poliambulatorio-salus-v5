@@ -560,7 +560,13 @@ export function reasonDialog({ title, message, contextRows = [], consequences = 
   form.onsubmit = async (event) => {
     event.preventDefault(); if (validationSummary(form)) return; setBusy(confirm, true);
     try { await onConfirm(form.elements.reason.value); dialog.close(); }
-    catch (error) { form.querySelector(".alert")?.remove(); const failure = alertBox(errorMessage(error), "danger"); failure.tabIndex = -1; form.firstChild.append(failure); }
+    catch (error) {
+      // C05.1 A11Y-C051-02: errorMessage may return { text, tone, settled } for a write that may already be applied; then
+      // the dialog shows a warning (not an error) and drops Confirm so the same command is not sent again from here.
+      const result = errorMessage(error); const { text, tone = "danger", settled = false } = result && typeof result === "object" ? result : { text: result };
+      form.querySelector(".alert")?.remove(); const failure = alertBox(text, tone); failure.tabIndex = -1; form.firstChild.append(failure);
+      if (settled) confirm.remove();
+    }
     finally {
       setBusy(confirm, false);
       // Round-4 review S2 (as A1): disabling the focused confirm moved focus to <body>; after a failure the error takes it.

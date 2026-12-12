@@ -124,6 +124,16 @@ CareRelationship può concedere capability cliniche soltanto a un Practitioner c
 
 Questa policy impedisce enumeration. Un Doctor che prova un Patient/Report/Document UUID arbitrario senza relazione riceve 404; un Doctor che vede legittimamente un Report ma non può emendarlo riceve 403. `ACCESS_DENIED` viene auditato in modo minimizzato senza confermare l'esistenza della risorsa.
 
+## Token di operazione (C05.2-final, ADR-049)
+
+| Endpoint | Chi | Condizione |
+|---|---|---|
+| `POST /api/v2/operations` | solo ruolo attivo DOCTOR con il permesso già esistente dell'operazione (`observation.create`, `encounter.manage`, `report.manage`, `document.upload`) | altrimenti 403; il bersaglio non è verificato all'emissione (nessun oracolo di esistenza): il vincolo bersaglio/relazione è verificato alla scrittura dalla normale autorizzazione |
+| `GET /api/v2/operations`, `GET /api/v2/operations/{id}` | lo stesso account che ha emesso il token, ruolo attivo con uno dei permessi sopra | token di altri account: 404; sola lettura, nessun audit |
+| `POST /api/v2/operations/{id}/cancel`, `POST /api/v2/operations/{id}/acknowledge` | lo stesso account che ha emesso il token | token di altri account: 404 |
+
+Nessun nuovo permesso né modifica RBAC: il token non conferisce accesso a dati clinici; la scrittura richiede sempre sessione, ruolo, permesso e relazione di cura validi.
+
 ## Classificazione documenti
 
 `Document.kind` è `CLINICAL` o `ADMINISTRATIVE`; `category` può dettagliare la classe. La sensibilità non è mai dedotta dal filename. Reception accede ai documenti `ADMINISTRATIVE` secondo permission. Per `CLINICAL` riceve soltanto metadata minima quando amministrativamente necessaria e non può leggere/scaricare il body salvo una futura policy clinica esplicita. Doctor e Patient seguono ownership, CareRelationship e field policy cliniche.

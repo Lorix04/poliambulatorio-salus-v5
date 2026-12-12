@@ -72,15 +72,29 @@ const auditEvents = Object.freeze({PATIENT_READ:'Lettura dati paziente',ACCESS_D
   MFA_CHALLENGE_STARTED:'Password verificata, secondo fattore richiesto',MFA_FACTOR_ENROLLED:'Secondo fattore aggiunto',MFA_FACTOR_REVOKED:'Secondo fattore rimosso',MFA_CHALLENGE_SUCCEEDED:'Secondo fattore verificato',
   MFA_CHALLENGE_FAILED:'Secondo fattore non valido',MFA_RECOVERY_CODE_USED:'Codice di recupero usato',MFA_RECOVERY_CODES_REGENERATED:'Codici di recupero rigenerati',
   MFA_FACTORS_RESET:'Secondo fattore reimpostato da amministratore',LOGIN_VERIFIED_ALTERNATIVE:'Accesso con verifica rafforzata',
-  SESSION_REVOKED:'Sessioni revocate',AUTH_THROTTLE_ACTIVATED:'Blocco temporaneo dei tentativi'});
+  SESSION_REVOKED:'Sessioni revocate',AUTH_THROTTLE_ACTIVATED:'Blocco temporaneo dei tentativi',
+  // C05.1 C05-XR-02: the Doctor's clinical events are named, not shown as raw codes (the filter list is C09 scope).
+  ENCOUNTER_STARTED:'Accesso clinico avviato',ENCOUNTER_COMPLETED:'Accesso clinico completato',ENCOUNTER_ENTERED_IN_ERROR:'Accesso clinico invalidato',
+  ENCOUNTER_PARTICIPANT_ASSIGNED:'Infermiere assegnato',ENCOUNTER_PARTICIPANT_ENDED:'Assegnazione infermiere terminata',
+  OBSERVATION_CREATED:'Parametro registrato',OBSERVATION_CORRECTED:'Parametro corretto',OBSERVATION_ENTERED_IN_ERROR:'Parametro invalidato',
+  CLINICAL_ASSERTION_CREATED:'Allergia, problema o terapia registrati',DOSSIER_READ:'Consultazione dossier clinico',
+  // C05.2 ADR-048: assertion lifecycle (verify, refute, correct, entered-in-error, resolve).
+  ASSERTION_VERIFIED:'Voce clinica verificata',ASSERTION_REFUTED:'Voce clinica esclusa dopo verifica',ASSERTION_CORRECTED:'Voce clinica corretta',
+  ASSERTION_ENTERED_IN_ERROR:'Voce clinica annullata per errore',ASSERTION_RESOLVED:'Voce clinica risolta',
+  REPORT_DRAFT_CREATED:'Bozza di referto creata',REPORT_DRAFT_UPDATED:'Bozza di referto aggiornata',REPORT_AMENDED:'Referto rettificato',
+  REPORT_ENTERED_IN_ERROR:'Referto invalidato',REPORT_READ:'Consultazione referto',DOCUMENT_UPLOADED:'Documento caricato',
+  DOCUMENT_DOWNLOAD:'Download documento',APPOINTMENT_CANCELLED:'Appuntamento annullato'});
 const roleNames = Object.freeze({DOCTOR:'Medico',NURSE:'Infermiere',PATIENT:'Paziente',RECEPTION:'Reception',AUDITOR:'Auditor',HEALTH_MANAGER:'Health Manager',SYSADMIN:'Amministratore'});
-const targetNames = Object.freeze({PATIENT:'Paziente',REPORT:'Referto',SESSION:'Sessione',DOCUMENT:'Documento',USER:'Utente',ENCOUNTER:'Accesso clinico'});
+const targetNames = Object.freeze({PATIENT:'Paziente',REPORT:'Referto',SESSION:'Sessione',DOCUMENT:'Documento',USER:'Utente',ENCOUNTER:'Accesso clinico',
+  // C05.2 C052-AUD-01: resource type only (never clinical content); lookup is case-insensitive (the server stores model names).
+  ALLERGY:'Allergia',PROBLEM:'Problema clinico',MEDICATIONSTATEMENT:'Farmaco dichiarato',OBSERVATION:'Parametro clinico',APPOINTMENT:'Appuntamento'});
 const scopeNames = Object.freeze({LONGITUDINAL:'Longitudinale',FOLLOW_UP:'Follow-up'});
 const roomNames = Object.freeze({VISIT:'Visita specialistica',CARDIOLOGY:'Cardiologia',DERMATOLOGY:'Dermatologia'});
 const nameOf = (dict, code) => dict[code] || String(code || '—').replaceAll('_',' ');
+const targetName = (type) => targetNames[String(type || '').toUpperCase()] || nameOf(targetNames, type);
 const allowedMeta=['reason_code','permission_code','session_count','role_code','delivery_channel_kind'];
 function showAuditDetail(row,trigger){dialog('Dettaglio evento di audit',mk('div','gov-detail-modal',
-  dl([['Evento',nameOf(auditEvents,row.event_code)],['Data e ora',formatDate(row.occurred_at,{dateStyle:'long',timeStyle:'medium'})],['Esito',statusBadge(row.outcome)],['Ruolo',nameOf(roleNames,row.active_role_code)],['Risorsa',nameOf(targetNames,row.target_type)],['Request ID',row.request_id],['Identificativo evento',row.public_id]]),
+  dl([['Evento',nameOf(auditEvents,row.event_code)],['Data e ora',formatDate(row.occurred_at,{dateStyle:'long',timeStyle:'medium'})],['Esito',statusBadge(row.outcome)],['Ruolo',nameOf(roleNames,row.active_role_code)],['Risorsa',targetName(row.target_type)],['Request ID',row.request_id],['Identificativo evento',row.public_id]]),
   h('h3',{text:'Metadati consentiti'}),
   dl(Object.entries(row.metadata||{}).filter(([key])=>allowedMeta.includes(key)).map(([k,v])=>[k, String(v)]).length?Object.entries(row.metadata||{}).filter(([key])=>allowedMeta.includes(key)).map(([k,v])=>[k,String(v)]):[['Dettagli','Nessun altro metadato disponibile']]),
   notice('Questa vista non espone corpi clinici o altri dati sensibili.')
@@ -148,7 +162,7 @@ export function auditorRegistry({api}, {exportMode=false}={}){
     resultBody.replaceChildren(loadingState());
     try{const query = {...filters, page, page_size: 25}; // Canonical API default; UI can request another bounded page size.
     if (pageSize !== 25) query.page_size = pageSize;
-    const response=await api.listAuditEvents(query);if(current!==serial||!result.isConnected)return;const payload=response.payload;const data=payload;lastTotal=typeof data.total==='number'?data.total:null;const cols=[{label:'Ora',render:r=>formatDate(r.occurred_at,{hour:'2-digit',minute:'2-digit'})},{label:'Evento',render:r=>nameOf(auditEvents,r.event_code)},{label:'Ruolo',render:r=>nameOf(roleNames,r.active_role_code)},{label:'Esito',render:r=>statusBadge(r.outcome)},{label:'Risorsa',render:r=>nameOf(targetNames,r.target_type)},{label:'Request ID',render:r=>mk('span','gov-request',r.request_id?.slice(0,8)||'—')},{label:'Azioni',render:r=>rowAction('Dettagli',(event)=>showAuditDetail(r,event.currentTarget))}];
+    const response=await api.listAuditEvents(query);if(current!==serial||!result.isConnected)return;const payload=response.payload;const data=payload;lastTotal=typeof data.total==='number'?data.total:null;const cols=[{label:'Ora',render:r=>formatDate(r.occurred_at,{hour:'2-digit',minute:'2-digit'})},{label:'Evento',render:r=>nameOf(auditEvents,r.event_code)},{label:'Ruolo',render:r=>nameOf(roleNames,r.active_role_code)},{label:'Esito',render:r=>statusBadge(r.outcome)},{label:'Risorsa',render:r=>targetName(r.target_type)},{label:'Request ID',render:r=>mk('span','gov-request',r.request_id?.slice(0,8)||'—')},{label:'Azioni',render:r=>rowAction('Dettagli',(event)=>showAuditDetail(r,event.currentTarget))}];
     const changePage = delta => { page += delta; resultHeading.focus(); load(); };
     const pager=govPager({page,hasNext:Boolean(payload.links?.next),onPrevious:()=>changePage(-1),onNext:()=>changePage(1)});
     const size=select('size',[[10,'10'],[25,'25'],[50,'50'],[100,'100']]);

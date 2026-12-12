@@ -43,7 +43,10 @@ THROTTLE_HMAC_KEY = bytes.fromhex("22" * 32)
 
 def clear_identity_data(factory: sessionmaker[Session]) -> None:
     with factory.begin() as db:
-        db.execute(text('TRUNCATE TABLE legacy_provenance, migration_batches, consent_records, privacy_notice_versions, notifications, outbox_events, document_links, documents, report_versions, reports CASCADE'))
+        # C05.2 ADR-048: assertions and their assessments are never deleted row by row (guard trigger); test data is
+        # removed with TRUNCATE, which fires no row triggers. Catalog rows reference organizations and codes.
+        db.execute(text('TRUNCATE TABLE assertion_assessments, allergies, problems, medication_statements, observation_definition_units, observation_definitions, report_types CASCADE'))
+        db.execute(text("TRUNCATE TABLE legacy_provenance, migration_batches, consent_records, privacy_notice_versions, notifications, outbox_events, document_links, documents, report_versions, reports, operation_tokens CASCADE"))  # C05.2-final: operation_tokens (ADR-049)
         for model in (
             Observation, Allergy, MedicationStatement, Problem,
             EncounterParticipant, CareRelationship, Encounter,

@@ -5,7 +5,7 @@ import { icon } from "./icons.mjs";
 import { alertBox, backLink, emptyState, formatDate, h, loadingState, mountDialog, serviceError, setBusy, statusBadge, summaryList, validationSummary } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
-import { allergyOverview, allergyStatementText, currentObservations, isSourceInvalidated, mayOpenWithoutRefresh, missingCurrentValues, reportDocumentGroupView, reportDocumentGroups, reportLabel, reportStatusText } from "./clinical-projections.mjs";
+import { allergyChainReviewItemText, allergyTier, allergyOverview, currentObservations, pendingAllergyItemText, isSourceInvalidated, mayOpenWithoutRefresh, missingCurrentValues, missingValueNotice, reportDocumentGroupView, reportDocumentGroups, reportLabel, reportStatusText } from "./clinical-projections.mjs";
 
 const root = (extra = "") => h("main", { className: `page-main nurse-main ${extra}`, id: "main-content", tabindex: "-1" });
 const dayKey = (value) => value ? new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value)) : "";
@@ -353,18 +353,22 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
 
 // Decision 4 (C01.2 final): read-only allergies of the assigned patient (dossier already scoped to the active assignment).
 function nurseAllergyPanel(dossier) {
-  const { state, confirmed, verification } = allergyOverview(dossier.allergies);
+  const { state, confirmed, verification, review } = allergyOverview(dossier.allergies);
   const badge = (text, tone) => h("span", { className: `badge badge--${tone}`, text });
   const items = [
-    ...confirmed.map((row) => h("li", {}, h("strong", { text: row.display || "Allergia" }), badge("Allergia confermata", "danger"))),
-    ...verification.map((row) => h("li", {}, h("strong", { text: allergyStatementText(row) }), badge("Da verificare", "warning"))),
+    // C05.2 ADR-048 §4: «documentata» is not «confermata»: the badge states whether a doctor verified it (read-only).
+    ...confirmed.map((row) => h("li", {}, h("strong", { text: row.display || "Allergia" }), badge(allergyTier(row) === "DOCUMENTED_VERIFIED" ? "Allergia documentata e verificata" : "Allergia documentata, non verificata", "danger"))),
+    ...verification.map((row) => h("li", {}, h("strong", { text: pendingAllergyItemText(row) }), badge("Da verificare", "warning"))),
+    // C05.2-final M3c/M3b: an inconsistent correction chain, listed with every member (read-only, no conclusion).
+    ...review.map((entry) => h("li", {}, h("strong", { text: allergyChainReviewItemText(entry) }), badge("Da rivalutare", "warning"))),
   ];
   const summary = state === "NONE_KNOWN" ? "Nessuna allergia nota." : state === "UNAVAILABLE" ? "Informazione sulle allergie non disponibile." : null;
   return h("section", { className: "nurse-card nurse-allergies", "aria-label": "Allergie del paziente" },
     h("h3", { text: "Allergie" }),
     items.length ? h("ul", {}, ...items) : null,
     summary ? h("p", { className: "muted", text: summary }) : null,
-    verification.length ? h("p", { className: "muted", text: "Le voci da verificare provengono da un accesso clinico invalidato: segnalarle al medico." }) : null);
+    verification.length ? h("p", { className: "muted", text: "Le voci da verificare richiedono valutazione del medico: segnalarle al medico." }) : null,
+    review.length ? h("p", { className: "muted", text: "Le voci da rivalutare hanno una catena di correzioni non coerente: segnalarle al medico." }) : null);
 }
 
 export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, onRefresh }) {
@@ -400,7 +404,7 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, 
       : "Nessuna rilevazione registrata in questo accesso.";  // Lotto 2 / SEC-04: observations are those of the assigned access
     const missing = missingCurrentValues(observations);
     recent.querySelectorAll(".alert").forEach((node) => node.remove());
-    for (const row of missing) recent.append(alertBox(`Nessun valore definitivo corrente per ${row.display || row.code || "il parametro"}: l'ultimo valore definitivo registrato è stato invalidato e un valore preliminare non lo sostituisce.`, "warning"));
+    for (const row of missing) recent.append(alertBox(missingValueNotice(row), "warning"));  // C05.2 Q-F05: cause-specific text
     recent.hidden = !visible.length && !missing.length;
     list.replaceChildren(...visible.map((row) => h("li", {},
       h("strong", { text: row.display || row.code || "Parametro" }),

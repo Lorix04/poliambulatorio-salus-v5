@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -91,6 +93,9 @@ class IdempotencyRecord(EntityBase):
     __table_args__ = (
         UniqueConstraint("user_id", "endpoint", "idempotency_key", name="uq_idempotency_scope_key"),
         CheckConstraint("status IN ('IN_PROGRESS','COMPLETED')", name="ck_idempotency_status"),
+        # C05.1 FE-50 (migration 0025): one table for booking and clinical creates; a record points to at most one result.
+        CheckConstraint("(result_resource_type IS NULL) = (result_public_id IS NULL)", name="ck_idempotency_result_pair"),
+        CheckConstraint("result_appointment_id IS NULL OR result_public_id IS NULL", name="ck_idempotency_single_result"),
         Index("ix_idempotency_expiry", "expires_at"),
     )
 
@@ -100,10 +105,53 @@ class IdempotencyRecord(EntityBase):
     request_fingerprint: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     result_appointment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("appointments.id", ondelete="RESTRICT"), nullable=True)
+    # C05.1 FE-50: clinical creates (no health data: the resource type and its public id only).
+    organization_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True)
+    result_resource_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    result_public_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class OperationToken(EntityBase):
+    """C05.2-final EXT-C051-01 (ADR-049): server-issued identity of ONE logical clinical operation, created before the
+    mutation. ``public_id`` is the public handle (status, cancel, acknowledge); the secret key sent as Idempotency-Key is
+    stored only as its SHA-256 digest. No clinical content: operation name, target reference, fingerprint hash and the
+    result reference only. ISSUED -> CONSUMED (in the transaction of the clinical write) or ISSUED -> CANCELLED; both final
+    (trigger operation_token_transition_guard). Purged by the owner after ``retain_until`` (C08); a purged or unknown
+    ``op_`` key is refused, never treated as a first execution."""
+
+    __tablename__ = "operation_tokens"
+    __table_args__ = (
+        UniqueConstraint("key_digest", name="uq_operation_tokens_key_digest"),
+        CheckConstraint("status IN ('ISSUED','CONSUMED','CANCELLED')", name="ck_operation_tokens_status"),
+        CheckConstraint("(status = 'CONSUMED') = (consumed_at IS NOT NULL AND request_fingerprint IS NOT NULL AND result_public_id IS NOT NULL)",
+                        name="ck_operation_tokens_consumed"),
+        CheckConstraint("(status = 'CANCELLED') = (cancelled_at IS NOT NULL)", name="ck_operation_tokens_cancelled"),
+        CheckConstraint("(result_resource_type IS NULL) = (result_public_id IS NULL)", name="ck_operation_tokens_result_pair"),
+        CheckConstraint("usable_until > created_at AND retain_until >= usable_until", name="ck_operation_tokens_windows"),
+        Index("ix_operation_tokens_user_target", "user_id", "target_public_id", "created_at"),
+        Index("ix_operation_tokens_retain", "retain_until"),
+    )
+
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    organization_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    operation: Mapped[str] = mapped_column(String(80), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    target_public_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    key_digest: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    request_fingerprint: Mapped[bytes | None] = mapped_column(LargeBinary(32), nullable=True)
+    result_resource_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    result_public_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    usable_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    retain_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ResourceOccupancy(EntityBase):

@@ -3,6 +3,8 @@ from sqlalchemy import exists, func, or_, select
 from app.v2.identity.errors import ForbiddenError, InvalidStateError, PreconditionFailedError, ResourceNotFoundError
 from app.v2.patients.models import PatientAccountLink
 from app.v2.reports.models import Report, ReportVersion
+from app.v2.shared.idempotency import IdempotencyGuard
+from app.v2.clinical.catalogs import check_report_type
 
 RELEASED_VERSION_STATUSES = ("FINAL", "AMENDED")
 
@@ -18,12 +20,22 @@ class ReportService:
         self.clock, self.audit, self.clinical = clock, audit, clinical_context
         self.outbox = None  # F12 installs the transactional product-event port.
         self.document_links = lambda db, version_id: []
+        self.idempotency = IdempotencyGuard(clock)  # C05.1 FE-50
 
-    def create(self, db, principal, *, encounter_public_id, report_type, body, request_id=None):
+    def create(self, db, principal, *, encounter_public_id, report_type, body, request_id=None, idempotency=None):
         if not principal.has("report.manage"):
             raise ForbiddenError()
         with db.begin():
+            stored = self.idempotency.claim(db, principal, idempotency, resource_type="Report")
+            if stored is not None:
+                # C05.1 FE-50: a replay is re-authorized like a read of the report and of its encounter (masked 404).
+                context = self.clinical.resolve(db, principal, public_id=encounter_public_id, write=False)
+                row = self.authorized(db, principal, stored, write=False)
+                if row.encounter_id != context.encounter_id:
+                    raise ResourceNotFoundError()
+                return row
             context = self.clinical.resolve(db, principal, public_id=encounter_public_id, write=True)
+            check_report_type(db, organization_id=context.organization_id, code=report_type)  # C05.2 ADR-048 §6 / D-15
             sequence = (db.scalar(select(func.max(Report.sequence)).where(Report.encounter_id == context.encounter_id, Report.report_type == report_type)) or 0) + 1
             now = self.clock.now()
             row = Report(organization_id=context.organization_id, encounter_id=context.encounter_id, patient_id=context.patient_id, author_practitioner_id=context.practitioner_id, report_type=report_type, sequence=sequence, status="DRAFT", version=1, created_at=now, updated_at=now)
@@ -32,6 +44,7 @@ class ReportService:
             db.add(version); db.flush()
             row.current_version_id = version.id
             self._audit(db, principal, "REPORT_DRAFT_CREATED", row, request_id)
+            self.idempotency.complete(db, principal, idempotency, resource_type="Report", public_id=row.public_id)
         return row
 
     def mutate(self, db, principal, *, public_id, expected_version, action, body=None, reason_code=None, base_version=None, request_id=None):
@@ -180,7 +193,36 @@ class ReportService:
                 query = query.where(Report.status == status)
             total = db.scalar(select(func.count()).select_from(query.subquery()))
             rows = list(db.scalars(query.order_by(Report.created_at.desc(), Report.public_id).offset((page-1)*page_size).limit(page_size)))
-            items = [{**self.summary(row), "encounter_public_id": str(db.get(Encounter, row.encounter_id).public_id)} for row in rows]
+            items = [self.summary(row) for row in rows]
+            if rows:
+                # C05.1 CS-10 / L2-BL-01: one lookup for the whole page (no per-row reads) adds the encounter, the
+                # patient identity, the author and the current version number, so drafts of different patients can be
+                # told apart without opening them. Visibility was already decided by `query` above.
+                from app.v2.organization.models import Patient, Practitioner, StaffMember
+                details = {found.id: found for found in db.execute(
+                    select(Report.id, Encounter.public_id.label("encounter_public_id"),
+                           Patient.public_id.label("patient_public_id"), Patient.first_name, Patient.last_name,
+                           Patient.date_of_birth, StaffMember.first_name.label("author_first_name"),
+                           StaffMember.last_name.label("author_last_name"), ReportVersion.version_no)
+                    .join(Encounter, Encounter.id == Report.encounter_id)
+                    .join(Patient, Patient.id == Report.patient_id)
+                    .join(Practitioner, Practitioner.id == Report.author_practitioner_id)
+                    .join(StaffMember, StaffMember.id == Practitioner.staff_member_id)
+                    .outerjoin(ReportVersion, ReportVersion.id == Report.current_version_id)
+                    .where(Report.id.in_([row.id for row in rows])))}
+                self_id = (self.clinical.encounters._practitioner_id(db, principal)
+                           if principal.active_role_code == "DOCTOR" else None)
+                for item, row in zip(items, rows):
+                    found = details[row.id]
+                    item["encounter_public_id"] = str(found.encounter_public_id)
+                    if principal.active_role_code != "PATIENT":
+                        item["patient"] = {"public_id": str(found.patient_public_id), "first_name": found.first_name,
+                                           "last_name": found.last_name, "date_of_birth": found.date_of_birth.isoformat()}
+                        item["author"] = {"display_name": f"{found.author_first_name} {found.author_last_name}",
+                                          "is_self": self_id is not None and row.author_practitioner_id == self_id}
+                        # Amendments are created released (AMENDED); only a DRAFT report has an unreleased current
+                        # version, and drafts are listed to their author only (MB-14).
+                        item["version_no"] = found.version_no
             if principal.active_role_code == "PATIENT" and rows:
                 # C04.1 F60: the booked service's name, one lookup for the page (encounter -> appointment -> service)
                 from app.v2.appointments.models import Appointment

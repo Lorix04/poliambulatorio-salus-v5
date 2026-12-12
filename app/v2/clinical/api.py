@@ -1,25 +1,38 @@
 """Phase 9 Encounter and CareRelationship HTTP contracts."""
 
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import AwareDatetime, BaseModel, Field, model_validator
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.appointments.models import Appointment
 from app.v2.authorization.service import Principal
 from app.v2.clinical.models import EncounterParticipant
+from app.v2.clinical.service import ASSERTION_KINDS
 from app.v2.identity.api import _db, authenticated_mutation, authenticated_session
+from app.v2.identity.errors import ResourceNotFoundError
 from app.v2.identity.service import AuthenticatedSession
 from app.v2.organization.models import Location, Patient, StaffMember
 from app.v2.shared.http import require_if_match, strong_etag
 from app.v2.shared.pagination import PageParams, page_response
+from app.v2.shared.idempotency import KEY_PATTERN, idempotency_request, mark_replay
+
+# C05.1 FE-50: optional Idempotency-Key on the clinical create commands (absent = unchanged behaviour).
+IdempotencyKey = Header(default=None, alias="Idempotency-Key", pattern=KEY_PATTERN)
 
 router = APIRouter(prefix="/api/v2", tags=["Clinical V2"])
 
 class ReasonInput(BaseModel): reason_code: str = Field(min_length=1, max_length=64)
+# C05 D-C05-01 (user decision 2026-12-10, ADR-047): closed clinical reason lists. Free text (possibly clinical or
+# identifying) never reaches audit metadata, Encounter.error_reason_code or observation provenance (SEC-F3).
+ClinicalInvalidationReason = Literal["WRONG_PATIENT", "WRONG_ENCOUNTER", "DATA_ENTRY_ERROR", "DUPLICATE_RECORD"]
+ObservationCorrectionReason = Literal["TRANSCRIPTION_ERROR", "MEASUREMENT_ERROR", "UNIT_ERROR"]
+class ClinicalInvalidationInput(BaseModel): reason_code: ClinicalInvalidationReason
 class LongitudinalInput(BaseModel):
     patient_public_id: UUID
     practitioner_public_id: UUID
@@ -52,7 +65,7 @@ class ObservationInput(BaseModel):
         return self
 
 class ObservationCorrectionInput(BaseModel):
-    reason_code: str = Field(min_length=1, max_length=64)
+    reason_code: ObservationCorrectionReason
     value_type: str = Field(pattern="^(QUANTITY|TEXT|BOOLEAN)$")
     value_numeric: Decimal | None = None
     value_text: str | None = Field(default=None, max_length=4000)
@@ -71,19 +84,19 @@ class ObservationCorrectionInput(BaseModel):
 class AllergyInput(BaseModel):
     clinical_code_public_id: UUID | None = None
     assertion: str = Field(pattern="^(UNKNOWN|KNOWN_ABSENT|PRESENT)$")
-    clinical_status: str = Field(default="ACTIVE", pattern="^(ACTIVE|RESOLVED|ENTERED_IN_ERROR)$")
+    clinical_status: str = Field(default="ACTIVE", pattern="^(ACTIVE|RESOLVED)$")  # C05 SEC-F7
     note: str | None = Field(default=None, max_length=4000)
 
 class MedicationInput(BaseModel):
     clinical_code_public_id: UUID
-    status: str = Field(default="ACTIVE", pattern="^(ACTIVE|COMPLETED|ENTERED_IN_ERROR)$")
+    status: str = Field(default="ACTIVE", pattern="^(ACTIVE|COMPLETED)$")  # C05 SEC-F7
     dosage_text: str | None = Field(default=None, max_length=4000)
     started_at: AwareDatetime | None = None
     ended_at: AwareDatetime | None = None
 
 class ProblemInput(BaseModel):
     clinical_code_public_id: UUID
-    status: str = Field(default="ACTIVE", pattern="^(ACTIVE|RESOLVED|ENTERED_IN_ERROR)$")
+    status: str = Field(default="ACTIVE", pattern="^(ACTIVE|RESOLVED)$")  # C05 SEC-F7
     onset_at: AwareDatetime | None = None
     resolved_at: AwareDatetime | None = None
     note: str | None = Field(default=None, max_length=4000)
@@ -130,6 +143,18 @@ def _encounter(row, db: DbSession, principal: Principal):
         "task_scope": task_scope,
     }
 
+def _preload_encounter_headers(db: DbSession, rows) -> list:
+    """C05.1 review PF-01: load the page's patients, appointments and locations with one query each, so `_encounter`
+    finds them in the session identity map instead of issuing three lookups per row. Rows were already authorized.
+    The identity map holds weak references: the caller must keep the returned list alive while it projects the page."""
+    loaded: list = []
+    if not rows:
+        return loaded
+    for model, ids in ((Patient, {row.patient_id for row in rows}), (Appointment, {row.appointment_id for row in rows}),
+                       (Location, {row.location_id for row in rows})):
+        loaded.extend(db.scalars(select(model).where(model.id.in_(ids))))
+    return loaded
+
 @router.post("/appointments/{appointment_public_id}/check-in")
 def check_in(appointment_public_id: UUID, request: Request, response: Response, db: DbSession=Depends(_db), authenticated: AuthenticatedSession=Depends(authenticated_mutation)):
     principal=_db_principal(request,db,authenticated,frozenset({"appointment.check_in"})); expected=require_if_match(request.headers.get("If-Match"),"appointment",appointment_public_id)
@@ -154,8 +179,13 @@ def rectify_check_in(appointment_public_id: UUID, payload: CheckInRectificationI
     return {"data":_detail(db,row,principal,request.app.state.appointment_service)}
 
 @router.get("/encounters")
-def list_encounters(request:Request,page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_session)):
-    principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage","clinical.dossier.read"})); rows,total=request.app.state.encounter_service.list(db,principal,page=page,page_size=page_size); return page_response(request,[_encounter(x,db,principal) for x in rows],page=page,page_size=page_size,total=total)
+def list_encounters(request:Request,page:int=Query(1,ge=1),page_size:int=Query(25,ge=1,le=100),
+                    local_date:date|None=Query(None,ge=date(1900,1,1),le=date(2999,12,31),description="C05.1 FE-69: appointment local day (organization timezone); review C051-S1: 1900-01-01..2999-12-31, else 422"),
+                    status:list[Literal["PLANNED","IN_PROGRESS","COMPLETED","ENTERED_IN_ERROR"]]|None=Query(None,description="C05.1 FE-69: encounter statuses"),
+                    location_public_id:UUID|None=Query(None,description="C05.1 FE-69: narrows to one site, never widens"),
+                    order:Literal["created","starts_at","-starts_at"]=Query("created",description="C05.1 FE-69: default unchanged"),
+                    db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_session)):
+    principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage","clinical.dossier.read"})); rows,total=request.app.state.encounter_service.list(db,principal,page=page,page_size=page_size,local_date=local_date,statuses=tuple(status) if status else None,location_public_id=location_public_id,order=order,timezone_name=request.app.state.settings.organization_timezone); headers=_preload_encounter_headers(db,rows); items=[_encounter(x,db,principal) for x in rows]; del headers; return page_response(request,items,page=page,page_size=page_size,total=total)
 
 @router.get("/encounters/{public_id}")
 def get_encounter(public_id:UUID,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_session)):
@@ -170,7 +200,7 @@ def start(public_id:UUID,request:Request,response:Response,db:DbSession=Depends(
 @router.post("/encounters/{public_id}/complete")
 def complete(public_id:UUID,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)): return _transition("complete",public_id,request,response,db,authenticated)
 @router.post("/encounters/{public_id}/entered-in-error")
-def error(public_id:UUID,payload:ReasonInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)): return _transition("entered_in_error",public_id,request,response,db,authenticated,payload.reason_code)
+def error(public_id:UUID,payload:ClinicalInvalidationInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)): return _transition("entered_in_error",public_id,request,response,db,authenticated,payload.reason_code)
 
 @router.post("/care-relationships/longitudinal",status_code=201)
 def longitudinal(payload:LongitudinalInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
@@ -205,33 +235,101 @@ def list_nurse_participants(public_id: UUID, request: Request, pagination: PageP
 
 
 @router.post("/encounters/{public_id}/participants",status_code=201)
-def assign_participant(public_id:UUID,payload:ParticipantInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
-    principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage"})); row=request.app.state.clinical_record_service.assign_nurse(db,principal,encounter_public_id=public_id,**payload.model_dump(),request_id=request.headers.get("X-Request-ID")); response.headers["ETag"]=strong_etag("encounter-participant",row.public_id,row.version); return {"data":{"public_id":str(row.public_id),"role_code":row.role_code,"task_scope":row.task_scope,"status":row.status,"version":row.version}}
+def assign_participant(public_id:UUID,payload:ParticipantInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation),idempotency_key:str|None=IdempotencyKey):
+    principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage"})); idem=idempotency_request("clinical.participant.assign",principal,idempotency_key,scope=(public_id,),payload=payload.model_dump(mode="json")); row=request.app.state.clinical_record_service.assign_nurse(db,principal,encounter_public_id=public_id,**payload.model_dump(),request_id=request.headers.get("X-Request-ID"),idempotency=idem); mark_replay(response,idem); response.headers["ETag"]=strong_etag("encounter-participant",row.public_id,row.version); return {"data":{"public_id":str(row.public_id),"role_code":row.role_code,"task_scope":row.task_scope,"status":row.status,"version":row.version}}
 
 @router.post("/encounter-participants/{public_id}/end")
 def end_participant(public_id:UUID,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
     principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage"})); row=request.app.state.clinical_record_service.end_participation(db,principal,participant_public_id=public_id,expected_version=require_if_match(request.headers.get("If-Match"),"encounter-participant",public_id),request_id=request.headers.get("X-Request-ID")); response.headers["ETag"]=strong_etag("encounter-participant",row.public_id,row.version); return {"data":{"public_id":str(row.public_id),"status":row.status,"version":row.version}}
 
 @router.post("/encounters/{public_id}/observations",status_code=201)
-def create_observation(public_id:UUID,payload:ObservationInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
-    principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); row=request.app.state.clinical_record_service.create_observation(db,principal,encounter_public_id=public_id,**payload.model_dump(),request_id=request.headers.get("X-Request-ID")); response.headers["ETag"]=strong_etag("observation",row.public_id,row.version); return {"data":request.app.state.clinical_record_service.observation_dict(row,db)}
+def create_observation(public_id:UUID,payload:ObservationInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation),idempotency_key:str|None=IdempotencyKey):
+    principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); idem=idempotency_request("clinical.observation.create",principal,idempotency_key,scope=(public_id,),payload=payload.model_dump(mode="json")); row=request.app.state.clinical_record_service.create_observation(db,principal,encounter_public_id=public_id,**payload.model_dump(),request_id=request.headers.get("X-Request-ID"),idempotency=idem); mark_replay(response,idem); response.headers["ETag"]=strong_etag("observation",row.public_id,row.version); return {"data":request.app.state.clinical_record_service.observation_dict(row,db)}
 
 @router.patch("/observations/{public_id}", status_code=200)
 def correct_observation(public_id:UUID,payload:ObservationCorrectionInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
     principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); row=request.app.state.clinical_record_service.correct_observation(db,principal,public_id=public_id,expected_version=require_if_match(request.headers.get("If-Match"),"observation",public_id),**payload.model_dump(),request_id=request.headers.get("X-Request-ID")); response.headers["ETag"]=strong_etag("observation",row.public_id,row.version); return {"data":request.app.state.clinical_record_service.observation_dict(row,db)}
 
 @router.post("/observations/{public_id}/entered-in-error")
-def observation_error(public_id:UUID,payload:ReasonInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
+def observation_error(public_id:UUID,payload:ClinicalInvalidationInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
     principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); row=request.app.state.clinical_record_service.enter_observation_in_error(db,principal,public_id=public_id,expected_version=require_if_match(request.headers.get("If-Match"),"observation",public_id),reason_code=payload.reason_code,request_id=request.headers.get("X-Request-ID")); response.headers["ETag"]=strong_etag("observation",row.public_id,row.version); return {"data":request.app.state.clinical_record_service.observation_dict(row,db)}
 
+# C05.2 ADR-048: assertion lifecycle (A verify, B correct, C invalidate, D resolve). Closed lists only: no free text reaches
+# the assessment history or audit. The If-Match tag names the target kind; the acting encounter must be IN_PROGRESS.
+AssertionKind = Literal["allergies", "problems", "medications"]
+ASSERTION_TAGS = {"allergies": "allergy", "problems": "problem", "medications": "medication"}
+class AssertionVerificationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    method_code: Literal["CLINICAL_HISTORY_REVIEW", "PATIENT_CONFIRMATION", "DOCUMENT_REVIEW"]
+    outcome: Literal["CONFIRMED", "REFUTED"]
+class AssertionCorrectionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason_code: Literal["TRANSCRIPTION_ERROR"]
+    clinical_code_public_id: UUID | None = None
+    assertion: Literal["UNKNOWN", "KNOWN_ABSENT", "PRESENT"] | None = None
+    note: str | None = Field(default=None, max_length=4000)
+    dosage_text: str | None = Field(default=None, max_length=4000)
+    onset_at: AwareDatetime | None = None
+    started_at: AwareDatetime | None = None
+class AssertionInvalidationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason_code: ClinicalInvalidationReason
+class AssertionResolutionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    effective_at: AwareDatetime
+
+def _assess(kind: str, public_id: UUID, encounter_public_id: UUID, operation: str, request: Request, response: Response,
+            db: DbSession, authenticated: AuthenticatedSession, **values):
+    principal = _db_principal(request, db, authenticated, frozenset({"observation.create"}))
+    if kind not in ASSERTION_TAGS:
+        raise ResourceNotFoundError()
+    expected = require_if_match(request.headers.get("If-Match"), ASSERTION_TAGS[kind], public_id)
+    service = request.app.state.clinical_record_service
+    target, replacement = service.assess_assertion(db, principal, acting_encounter_public_id=encounter_public_id, kind=kind,
+                                                   public_id=public_id, operation=operation, expected_version=expected,
+                                                   request_id=request.headers.get("X-Request-ID"), **values)
+    response.headers["ETag"] = strong_etag(ASSERTION_TAGS[kind], target.public_id, target.version)
+    return {"data": {"target": service.assertion_dict(target, db, viewer_user_id=principal.user_id),
+                     "replacement": service.assertion_dict(replacement, db, viewer_user_id=principal.user_id) if replacement is not None else None}}
+
+@router.post("/encounters/{public_id}/assertions/{kind}/{assertion_public_id}/verification")
+def verify_assertion(public_id: UUID, kind: str, assertion_public_id: UUID, payload: AssertionVerificationInput, request: Request, response: Response,
+                     db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    return _assess(kind, assertion_public_id, public_id, "VERIFY", request, response, db, authenticated, **payload.model_dump())
+
+@router.post("/encounters/{public_id}/assertions/{kind}/{assertion_public_id}/correction")
+def correct_assertion(public_id: UUID, kind: str, assertion_public_id: UUID, payload: AssertionCorrectionInput, request: Request, response: Response,
+                      db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    values = payload.model_dump()
+    reason, code = values.pop("reason_code"), values.pop("clinical_code_public_id")
+    # Replace semantics: the replacement carries exactly the kind's content fields sent here; a field of another kind
+    # is a validation error, never silently dropped.
+    allowed = ASSERTION_KINDS[kind][9] if kind in ASSERTION_KINDS else ()
+    foreign = sorted(name for name, value in values.items() if value is not None and name not in allowed)
+    if foreign:
+        raise RequestValidationError([{"type": "extra_forbidden", "loc": ("body", name), "msg": "Field not allowed for this assertion kind", "input": values[name]} for name in foreign])
+    values = {name: values[name] for name in allowed}
+    return _assess(kind, assertion_public_id, public_id, "CORRECT", request, response, db, authenticated,
+                   reason_code=reason, clinical_code_public_id=code, content=values)
+
+@router.post("/encounters/{public_id}/assertions/{kind}/{assertion_public_id}/entered-in-error")
+def invalidate_assertion(public_id: UUID, kind: str, assertion_public_id: UUID, payload: AssertionInvalidationInput, request: Request, response: Response,
+                         db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    return _assess(kind, assertion_public_id, public_id, "ENTER_IN_ERROR", request, response, db, authenticated, reason_code=payload.reason_code)
+
+@router.post("/encounters/{public_id}/assertions/{kind}/{assertion_public_id}/resolution")
+def resolve_assertion(public_id: UUID, kind: str, assertion_public_id: UUID, payload: AssertionResolutionInput, request: Request, response: Response,
+                      db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+    return _assess(kind, assertion_public_id, public_id, "RESOLVE", request, response, db, authenticated, effective_at=payload.effective_at)
+
 @router.post("/encounters/{public_id}/allergies",status_code=201)
-def create_allergy(public_id:UUID,payload:AllergyInput,request:Request,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
-    principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); values=payload.model_dump(); code=values.pop("clinical_code_public_id"); row=request.app.state.clinical_record_service.create_assertion(db,principal,kind="allergy",encounter_public_id=public_id,clinical_code_public_id=code,payload=values,request_id=request.headers.get("X-Request-ID")); return {"data":request.app.state.clinical_record_service.assertion_dict(row,db)}
+def create_allergy(public_id:UUID,payload:AllergyInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation),idempotency_key:str|None=IdempotencyKey):
+    principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); idem=idempotency_request("clinical.allergy.create",principal,idempotency_key,scope=(public_id,),payload=payload.model_dump(mode="json")); values=payload.model_dump(); code=values.pop("clinical_code_public_id"); row=request.app.state.clinical_record_service.create_assertion(db,principal,kind="allergy",encounter_public_id=public_id,clinical_code_public_id=code,payload=values,request_id=request.headers.get("X-Request-ID"),idempotency=idem); mark_replay(response,idem); return {"data":request.app.state.clinical_record_service.assertion_dict(row,db)}
 
 @router.post("/encounters/{public_id}/medications",status_code=201)
-def create_medication(public_id:UUID,payload:MedicationInput,request:Request,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
-    principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); values=payload.model_dump(); code=values.pop("clinical_code_public_id"); row=request.app.state.clinical_record_service.create_assertion(db,principal,kind="medication",encounter_public_id=public_id,clinical_code_public_id=code,payload=values,request_id=request.headers.get("X-Request-ID")); return {"data":request.app.state.clinical_record_service.assertion_dict(row,db)}
+def create_medication(public_id:UUID,payload:MedicationInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation),idempotency_key:str|None=IdempotencyKey):
+    principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); idem=idempotency_request("clinical.medication.create",principal,idempotency_key,scope=(public_id,),payload=payload.model_dump(mode="json")); values=payload.model_dump(); code=values.pop("clinical_code_public_id"); row=request.app.state.clinical_record_service.create_assertion(db,principal,kind="medication",encounter_public_id=public_id,clinical_code_public_id=code,payload=values,request_id=request.headers.get("X-Request-ID"),idempotency=idem); mark_replay(response,idem); return {"data":request.app.state.clinical_record_service.assertion_dict(row,db)}
 
 @router.post("/encounters/{public_id}/problems",status_code=201)
-def create_problem(public_id:UUID,payload:ProblemInput,request:Request,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
-    principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); values=payload.model_dump(); code=values.pop("clinical_code_public_id"); row=request.app.state.clinical_record_service.create_assertion(db,principal,kind="problem",encounter_public_id=public_id,clinical_code_public_id=code,payload=values,request_id=request.headers.get("X-Request-ID")); return {"data":request.app.state.clinical_record_service.assertion_dict(row,db)}
+def create_problem(public_id:UUID,payload:ProblemInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation),idempotency_key:str|None=IdempotencyKey):
+    principal=_db_principal(request,db,authenticated,frozenset({"observation.create"})); idem=idempotency_request("clinical.problem.create",principal,idempotency_key,scope=(public_id,),payload=payload.model_dump(mode="json")); values=payload.model_dump(); code=values.pop("clinical_code_public_id"); row=request.app.state.clinical_record_service.create_assertion(db,principal,kind="problem",encounter_public_id=public_id,clinical_code_public_id=code,payload=values,request_id=request.headers.get("X-Request-ID"),idempotency=idem); mark_replay(response,idem); return {"data":request.app.state.clinical_record_service.assertion_dict(row,db)}

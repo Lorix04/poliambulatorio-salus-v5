@@ -5,6 +5,9 @@ const STATUS = Object.freeze({
   FINAL: ["Disponibile", "success"], AMENDED: ["Corretto", "info"], ENTERED_IN_ERROR: ["Invalidato", "danger"],
   PRELIMINARY: ["Preliminare", "warning"], CORRECTED: ["Valore corretto", "info"], SUPERSEDED: ["Sostituito", ""],
   ENCOUNTER_INVALIDATED: ["Da accesso invalidato", ""], VERIFICATION_REQUIRED: ["Da verificare", "warning"],
+  ASSESSMENT_ENCOUNTER_INVALIDATED: ["Valutata in un accesso poi invalidato", "warning"],
+  // C05.2 ADR-048 §4: verification states of allergies/problems/medications (wording pending validation, matrix M6-M8).
+  CONFIRMED: ["Verificato", "info"], REFUTED: ["Escluso dopo verifica", ""], RESOLVED: ["Risolto", ""],
   CLINICAL_ACCESS_INVALIDATED: ["Accesso clinico invalidato", "warning"], ADMINISTRATIVELY_CLOSED: ["Chiusa amministrativamente", ""], VISIT_RECORD_INVALIDATED: ["Registrazione della visita invalidata", "warning"],
   PLANNED: ["Pianificato", "info"], IN_PROGRESS: ["In corso", "warning"], COMPLETED: ["Completato", "success"],
   ACTIVE: ["Attivo", "success"], INACTIVE: ["Inattivo", "warning"], ARCHIVED: ["Archiviato", ""],
@@ -97,6 +100,7 @@ function localizedValidationMessage(field) {
   if (validity.tooLong) return `Inserisci al massimo ${field.maxLength} caratteri.`;
   if (validity.patternMismatch) return "Il formato inserito non è valido.";
   if (validity.badInput) return "Controlla il valore inserito.";
+  if (validity.rangeOverflow) return field.dataset.rangeMessage || "Il valore supera il massimo consentito.";
   return field.validationMessage || "Campo non valido.";
 }
 

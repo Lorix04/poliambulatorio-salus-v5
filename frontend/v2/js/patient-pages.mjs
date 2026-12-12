@@ -34,23 +34,24 @@ const bookingServiceIcon = (row) => {
 };
 // C04.1 F60: the booked service's name from the report read; without it the line is omitted (never guessed from the type)
 const reportServiceLabel = (row) => row?.service_name || null;
-const parseReportBody = (body = "") => {
+// C05.1 C05-XR-01: each non-empty line of the Doctor's text stays its own paragraph (lists, «Terapia:» lines).
+export const parseReportBody = (body = "") => {
   const headings = new Set(["Anamnesi", "Esame obiettivo", "Conclusioni", "Indicazioni"]);
   const sections = [];
   let current = null;
-  for (const raw of String(body).split(/\r?\n/)) {
+  for (const raw of String(body ?? "").split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
     if (headings.has(line)) {
-      current = { title: line, text: "" };
+      current = { title: line, lines: [] };
       sections.push(current);
-    } else if (current) current.text += `${current.text ? " " : ""}${line}`;
+    } else if (current) current.lines.push(line);
     else {
-      current = { title: "Esito", text: line };
+      current = { title: "Esito", lines: [line] };
       sections.push(current);
     }
   }
-  return sections.length ? sections : [{ title: "Esito", text: "Contenuto non disponibile." }];
+  return sections.length ? sections : [{ title: "Esito", lines: ["Contenuto non disponibile."] }];
 };
 const routeLink = (href, label, className = "button button--secondary") => h("a", { className, href, "data-route": true, text: label });
 const main = (title, intro, actions = []) => h("main", { className: "patient-main", id: "main-content", tabindex: "-1" }, pageHeader(title, intro, actions));
@@ -291,7 +292,7 @@ export function patientReport({ id, api }) {
             h("div", { className: "patient-report-paper__identity-block" }, h("strong", { text: "Stato" }), h("span", { text: version.status === "AMENDED" ? "Versione aggiornata" : "Referto finale" }))
           );
           const clinical = h("div", { className: "patient-report-paper__clinical" },
-            ...sections.map((section) => h("section", { className: "patient-report-paper__section" }, h("h2", { text: section.title }), h("p", { text: section.text || "Non disponibile." })))
+            ...sections.map((section) => h("section", { className: "patient-report-paper__section" }, h("h2", { text: section.title }), ...(section.lines.length ? section.lines : ["Non disponibile."]).map((line) => h("p", { text: line }))))
           );
           const section = h("section", { className: "patient-report-paper", tabindex: "-1", "aria-label": `Versione ${version.version_no}` },
             h("div", { className: "patient-report-paper__brand" },

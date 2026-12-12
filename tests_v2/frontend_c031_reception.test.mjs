@@ -177,8 +177,11 @@ test("R9 / ADR-044 D5: a Doctor screen left open after a rectification explains 
   assert.equal(gone.kind, "gone");
   assert.match(gone.detail, /rettificato dalla segreteria/);
   assert.equal(encounterCommandFailure({ status: 412 }).kind, "stale");
-  assert.deepEqual(encounterCommandFailure({ status: 500 }), { kind: "failed", message: "Avvio non riuscito.", detail: null });
-  assert.equal(encounterCommandFailure({ status: 500 }, { completing: true }).message, "Completamento non riuscito.");
+  // TA-C051-03 (EXT-C05-01, contract change): a 500 may follow the committed transition, so it is uncertain (reload to
+  // verify); "non riuscito" is kept for a certain refusal (4xx without a more specific meaning).
+  assert.equal(encounterCommandFailure({ status: 500 }).kind, "uncertain");
+  assert.deepEqual(encounterCommandFailure({ status: 429 }), { kind: "failed", message: "Avvio non riuscito.", detail: null });
+  assert.equal(encounterCommandFailure({ status: 429 }, { completing: true }).message, "Completamento non riuscito.");
 });
 
 import { consentView } from "../frontend/v2/js/reception-logic.mjs";

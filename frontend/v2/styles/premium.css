@@ -945,7 +945,7 @@ html:has(.patient-shell) .notification-drawer h2 {
   .doctor-today-page .doctor-worklist-table td::before {
     content: none;
   }
-  .doctor-today-page .doctor-worklist-table td[data-label="Orario"] {
+  .doctor-today-page .doctor-worklist-table td:is([data-label="Orario"], [data-label="Data e ora"]) {
     grid-column: 1;
     font-variant-numeric: tabular-nums;
   }
@@ -958,6 +958,20 @@ html:has(.patient-shell) .notification-drawer h2 {
   }
   .doctor-today-page .doctor-worklist-table td[data-label="Azione"] {
     grid-column: 3;
+  }
+  /* C05.1 C051-UX-04: «Accessi» rows carry date + time (D-03), wider than the 3.1rem time column of «Oggi»: the
+     date takes its own full-width line above the patient, so it never overflows onto the patient name. */
+  .doctor-today-page .doctor-worklist-table tbody tr:has(> td[data-label="Data e ora"]) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .doctor-today-page .doctor-worklist-table tbody tr:has(> td[data-label="Data e ora"]) > td:is([data-label="Data e ora"], [data-label="Paziente"], [data-label="Prestazione e sede"]) {
+    grid-column: 1 / -1;
+  }
+  .doctor-today-page .doctor-worklist-table tbody tr:has(> td[data-label="Data e ora"]) > td[data-label="Stato"] {
+    grid-column: 1;
+  }
+  .doctor-today-page .doctor-worklist-table tbody tr:has(> td[data-label="Data e ora"]) > td[data-label="Azione"] {
+    grid-column: 2;
   }
   .doctor-today-page .doctor-worklist-table td[data-label="Azione"] .button {
     inline-size: auto;
@@ -1431,3 +1445,60 @@ html:has(.patient-shell) .notification-drawer h2 {
    button makes the choice readable at a glance, as for the primary action. */
 .reception-slot-row.is-selected .button.reception-slot-select{background:var(--salus-primary);border-color:var(--salus-primary);color:var(--salus-on-primary)}
 .reception-slot-row.is-selected .button.reception-slot-select:hover { background: var(--salus-strong); }
+
+/* C05 Doctor. C031-BL-DOC-W: below 75rem the today worklist takes the full width (at 1024 px the table overflowed its
+   card by 134 px in the two-column grid); the side cards follow below it.
+   C05.1 C05-UX-02 / C051-UX-03: up to 90rem, because between 75 and 90rem the two-column grid squeezed the Accessi
+   patient column to 90 px with a 20 px overflow (evidence U01/U02); between 64 and 75rem the patient column keeps 11rem. */
+@media (max-width: 90rem) {
+  .doctor-today-layout { grid-template-columns: minmax(0, 1fr); }
+  .doctor-today-layout .doctor-side-stack { grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
+}
+@media (min-width: 64rem) and (max-width: 75rem) {
+  .doctor-today-page .doctor-worklist-table td[data-label="Paziente"] { min-inline-size: 11rem; }
+}
+/* CS-07 (ui-design-system.md «Patient safety»): identity and date of birth stay on screen while a long page scrolls,
+   on desktop too (before: hidden at >= 64rem, the safety banner scrolled away). RV-FE F1: below the sticky app header. */
+@media (min-width: 64rem) {
+  .clinical-patient-context {
+    position: sticky;
+    top: var(--header-height);
+    z-index: var(--z-clinical-context);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .15rem .8rem;
+    padding: .45rem .75rem;
+    margin-block: .5rem;
+    border: 1px solid var(--salus-border);
+    border-radius: var(--radius-md);
+    background: var(--salus-surface);
+    color: var(--salus-heading);
+    font-size: .875rem;
+    line-height: 1.3;
+  }
+  .clinical-patient-context strong { font-weight: 650; }
+  .clinical-patient-context__warning {
+    color: var(--salus-danger-text);
+    background: var(--salus-danger-surface);
+    border-radius: var(--radius-sm);
+    padding-inline: .25rem;
+  }
+}
+/* D-07: a value no longer valid is struck through and muted; the status badge and the reason carry the meaning in text. */
+.doctor-row--invalidated td { color: var(--salus-secondary); }
+.doctor-row--invalidated td strong { text-decoration: line-through; font-weight: var(--font-weight-medium); }
+.doctor-row-reason { display: block; margin-top: .15rem; color: var(--salus-secondary); }
+/* C05.1 BR-02 option C: the last valid value is history, visually separate from current values (dashed, neutral). */
+.doctor-missing-value { display: grid; gap: .5rem; }
+.doctor-last-valid { margin: 0; padding: .65rem .85rem; border: 1px dashed var(--salus-dashed-border); border-radius: .6rem; background: var(--salus-surface); color: var(--salus-text-tertiary); overflow-wrap: anywhere; }
+.doctor-last-valid p { margin: 0; }
+.doctor-last-valid__title { font-weight: 600; color: var(--salus-heading); }
+.doctor-last-valid__value { margin-top: .2rem !important; }
+.doctor-last-valid__note { margin-top: .2rem !important; font-size: .875rem; }
+.doctor-row-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.doctor-row-actions .button { min-height: 2.75rem; padding-inline: .7rem; }
+/* FE-42: invalidation is a deliberate, destructive-looking action, never the primary one. */
+.button.doctor-invalidate-action { border-color: var(--salus-danger); color: var(--salus-danger-text); background: var(--salus-surface); }
+.button.doctor-invalidate-action:hover { background: var(--salus-danger-surface); }
+.doctor-next__late { justify-self: start; display: inline-flex; align-items: center; gap: .3rem; }

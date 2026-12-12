@@ -111,7 +111,7 @@ def test_f30_migration_marks_only_unambiguous_assignment_and_revokes_session(
             },
         )
     command.upgrade(alembic_config, "head")
-    assert current_revision(owner_settings) == "20261206_0024"
+    assert current_revision(owner_settings) == "20261212_0027"  # C05.2-final: head moved by 0027 (operation tokens); C05.2: 0026 (assertion lifecycle, catalogs)
     with engine.connect() as connection:
         assert connection.scalar(
             text("SELECT is_current FROM user_roles WHERE id=:id"), {"id": assignment_id}

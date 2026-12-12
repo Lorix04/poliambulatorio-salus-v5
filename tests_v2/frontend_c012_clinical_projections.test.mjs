@@ -63,7 +63,11 @@ test("C01.2 FE-43 visit reports carry no invented specialty", async () => {
 
 test("C01.2 FE-41 doctor and nurse summaries use the current projection", async () => {
   const [doctor, nurse] = await Promise.all([read("../frontend/v2/js/doctor-pages.mjs"), read("../frontend/v2/js/nurse-pages.mjs")]);
-  assert.match(doctor, /currentObservations\(dossier\.observations, 2\)/);
+  // TA-C051-04 (C05.1 BR-02 option C): the Doctor summary uses summaryObservations, i.e. currentObservations minus
+  // the parameters without a current definitive value; the projection itself is asserted to build on currentObservations.
+  assert.match(doctor, /summaryObservations\(dossier\.observations, 2\)/);
+  const projectionsSource = await read("../frontend/v2/js/clinical-projections.mjs");
+  assert.match(projectionsSource, /export const summaryObservations = [^\n]*\n[^\n]*\n\s*return currentObservations\(rows\)\.filter/);
   assert.match(nurse, /currentObservations\(observations, 5\)/);
   assert.doesNotMatch(doctor, /dossier\.observations \|\| \[\]\)\.slice\(0, 2\)/);
 });

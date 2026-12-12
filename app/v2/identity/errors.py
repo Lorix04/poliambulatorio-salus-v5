@@ -114,6 +114,13 @@ class ReasonNotAllowedError(IdentityError):
     status_code = 422
 
 
+class CatalogValidationError(IdentityError):
+    """C05.2 ADR-048 §6 / D-15: a write refused by the organization's controlled catalog (INACTIVE definition or report
+    type, value type or unit not allowed by an ACTIVE definition)."""
+    code = "VALIDATION_ERROR"
+    status_code = 422
+
+
 class ForbiddenError(IdentityError):
     code = "FORBIDDEN"
     status_code = 403
@@ -146,6 +153,24 @@ class IdempotencyConflictError(IdentityError):
 
 class IdempotencyInProgressError(IdentityError):
     code = "IDEMPOTENCY_REQUEST_IN_PROGRESS"
+    status_code = 409
+
+
+class OperationUnknownError(IdentityError):
+    """C05.2-final EXT-C051-01: an ``op_`` key that is not a live token of this caller (forged, another user's, purged)."""
+    code = "OPERATION_UNKNOWN"
+    status_code = 409
+
+
+class OperationExpiredError(IdentityError):
+    """C05.2-final EXT-C051-01: an unused operation token past its usable window (never a new write)."""
+    code = "OPERATION_EXPIRED"
+    status_code = 409
+
+
+class OperationCancelledError(IdentityError):
+    """C05.2-final EXT-C051-01: a cancelled operation token (a late in-flight request never writes)."""
+    code = "OPERATION_CANCELLED"
     status_code = 409
 
 
@@ -185,6 +210,9 @@ PUBLIC_MESSAGES = {
     "SLOT_ALREADY_BOOKED": "The selected slot is no longer available",
     "IDEMPOTENCY_CONFLICT": "The idempotency key was used for a different request",
     "IDEMPOTENCY_REQUEST_IN_PROGRESS": "The request with this idempotency key is still in progress",
+    "OPERATION_UNKNOWN": "The operation is not known for this account",
+    "OPERATION_EXPIRED": "The operation can no longer be executed",
+    "OPERATION_CANCELLED": "The operation was cancelled",
     "BOOKING_WINDOW_CLOSED": "The booking change window is closed",
     "QUALIFICATION_NOT_VALID": "The practitioner is not eligible for this service",
 }

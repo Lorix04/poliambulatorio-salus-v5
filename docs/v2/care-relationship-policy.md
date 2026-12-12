@@ -40,7 +40,7 @@ Dopo la scadenza di FOLLOW_UP, quella relazione non concede più alcuna capabili
 
 Solo `HEALTH_MANAGER` con `care_relationship.manage` può creare una relazione manuale, indicando practitioner, patient, `valid_from`, `valid_until` obbligatorio (massimo 365 giorni), reason code e nota amministrativa non clinica. La creazione produce AuditEvent. Non è richiesto un secondo approver; il ruolo Health Manager non acquisisce accesso clinico per aver creato la relazione.
 
-Consente al Doctor il dossier necessario alla continuità di cura e le scritture soltanto dentro un Encounter valido; non abilita report o modifiche senza episodio. Può essere revocata anticipatamente da Health Manager, su richiesta Patient validata secondo obblighi di cura, alla disattivazione del Practitioner o archiviazione del Patient. Revoca e scadenza sono immediate al successivo accesso e auditate.
+Consente al Doctor il dossier necessario alla continuità di cura e le scritture soltanto dentro un Encounter valido; non abilita report o modifiche senza episodio. Dal C05 ([ADR-047](adr/ADR-047-doctor-clinical-reasons-and-episode-bound-report-writes.md)) questo vale anche per Referti e upload: ogni scrittura richiede che l'Encounter sia visibile tramite una relazione legata a quell'episodio (ACTIVE_CARE o FOLLOW_UP nella finestra di 30 giorni); altrimenti 404 mascherato. Può essere revocata anticipatamente da Health Manager, su richiesta Patient validata secondo obblighi di cura, alla disattivazione del Practitioner o archiviazione del Patient. Revoca e scadenza sono immediate al successivo accesso e auditate.
 
 ## Nurse e partecipanti
 

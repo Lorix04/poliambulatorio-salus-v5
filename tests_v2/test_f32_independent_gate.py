@@ -137,7 +137,8 @@ def test_http_report_document_idor_and_nurse_assignment(identity_database, runti
         encounter = client.get(f"/api/v2/encounters/{encounter_id}")
         assert encounter.status_code == 200
         assert encounter.json()["data"]["task_scope"] == "VITAL_SIGNS"
-        for action, body in (("finalize", {}), ("amendments", {"body": "forbidden", "reason_code": "TEST", "base_version": 1})):
+        # C05 TA-01: closed amendment reasons (D-C05-01); a well-formed body keeps the authorization denial under test.
+        for action, body in (("finalize", {}), ("amendments", {"body": "forbidden", "reason_code": "CLINICAL_CORRECTION", "base_version": 1})):
             denied = client.post(f"/api/v2/reports/{report.public_id}/{action}", headers={**ORIGIN, "X-CSRF-Token": session["csrf_token"], "If-Match": finalized.headers["ETag"]}, json=body)
             assert denied.status_code in {403, 404}, denied.text
 

@@ -174,7 +174,7 @@ def test_migration_0017_restores_guard_and_ends_stale_participations(identity_da
         revision = db.scalar(text("select version_num from alembic_version"))
         statuses = set(db.scalars(select(EncounterParticipant.status).where(EncounterParticipant.encounter_id == encounter.id)))
     assert [tuple(r) for r in rows] == [("encounters", "O")]
-    assert revision == "20261206_0024"  # head moved by Lotto 3 closure (0018), Lotto 4 (0019 links, 0020 privileges, 0021 trigger search_path), C02 (0022 MFA), C03 (0023 administrative closure) and C03.1 (0024 rectification, Reception notifications)
+    assert revision == "20261212_0027"  # C05.2-final: 0027 operation tokens; head moved by Lotto 3 closure (0018), Lotto 4 (0019 links, 0020 privileges, 0021 trigger search_path), C02 (0022 MFA), C03 (0023 administrative closure), C03.1 (0024 rectification, Reception notifications) C05.1 (0025 clinical idempotency) and C05.2 (0026 assertion lifecycle, catalogs)
     assert statuses == {"ENDED"}
     with identity_database() as db, pytest.raises(ResourceNotFoundError):
         encounters.read(db, nurse, encounter.public_id, request_id=None)

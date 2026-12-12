@@ -59,6 +59,7 @@ from app.v2.governance.api import router as governance_router
 from app.v2.lifecycle.api import router as lifecycle_router
 from app.v2.lifecycle.service import LifecycleService
 from app.v2.operations.router import router as operations_router
+from app.v2.shared.operation_tokens import OperationTokenService, router as operation_tokens_router
 from app.v2.observability.api import router as observability_router
 from app.v2.observability.logging import configure_structured_logger
 from app.v2.observability.metrics import MetricsRegistry
@@ -220,6 +221,8 @@ def create_app(
     application.state.lifecycle_service = lifecycle_service
     application.state.report_service = report_service
     application.state.document_service = document_service
+    # C05.2-final ADR-049: server-issued operation tokens (identity of a logical clinical operation, read-only reconciliation).
+    application.state.operation_token_service = OperationTokenService(active_clock, encounter_service, document_service)
     application.state.document_storage = document_storage
     application.state.audit_query_service = AuditQueryService(active_clock, identity_service.audit)
     application.state.notification_service = NotificationService(active_clock)
@@ -383,6 +386,7 @@ def create_app(
     application.include_router(scheduling_router)
     application.include_router(appointments_router)
     application.include_router(clinical_router)
+    application.include_router(operation_tokens_router)
     application.include_router(reports_router)
     application.include_router(audit_router)
     application.include_router(notifications_router)

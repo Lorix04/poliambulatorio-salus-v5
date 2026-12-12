@@ -21,7 +21,7 @@ def _user(identity_database, email="mfa.schema@example.com", roles=("DOCTOR",)) 
 def test_migration_head_follows_0022(identity_database) -> None:
     # C03 added 0023 (appointment administrative closure) on top of the MFA revision.
     with identity_database() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "20261206_0024"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "20261212_0027"  # C05.2-final: head moved by 0027 (operation tokens); C05.2: 0026 (assertion lifecycle, catalogs)
 
 
 def test_factor_kind_payload_constraints(identity_database) -> None:

@@ -7,11 +7,13 @@ from app.v2.organization.models import Organization, Patient
 from app.v2.patients.models import PatientAccountLink
 from app.v2.reports.models import Report, ReportVersion
 from app.v2.clinical.models import Encounter
+from app.v2.shared.idempotency import IdempotencyGuard
 
 
 class DocumentService:
     def __init__(self, clock, audit, reports, storage):
         self.clock, self.audit, self.reports, self.storage = clock, audit, reports, storage
+        self.idempotency = IdempotencyGuard(clock)  # C05.1 FE-50
 
     def target(self, db, principal, target_type, public_id, kind, *, upload=False):
         if target_type == "ReportVersion":
@@ -45,12 +47,16 @@ class DocumentService:
             raise ResourceNotFoundError()
         raise ResourceNotFoundError()
 
-    def upload(self, db, principal, *, target_type, target_public_id, kind, category, data, filename, declared_mime, request_id=None):
+    def upload(self, db, principal, *, target_type, target_public_id, kind, category, data, filename, declared_mime, request_id=None, idempotency=None):
         if not principal.has("document.upload") or self.storage is None:
             raise ForbiddenError()
         stored = None
         try:
             with db.begin():
+                # C05.1 FE-50: the key is claimed before any byte is stored, so a replay never writes a second file.
+                replay = self.idempotency.claim(db, principal, idempotency, resource_type="Document")
+                if replay is not None:
+                    return self._replayed_upload(db, principal, replay, target_type, target_public_id, kind)
                 organization_id, link_values = self.target(db, principal, target_type, target_public_id, kind, upload=True)
                 org = db.get(Organization, organization_id)
                 stored = self.storage.store(data, filename, declared_mime, org.public_id)
@@ -60,11 +66,23 @@ class DocumentService:
                 self.storage.read(stored)
                 row.status = "AVAILABLE"
                 self._audit(db, principal, "DOCUMENT_UPLOADED", row, request_id)
+                self.idempotency.complete(db, principal, idempotency, resource_type="Document", public_id=row.public_id)
             return self.summary(row)
         except Exception:
             if stored is not None:
                 self.storage.remove_owned(stored)
             raise
+
+    def _replayed_upload(self, db, principal, public_id, target_type, target_public_id, kind):
+        """C05.1 FE-50: re-authorized like a read of the target; the document must still be linked to it (masked 404)."""
+        _organization_id, link_values = self.target(db, principal, target_type, target_public_id, kind)
+        row = db.scalar(select(Document).where(Document.public_id == public_id))
+        link = None if row is None else db.scalar(select(DocumentLink.id).where(
+            DocumentLink.document_id == row.id, DocumentLink.status == "ACTIVE",
+            *(getattr(DocumentLink, name) == value for name, value in link_values.items())))
+        if link is None or row.status != "AVAILABLE":
+            raise ResourceNotFoundError()
+        return self.summary(row)
 
     def download(self, db, principal, public_id, *, request_id=None, acknowledge_invalidated=False):
         if not principal.has("document.read"):

@@ -44,9 +44,11 @@ def test_runtime_table_privileges_match_the_canonical_model_exactly(runtime_engi
     "DELETE FROM care_relationships WHERE false",
     "DELETE FROM users WHERE false",
     "DELETE FROM sessions WHERE false",
-    "UPDATE allergies SET clinical_status = clinical_status WHERE false",
-    "UPDATE problems SET status = status WHERE false",
-    "UPDATE medication_statements SET status = status WHERE false",
+    # C05.2 ADR-048: the runtime role now holds column-level UPDATE on the lifecycle columns only
+    # (RUNTIME_COLUMN_UPDATE_PRIVILEGES, guarded by assertion_lifecycle_guard); the recorded content stays immutable.
+    "UPDATE allergies SET note = note WHERE false",
+    "UPDATE problems SET note = note WHERE false",
+    "UPDATE medication_statements SET dosage_text = dosage_text WHERE false",
     "UPDATE appointment_history SET event_code = event_code WHERE false",
     "INSERT INTO role_permissions (role_id, permission_id) SELECT 1, 1 WHERE false",
     "TRUNCATE auth_throttles",

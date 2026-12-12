@@ -533,6 +533,8 @@ def main():
  try:
   with sync_playwright() as pw:
    b=pw.chromium.launch();c=b.new_context(viewport={'width':1440,'height':900},locale='it-IT',timezone_id='Europe/Rome');p=c.new_page();p.set_default_timeout(4000);errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
+   # C05.1 flake diagnosis: record transport failures of static resources (URL + network error) in the failure output.
+   failed_requests=[];p.on('requestfailed',lambda r:failed_requests.append(f'{r.url} {r.failure}'))
    # Mobile data fixture is served explicitly, never as a production module.
    p.route('**/__mobile__.mjs',lambda route:route.fulfill(status=200,content_type='text/javascript',body=(ROOT/'tests_v2/mobile_contract_fixture.mjs').read_bytes()))
    if evidence:c.tracing.start(screenshots=True,snapshots=True,sources=False)
@@ -540,7 +542,7 @@ def main():
     p.goto(f'http://127.0.0.1:{http.server_port}/__contract__');p.evaluate("async()=>{const {setupAdmin}=await import('/__fixture__.mjs');await setupAdmin();}");result=case(p,args.case);assert not errors,errors
     if args.mutant:assert http.mutated,'Mutation was not served'
    except Exception:
-    failed=traceback.format_exc();result={'case':args.case,'status':'FAIL','error':failed,'mutation_served':http.mutated};
+    failed=traceback.format_exc()+''.join(f'requestfailed: {x}\n' for x in failed_requests);result={'case':args.case,'status':'FAIL','error':failed,'mutation_served':http.mutated};
    finally:
     if evidence:
      stem=args.case+('-mutant' if args.mutant else '-control');p.screenshot(path=str(evidence/(stem+'.png')),full_page=True,animations='disabled');c.tracing.stop(path=str(evidence/(stem+'.zip')));(evidence/(stem+'.json')).write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf8')

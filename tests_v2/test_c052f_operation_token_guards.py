@@ -25,7 +25,12 @@ def _tokens(factory, runtime_settings):
     _f, _e, encounter, code_id, _a, app = _setup(factory, runtime_settings)
     with TestClient(app) as client:
         headers = _headers(client)
-        issued, consumed, cancelled, other = (_issue(client, headers, encounter) for _ in range(4))
+        # C06 ADR-049 Rev2 adaptation: one unsettled token per (user, operation, target), so the four states use four
+        # operations on the same encounter (the guard under test is per row and does not depend on the operation name).
+        consumed = _issue(client, headers, encounter)
+        issued = _issue(client, headers, encounter, operation="clinical.problem.create")
+        cancelled = _issue(client, headers, encounter, operation="clinical.medication.create")
+        other = _issue(client, headers, encounter, operation="clinical.allergy.create")
         assert _obs(client, headers, encounter, consumed["key"], code_id).status_code == 201
         assert client.post(f"/api/v2/operations/{cancelled['operation_id']}/cancel", headers=headers).status_code in (200, 204)
     return {name: row["operation_id"] for name, row in

@@ -13,11 +13,14 @@ target no longer visible) / EXPIRED (unused past usable_until: can never execute
 A refused write (4xx) rolls back with the token, which stays NOT_EXECUTED: nothing was written (the live response carries
 the refusal; the server does not persist failed attempts).
 
-Scope of this phase: DOCTOR only, the seven protected Doctor creates. Nurse and Reception reuse the same contract later
-(C06/C07) by adding their role and operations to OPERATIONS; no permission code is added (each operation keeps its own).
+Scope: DOCTOR, the seven protected Doctor creates; NURSE (C06, ADR-049 Rev2) the vital-sign create only. Reception may
+reuse the same contract later by adding its role and operations; no permission code is added (each operation keeps its own).
+Rev2 (C06): issuance is atomic per (organization, user, operation, target): 409 OPERATION_PENDING while an unsettled token
+of the caller exists for them (see issue()).
 """
 from __future__ import annotations
 
+import hashlib
 import secrets
 from datetime import timedelta
 from typing import Literal
@@ -25,20 +28,24 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.appointments.models import OperationToken
 from app.v2.clinical.models import Encounter
 from app.v2.identity.api import _db, authenticated_mutation, authenticated_session
-from app.v2.identity.errors import ForbiddenError, InvalidStateError, ReasonNotAllowedError, ResourceNotFoundError
+from app.v2.identity.errors import ForbiddenError, InvalidStateError, OperationPendingError, ReasonNotAllowedError, ResourceNotFoundError
 from app.v2.identity.service import AuthenticatedSession
 from app.v2.shared.idempotency import TOKEN_PREFIX, key_digest
 from app.v2.shared.pagination import page_response
 
 USABLE = timedelta(hours=12)      # an unused token is refused afterwards (the client limit is the server limit)
 RETENTION = timedelta(days=30)    # owner purge after this (C08); a purged op_ key is OPERATION_UNKNOWN, never a write
-ISSUING_ROLES = frozenset({"DOCTOR"})
+ISSUING_ROLES = frozenset({"DOCTOR", "NURSE"})
+# C06 ADR-049 Rev2 (user decision PD-01): the operations each issuing role may obtain a token for (None = every operation).
+# NURSE: the vital-sign create only, the single Nurse write of the UI; its own permission (observation.create) is still
+# required below. No permission code is added.
+ROLE_OPERATIONS: dict[str, frozenset[str] | None] = {"DOCTOR": None, "NURSE": frozenset({"clinical.observation.create"})}
 # operation -> (permission required to issue, target types). The same names as the idempotency operations of the APIs.
 OPERATIONS: dict[str, tuple[str, frozenset[str]]] = {
     "clinical.observation.create": ("observation.create", frozenset({"Encounter"})),
@@ -55,6 +62,13 @@ OperationName = Literal["clinical.observation.create", "clinical.allergy.create"
                         "clinical.participant.assign", "report.create", "document.upload"]
 
 
+def issue_lock_key(organization_id, user_id, operation: str, target_type: str, target_public_id) -> int:
+    """C06 ADR-049 Rev2: the signed 64-bit key of the transaction-scoped advisory lock that serializes issuance for one
+    (organization, user, operation, target) in every application process (stable: SHA-256 of the tuple, first 8 bytes)."""
+    digest = hashlib.sha256(f"operation-issue|{organization_id}|{user_id}|{operation}|{target_type}|{target_public_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
 class IssueInput(BaseModel):
     model_config = ConfigDict(extra="forbid")  # RV22 OT-04: no mass assignment of state, user or key
     operation: OperationName
@@ -69,14 +83,33 @@ class OperationTokenService:
     def issue(self, db: DbSession, principal, *, operation: str, target_type: str, target_public_id: UUID) -> tuple[OperationToken, str]:
         if principal.active_role_code not in ISSUING_ROLES:
             raise ForbiddenError()
+        allowed = ROLE_OPERATIONS[principal.active_role_code]
+        if allowed is not None and operation not in allowed:
+            raise ForbiddenError()
         permission, targets = OPERATIONS[operation]
         if target_type not in targets:
             raise ReasonNotAllowedError()
         if not principal.has(permission):
             raise ForbiddenError()
         key = TOKEN_PREFIX + secrets.token_urlsafe(32)
-        now = self.clock.now()
         with db.begin():
+            # C06 ADR-049 Rev2 (EXT-C052F-01): issuance is atomic per (organization, user, operation, target). The
+            # transaction-scoped advisory lock serializes issuers in every application process on this database; under it,
+            # an UNSETTLED token of this caller for the same operation and target (issued and still usable, or consumed and
+            # not acknowledged) refuses the issue with its opaque ids, so two tabs can never hold two live tokens for one
+            # logical operation. No token row is locked here: an in-flight write is never waited for (no deadlock).
+            db.execute(text("SELECT pg_advisory_xact_lock(:key)"),
+                       {"key": issue_lock_key(principal.organization_id, principal.user_id, operation, target_type, target_public_id)})
+            now = self.clock.now()
+            pending = db.scalars(select(OperationToken.public_id).where(
+                OperationToken.user_id == principal.user_id, OperationToken.organization_id == principal.organization_id,
+                OperationToken.operation == operation, OperationToken.target_type == target_type,
+                OperationToken.target_public_id == target_public_id, OperationToken.retain_until > now,
+                or_(and_(OperationToken.status == "ISSUED", OperationToken.usable_until > now),
+                    and_(OperationToken.status == "CONSUMED", OperationToken.acknowledged_at.is_(None))),
+            ).order_by(OperationToken.created_at, OperationToken.id)).all()
+            if pending:
+                raise OperationPendingError([str(value) for value in pending])
             # No visibility check of the target here (no existence oracle): the binding is checked at execution, where
             # the normal authorization runs, and the result is shown only while the target is visible (status reads).
             token = OperationToken(user_id=principal.user_id, organization_id=principal.organization_id, operation=operation,

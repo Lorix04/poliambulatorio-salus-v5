@@ -68,7 +68,9 @@ test("C01.2 FE-41 doctor and nurse summaries use the current projection", async 
   assert.match(doctor, /summaryObservations\(dossier\.observations, 2\)/);
   const projectionsSource = await read("../frontend/v2/js/clinical-projections.mjs");
   assert.match(projectionsSource, /export const summaryObservations = [^\n]*\n[^\n]*\n\s*return currentObservations\(rows\)\.filter/);
-  assert.match(nurse, /currentObservations\(observations, 5\)/);
+  // C06 C051-N-01 adaptation: the Nurse uses the same summary projection as the Doctor (which builds on currentObservations,
+  // asserted above), so no older value of an invalidated parameter is listed as current (behaviour: C06.N01_* contracts).
+  assert.match(nurse, /summaryObservations\(observations, 5\)/);
   assert.doesNotMatch(doctor, /dossier\.observations \|\| \[\]\)\.slice\(0, 2\)/);
 });
 

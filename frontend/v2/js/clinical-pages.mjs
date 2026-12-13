@@ -12,7 +12,7 @@ const valueOf = (row) => row.value_numeric ?? row.value_text ?? (row.value_boole
 export function clinicalToday({ api, session, ...rest }) {
   const role = session.active_role.role_code;
   if (role === "DOCTOR") return doctorTodayPage({ api, session, ...rest });
-  if (role === "NURSE") return nurseTodayPage({ api, ...rest });
+  if (role === "NURSE") return nurseTodayPage({ api, session, ...rest });
   const node = main(role === "NURSE" ? "Attività di oggi" : "Accessi di oggi", role === "NURSE" ? "Mostra soltanto gli accessi e le attività assegnate." : "Worklist clinica derivata dagli accessi autorizzati.");
   const body = loadingState("Caricamento worklist…"); node.append(body);
   const load = async (page = 1) => { body.replaceChildren(loadingState("Caricamento worklist…")); try { const result = await api.listEncounters(page); const payload = result.payload; if (!payload.items.length) { body.replaceChildren(emptyState("Nessun accesso assegnato", "Non risultano accessi clinici disponibili per il ruolo corrente.")); return; } const base = role === "NURSE" ? "/app/nurse/encounters/" : "/app/doctor/encounters/"; body.replaceChildren(dataTable([{ label: "Orario", render: (row) => formatDate(row.appointment.starts_at, { timeStyle: "short" }) }, { label: "Paziente", render: (row) => row.patient.display_name }, { label: "Prestazione", render: (row) => row.appointment.service_name }, ...(role === "NURSE" ? [{ label: "Attività", render: (row) => row.task_scope?.replaceAll("_", " ") || "Assegnata" }] : []), { label: "Stato", render: (row) => statusBadge(row.status) }, { label: "", render: (row) => link(`${base}${row.public_id}`, "Apri") }], payload.items), pagination({ page, hasNext: Boolean(payload.links?.next), onPrevious: () => load(page - 1), onNext: () => load(page + 1) })); } catch (error) { body.replaceChildren(serviceError(error, () => load(page))); } };
@@ -46,7 +46,7 @@ function assertionForm(api, encounter, kind, reload) {
 export function clinicalEncounter({ api, session, id, section = "summary", setLeaveGuard, navigate, signal }) {
   const role = session.active_role.role_code;
   if (role === "DOCTOR") return doctorEncounterPage({ api, session, id, section, setLeaveGuard, navigate, signal });
-  if (role === "NURSE") return nurseEncounterPage({ api, id, section });
+  if (role === "NURSE") return nurseEncounterPage({ api, session, id, section });
   const node = main("Accesso clinico", "Il contesto paziente proviene da una singola proiezione autorizzata.");
   const body = loadingState("Caricamento contesto clinico…");
   node.append(body);

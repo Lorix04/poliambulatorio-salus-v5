@@ -135,7 +135,18 @@ export function createServerOperation({ api, operation, targetType, targetId }) 
           catch (error) { if (Number(error?.status) === 409) { raced = true; break; } throw error; }  // consumed meanwhile: re-read
         }
         if (raced) continue;
-        current = await api.issueOperation({ operation, target_type: targetType, target_public_id: targetId });
+        try { current = await api.issueOperation({ operation, target_type: targetType, target_public_id: targetId }); }
+        catch (error) {
+          // C06 ADR-049 Rev2: another tab of this account obtained a token after our read. Re-read and report it for
+          // reconciliation; never issue another token or cancel anything in reaction to this refusal.
+          if (error?.code !== "OPERATION_PENDING") throw error;
+          const after = await blocking();
+          const seen = (status) => after.filter((row) => row.status === status);
+          if (seen("IN_PROGRESS").length) return { kind: "in-progress", rows: seen("IN_PROGRESS") };
+          if (seen("NOT_RECONCILABLE").length) return { kind: "not-reconcilable", rows: seen("NOT_RECONCILABLE") };
+          if (seen("COMPLETED").length) return { kind: "completed-before", rows: seen("COMPLETED") };
+          return { kind: "pending-elsewhere", rows: after };
+        }
         return { kind: "ready", key: current.key, operation_id: current.operation_id };
       }
       return { kind: "in-progress", rows: [] };
@@ -146,12 +157,15 @@ export function createServerOperation({ api, operation, targetType, targetId }) 
     /** RV21 A1 follow-up: called in the `finally` of the invocation that obtained `key`. Forgets the token only if it is still
      * that one (an unexpected error before settle() never strands the form; another invocation can never free it). */
     release(key) { if (key && current?.key === key) current = null; },
-    /** Definitive success: acknowledged (best effort). Anything else: forgotten here; the next prepare() asks the server. */
+    /** Definitive success: acknowledged (best effort). Anything else: forgotten here; the next prepare() asks the server.
+     * C06 (ADR-049 Rev2): returns a promise that resolves true once acknowledged, false otherwise (never rejects), so a
+     * caller writing several values in sequence (Nurse) can wait for it before asking the next token. */
     settle(kind) {
       const token = current; current = null;
       // RV23 CSF-02: one retry of a failed acknowledge (an unacknowledged success would block the next record of the same type).
       const ack = () => api.acknowledgeOperation(token.operation_id);
-      if (token && SETTLED_OK.has(kind)) Promise.resolve().then(ack).catch(() => new Promise((resolve) => setTimeout(resolve, 1)).then(ack)).catch(() => {});
+      if (!token || !SETTLED_OK.has(kind)) return Promise.resolve(false);
+      return Promise.resolve().then(ack).catch(() => new Promise((resolve) => setTimeout(resolve, 1)).then(ack)).then(() => true, () => false);
     },
   };
 }
@@ -165,6 +179,9 @@ export function serverOperationNotice(result) {
     detail: "L’elenco mostrato potrebbe non includerlo: ricarica la pagina e controlla lo storico prima di procedere. Se si tratta davvero di un nuovo valore, usa «Registra come nuovo valore».", action: "Registra come nuovo valore" };
   if (result.kind === "in-progress") return { kind: "uncertain", message: "Un invio precedente è ancora in elaborazione.",
     detail: "Attendi qualche secondo e riprova: nessun nuovo dato è stato inviato." };
+  // C06 ADR-049 Rev2: an operation of the same type was started meanwhile (typically in another tab) and is not settled.
+  if (result.kind === "pending-elsewhere") return { kind: "uncertain", message: `Un altro invio dello stesso tipo su questo accesso è stato avviato, forse in un’altra scheda${when}.`,
+    detail: "Nessun nuovo dato è stato inviato. Ricarica la pagina e controlla lo storico; se il valore non risulta registrato, riprova." };
   if (result.kind === "not-reconcilable") return { kind: "uncertain", message: `L’esito di un invio precedente non è più verificabile con le tue autorizzazioni attuali${when}.`,
     detail: "Controlla lo storico prima di procedere.", action: "Ho controllato lo storico" };
   if (Number(result.error?.status) === 401) return { kind: "session", message: "Sessione scaduta.", detail: "Accedi di nuovo: nessun dato è stato inviato." };

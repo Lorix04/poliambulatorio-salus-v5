@@ -315,7 +315,8 @@ def create_app(
             content={
                 "code": exc.code,
                 "message": PUBLIC_MESSAGES[exc.code],
-                "details": {},
+                # C06 ADR-049 Rev2: only errors that declare public details (opaque ids, never clinical content) fill this.
+                "details": getattr(exc, "public_details", {}),
             },
         )
 

@@ -174,6 +174,17 @@ class OperationCancelledError(IdentityError):
     status_code = 409
 
 
+class OperationPendingError(IdentityError):
+    """C06 ADR-049 Rev2: this caller already has an unsettled token for the same operation and target (issued and still
+    usable, or consumed and not acknowledged). Only the opaque operation ids are returned; the client reconciles them."""
+    code = "OPERATION_PENDING"
+    status_code = 409
+
+    def __init__(self, operation_ids: list[str]) -> None:
+        super().__init__(self.code)
+        self.public_details = {"operation_ids": operation_ids}
+
+
 class BookingWindowClosedError(IdentityError):
     code = "BOOKING_WINDOW_CLOSED"
     status_code = 409
@@ -213,6 +224,7 @@ PUBLIC_MESSAGES = {
     "OPERATION_UNKNOWN": "The operation is not known for this account",
     "OPERATION_EXPIRED": "The operation can no longer be executed",
     "OPERATION_CANCELLED": "The operation was cancelled",
+    "OPERATION_PENDING": "An earlier operation of the same kind must be reconciled first",
     "BOOKING_WINDOW_CLOSED": "The booking change window is closed",
     "QUALIFICATION_NOT_VALID": "The practitioner is not eligible for this service",
 }

@@ -1,4 +1,4 @@
-import { nurseTodayPage } from "./nurse-pages.mjs";
+import { hasUnsentNurseValues, nurseTodayPage } from "./nurse-pages.mjs";
 import { createApiClient } from "./api-client.mjs";
 import { accountActionPage, loginPage } from "./auth-pages.mjs";
 import { createIdentityController } from "./identity-controller.mjs";
@@ -31,20 +31,23 @@ const store = createSessionStore();
 const api = createApiClient({
   getCsrfToken: () => store.csrfToken(),
   onUnauthorized: (code) => {
+    // C06.1 closure (BQ-06; review R11 F2): values typed in a Nurse editor and not recorded are not kept; whether there are
+    // any is read once, now, before any asynchronous step, so the login page can say so.
+    const unsent = hasUnsentNurseValues();
     // C02: a pending session (second factor not yet verified) goes back to its MFA step, never to an app page.
     if (code === "MFA_REQUIRED") {
       identity.restore().then(() => {
         const restored = store.snapshot().session;
         // only a pending session goes back to its MFA step; anything else ends here (no navigation loop)
         if (isPendingMfa(restored)) { router?.navigate(landingPath(restored), { replace: true, force: true }); return; }
-        store.clearAll(); sessionNotice.remember("expired");
+        store.clearAll(); sessionNotice.remember(unsent ? "expiredUnsent" : "expired");
         router?.navigate(loginForSession(restored), { replace: true, force: true });
       }).catch(() => { store.clearAll(); router?.navigate("/staff/login", { replace: true, force: true }); });
       return;
     }
     const target = loginForSession(store.snapshot().session);
     store.clearAll();
-    sessionNotice.remember("expired");
+    sessionNotice.remember(unsent ? "expiredUnsent" : "expired");
     router?.navigate(target, { replace: true, force: true });
   },
 });

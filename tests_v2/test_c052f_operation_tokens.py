@@ -121,15 +121,24 @@ def test_issue_refuses_unknown_operations_and_targets(identity_database, runtime
 
 
 def test_issue_is_doctor_only_and_needs_a_session_and_csrf(identity_database, runtime_settings) -> None:
+    # C06 ADR-049 Rev2 adaptation (user decision PD-01, «un token per ogni singolo parametro registrato»): NURSE may now
+    # obtain a token for clinical.observation.create ONLY. The original refusal is kept for every other operation (here the
+    # allergy create, which shares the observation.create permission, so the refusal comes from the role/operation rule and
+    # not from the permission). Unauthenticated issue and the zero-token-on-refusal assertions are unchanged.
     fixture, _e, encounter, _c, _a, app = _setup(identity_database, runtime_settings)
     staff_principal(identity_database, fixture, "NURSE", "nurse.token.c052f@example.com")
     body = {"operation": "clinical.observation.create", "target_type": "Encounter", "target_public_id": str(encounter.public_id)}
+    refused_body = {**body, "operation": "clinical.allergy.create"}
     with TestClient(app) as client:
         assert client.post("/api/v2/operations", headers=ORIGIN, json=body).status_code in {401, 403}
     with TestClient(app) as client:
-        nurse = client.post("/api/v2/operations", headers=_headers(client, "nurse.token.c052f@example.com"), json=body)
-    assert nurse.status_code == 403
-    assert _count(identity_database, OperationToken) == 0
+        headers = _headers(client, "nurse.token.c052f@example.com")
+        nurse = client.post("/api/v2/operations", headers=headers, json=refused_body)
+        assert nurse.status_code == 403
+        assert _count(identity_database, OperationToken) == 0
+        allowed = client.post("/api/v2/operations", headers=headers, json=body)
+    assert allowed.status_code == 201
+    assert _count(identity_database, OperationToken) == 1
 
 
 # ---------------------------------------------------------------- execution with a token
@@ -172,9 +181,13 @@ def test_intentional_identical_new_measurement_needs_a_new_token(identity_databa
     _f, _e, encounter, code_id, _a, app = _setup(identity_database, runtime_settings)
     with TestClient(app) as client:
         headers = _headers(client)
-        first, second = _issue(client, headers, encounter), _issue(client, headers, encounter)
+        # C06 ADR-049 Rev2 adaptation: the second token can be issued only once the first operation is settled (completed
+        # and acknowledged); before that, issue answers 409 OPERATION_PENDING (pinned in test_c06_operation_tokens_rev2.py).
+        first = _issue(client, headers, encounter)
         a = _obs(client, headers, encounter, first["key"], code_id)
         retry = _obs(client, headers, encounter, first["key"], code_id)
+        assert client.post(f"/api/v2/operations/{first['operation_id']}/acknowledge", headers=headers).status_code == 200
+        second = _issue(client, headers, encounter)
         b = _obs(client, headers, encounter, second["key"], code_id)
     assert retry.json()["data"]["public_id"] == a.json()["data"]["public_id"]  # a retry: same operation
     assert b.status_code == 201 and b.json()["data"]["public_id"] != a.json()["data"]["public_id"]  # a new measurement
@@ -233,11 +246,18 @@ def test_expired_unused_token_is_refused_and_a_consumed_one_still_replays(identi
         def now():
             return live_clock.now() - timedelta(hours=12, seconds=1)
 
+    class Earliest:  # C06 ADR-049 Rev2 adaptation: the first one 12 h before that, so it is already expired (not unsettled)
+        @staticmethod  # when the second is issued; two simultaneously usable tokens are refused by Rev2.
+        def now():
+            return live_clock.now() - timedelta(hours=24, seconds=2)
+
     with TestClient(app) as client:
         headers = _headers(client)
-        tokens.clock = Earlier()
         try:
-            unused, used = _issue(client, headers, encounter), _issue(client, headers, encounter)
+            tokens.clock = Earliest()
+            used = _issue(client, headers, encounter)
+            tokens.clock = Earlier()
+            unused = _issue(client, headers, encounter)
         finally:
             tokens.clock = live_clock
         with identity_database() as db:
@@ -284,8 +304,10 @@ def test_cancel_prevents_a_late_in_flight_request_and_consumed_cannot_be_cancell
     _f, _e, encounter, code_id, _a, app = _setup(identity_database, runtime_settings)
     with TestClient(app) as client:
         headers = _headers(client)
-        token, done = _issue(client, headers, encounter), _issue(client, headers, encounter)
+        # C06 ADR-049 Rev2 adaptation: the second token is issued after the cancel (a cancelled token is settled).
+        token = _issue(client, headers, encounter)
         cancelled = client.post(f"/api/v2/operations/{token['operation_id']}/cancel", headers=headers)
+        done = _issue(client, headers, encounter)
         late = _obs(client, headers, encounter, token["key"], code_id)
         assert _obs(client, headers, encounter, done["key"], code_id).status_code == 201
         refused = client.post(f"/api/v2/operations/{done['operation_id']}/cancel", headers=headers)
@@ -359,7 +381,11 @@ def test_listing_shows_only_own_pending_operations_and_acknowledge_hides_them(id
     fixture, _e, encounter, code_id, _a, app = _setup(identity_database, runtime_settings)
     with TestClient(app) as client:
         headers = _headers(client)
-        a, b, c = (_issue(client, headers, encounter) for _ in range(3))
+        # C06 ADR-049 Rev2 adaptation: one unsettled token per (operation, target), so the three pending operations of this
+        # listing are of three different operations on the same encounter (the listing filters by target only).
+        a = _issue(client, headers, encounter)
+        b = _issue(client, headers, encounter, operation="clinical.problem.create")
+        c = _issue(client, headers, encounter, operation="clinical.medication.create")
         assert _obs(client, headers, encounter, a["key"], code_id).status_code == 201
         client.post(f"/api/v2/operations/{c['operation_id']}/cancel", headers=headers)
         listed = client.get(f"/api/v2/operations?target_public_id={encounter.public_id}").json()["items"]

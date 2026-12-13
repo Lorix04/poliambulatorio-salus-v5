@@ -4,8 +4,9 @@ import { formatClinicalDecimal } from "./clinical-values.mjs";
 import { icon } from "./icons.mjs";
 import { alertBox, backLink, emptyState, formatDate, h, loadingState, mountDialog, serviceError, setBusy, statusBadge, summaryList, validationSummary } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
+import { createServerOperation, serverOperationNotice } from "./doctor-logic.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
-import { allergyChainReviewItemText, allergyTier, allergyOverview, currentObservations, pendingAllergyItemText, isSourceInvalidated, mayOpenWithoutRefresh, missingCurrentValues, missingValueNotice, reportDocumentGroupView, reportDocumentGroups, reportLabel, reportStatusText } from "./clinical-projections.mjs";
+import { allergyChainReviewItemText, allergyTier, allergyOverview, pendingAllergyItemText, isSourceInvalidated, mayOpenWithoutRefresh, missingCurrentValues, missingValueNotice, reportDocumentGroupView, reportDocumentGroups, reportLabel, reportStatusText, summaryObservations } from "./clinical-projections.mjs";
 
 const root = (extra = "") => h("main", { className: `page-main nurse-main ${extra}`, id: "main-content", tabindex: "-1" });
 const dayKey = (value) => value ? new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value)) : "";
@@ -24,9 +25,36 @@ const ageLabel = (dob) => {
   return `${years} anni`;
 };
 const destination = (row) => `/app/nurse/encounters/${row.public_id}`;
-const nursePerson = (row, large = false) => h("div", { className: `nurse-person${large ? " nurse-person--large" : ""}` },
+// C06.1 PD-12: one identity line everywhere (name, birth date, age) from the authorized projection only. No identifier is
+// invented: the projection carries no record number and a truncated UUID is not a clinical identifier (see C06.1 report).
+// C06.1 review CS-13/CS-15: the birth date is a calendar date (never shifted by the browser's time zone) in neutral wording.
+const birthDate = (dob) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dob || "")); return m ? `${m[3]}/${m[2]}/${m[1]}` : null; };
+export const birthLabel = (dob) => { const date = birthDate(dob); if (!date) return "Data di nascita non disponibile"; const age = ageLabel(dob); return `Data di nascita ${date}${age ? ` · ${age}` : ""}`; };
+const identityKey = (patient) => `${normal(patient?.display_name).replace(/\s+/g, " ").trim()}|${String(patient?.date_of_birth || "").slice(0, 10)}`;
+/** C06.1 PD-12: patients of the Nurse's OWN authorized list who share name and birth date with another patient of that list
+ * (no search beyond it). Returns their public ids. */
+export function homonymPatients(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    if (!row?.patient?.public_id) continue;
+    const key = identityKey(row.patient);
+    if (!groups.has(key)) groups.set(key, new Set());
+    groups.get(key).add(row.patient.public_id);
+  }
+  return new Set([...groups.values()].filter((ids) => ids.size > 1).flatMap((ids) => [...ids]));
+}
+const HOMONYM_TEXT = "Omonimo tra le tue attività: un altro paziente ha lo stesso nome e la stessa data di nascita. Verifica l’identità del paziente con le procedure di identificazione prima di registrare.";
+// A static warning (role note: part of the page, not a live announcement) for persistent facts.
+const staticWarning = (text, className = "") => { const box = alertBox(text, "warning"); box.setAttribute("role", "note"); if (className) box.classList.add(className); return box; };
+// Review CS-11/FE-8: the list used for the homonym check could not be read: stated, never shown as «no homonym».
+const HOMONYM_UNKNOWN_TEXT = "Controllo omonimi non disponibile: verifica l’identità del paziente con le procedure di identificazione prima di registrare.";
+/** The rows of the Nurse's own list that count for homonyms (the same filter on «Oggi» and on the access page). */
+const homonymRows = (items) => (items || []).filter((row) => row?.patient?.public_id && row?.appointment?.starts_at && row.status !== "ENTERED_IN_ERROR");
+const homonymBadge = () => h("span", { className: "badge badge--warning nurse-homonym", text: "Omonimo: verifica l’identità" });
+const nursePerson = (row, large = false, homonym = false) => h("div", { className: `nurse-person${large ? " nurse-person--large" : ""}` },
   h("span", { className: "nurse-avatar", "aria-hidden": "true", text: letters(row.patient.display_name) }),
-  h("div", {}, h("strong", { text: row.patient.display_name }), h("span", { text: `Nato il ${dateLabel(row.patient.date_of_birth)}` })));
+  h("div", {}, h("strong", { text: row.patient.display_name }), h("span", { text: birthLabel(row.patient.date_of_birth) }),
+    homonym ? homonymBadge() : null));
 const nurseStatus = (row) => {
   const status = row.status;
   const [label, glyph] = status === "COMPLETED" ? ["Completato", "circle-check-big"] : status === "IN_PROGRESS" ? ["In corso", "activity"] : status === "PLANNED" ? ["Da eseguire", "clock"] : ["Non disponibile", "circle"];
@@ -34,19 +62,32 @@ const nurseStatus = (row) => {
 };
 const heading = (title, subtitle) => h("header", { className: "nurse-heading" }, h("h1", { text: title }), h("p", { text: subtitle }));
 const card = (title, className, ...content) => h("section", { className: `nurse-card ${className}` }, h("h2", { text: title }), ...content);
-const notify = (target, message, tone = "info") => { target.querySelector(".nurse-message")?.remove(); const node = h("div", { className: "nurse-message" }, alertBox(message, tone)); target.prepend(node); return node; };
+// C06 review R05-A1: the notice is built complete (message, outcome list, actions) before it enters the live region.
+let noticeCount = 0;
+const notify = (target, message, tone = "info", ...extras) => {
+  target.querySelector(".nurse-message")?.remove();
+  const box = alertBox(message, tone);
+  box.lastElementChild.id = `nurse-notice-${++noticeCount}`;
+  box.lastElementChild.append(...extras.filter(Boolean));
+  const node = h("div", { className: "nurse-message" }, box); target.prepend(node); return node;
+};
+// R05-A4 / R04-F2: an action of a notice is described by the notice, so focusing it still conveys what happened.
+const describedAction = (notice, button) => { button.setAttribute("aria-describedby", notice.querySelector(".alert").lastElementChild.id); button.focus(); };
 
-function nurseTable(rows, { actions = true, onOpen = null, completed = false } = {}) {
+function nurseTable(rows, { actions = true, onOpen = null, completed = false, homonyms = new Set() } = {}) {
   const columns = ["Ora", "Paziente", "Attività", "Area", "Stato", ...(actions ? ["Azione"] : [])];
   const cell = (label, ...content) => h("td", { role: "cell", dataset: { label } }, ...content);
   return h("div", { className: "nurse-table-scroll" }, h("table", { className: "nurse-table", role: "table" },
     h("thead", { role: "rowgroup" }, h("tr", { role: "row" }, ...columns.map((name) => h("th", { scope: "col", role: "columnheader", text: name })))),
     h("tbody", { role: "rowgroup" }, ...rows.map((row) => {
+      // C06.1 PD-12: the accessible name tells two patients with the same name apart (birth date and time of the activity)
+      // and, like the visible badge, states a homonym (review A11Y-3).
+      const homonym = homonyms.has(row.patient.public_id);
       const open = { className: "nurse-button nurse-button--small", text: "Apri attività",
-        "aria-label": `Apri attività di ${row.patient.display_name}` };
+        "aria-label": `Apri attività di ${row.patient.display_name}, data di nascita ${birthDate(row.patient.date_of_birth) || "non disponibile"}, ore ${timeLabel(row.appointment.starts_at)}, ${row.appointment.service_name || scopeLabel(row.task_scope)}${homonym ? ", omonimo" : ""}` };
       return h("tr", { role: "row" },
         cell("Ora", h("strong", { text: timeLabel(completed ? (row.completed_at || row.appointment.starts_at) : row.appointment.starts_at) })),
-        cell("Paziente", nursePerson(row)),
+        cell("Paziente", nursePerson(row, false, homonym)),
         cell("Attività", scopeLabel(row.task_scope)),
         cell("Area", areaLabel(row)),
         cell("Stato", nurseStatus(row)),
@@ -56,10 +97,10 @@ function nurseTable(rows, { actions = true, onOpen = null, completed = false } =
     }))));
 }
 
-function nextActivity(row, onOpen) {
+function nextActivity(row, onOpen, homonyms = new Set()) {
   const panel = card("Prossima attività", "nurse-next");
   if (!row) { panel.append(h("p", { className: "nurse-muted", text: "Nessuna attività da svolgere." })); return panel; }
-  panel.append(nursePerson(row, true),
+  panel.append(nursePerson(row, true, homonyms.has(row.patient.public_id)),
     h("div", { className: "nurse-next__details" },
       h("div", {}, icon("calendar-days"), h("strong", { text: timeLabel(row.appointment.starts_at) })),
       h("div", {}, icon("file-text"), h("span", { text: scopeLabel(row.task_scope) })),
@@ -78,13 +119,13 @@ function completedExplanation() {
   return h("p", { className: "nurse-caption", text: "Gli elementi in questa sezione sono accessi clinici completati, non conferme di completamento delle singole attività." });
 }
 
-export function nurseTodayPage({ api, mode = "today" }) {
+export function nurseTodayPage({ api, session = null, mode = "today" }) {
   const node = root("nurse-today-page");
   const body = h("div", { className: "nurse-dashboard-body" }, loadingState("Caricamento attività assegnate…")); node.append(body);
   const load = async (preferredId = null) => {
     try {
       const fetched = await collectAllPages((page, size) => api.listEncounters(page, size));
-      const all = fetched.items.filter((row) => row?.patient?.public_id && row?.appointment?.starts_at && row.status !== "ENTERED_IN_ERROR");
+      const all = homonymRows(fetched.items);
       const today = dayKey(new Date());
       const matches = mode === "today" ? all.filter((row) => dayKey(row.appointment.starts_at) === today || (row.status === "COMPLETED" && dayKey(row.completed_at) === today)) : all;
       const sorted = matches.sort((a, b) => new Date(a.appointment.starts_at) - new Date(b.appointment.starts_at));
@@ -93,6 +134,7 @@ export function nurseTodayPage({ api, mode = "today" }) {
       const label = mode === "today" ? "Attività di oggi" : mode === "accesses" ? "Accessi assegnati" : "Attività assegnate";
       const intro = mode === "today" ? dateLabel(new Date(), { dateStyle: "full" }) : mode === "accesses" ? "Accessi clinici autorizzati, anche dei giorni precedenti." : "Attività da svolgere negli accessi autorizzati.";
       const selection = h("section", { className: "nurse-selection", id: "nurse-activity-detail", "aria-label": "Dettaglio attività selezionata" });
+      const homonyms = homonymPatients(all);
       let generation = 0;
       const open = async (row, scroll = true, retainOnError = false) => {
         const ticket = ++generation;
@@ -104,8 +146,9 @@ export function nurseTodayPage({ api, mode = "today" }) {
           const encounter = response.payload.data;
           const dossier = await api.getDossier(encounter.patient.public_id);
           if (ticket !== generation || !selection.isConnected) return;
-          const detail = nurseActivityDetail({ api, encounter, dossier, etag: response.headers?.get("ETag"),
-            onStarted: () => load(row.public_id), onRefresh: () => open(row, false, true) });
+          checkSamePatient(encounter, dossier);
+          const detail = nurseActivityDetail({ api, session, encounter, dossier, etag: response.headers?.get("ETag"),
+            homonym: homonyms.has(encounter.patient.public_id), onStarted: () => load(row.public_id), onRefresh: () => open(row, false, true) });
           selection.replaceChildren(detail);
           if (scroll || retainOnError) {
             detail.focus({ preventScroll: true });
@@ -114,7 +157,7 @@ export function nurseTodayPage({ api, mode = "today" }) {
         } catch (error) {
           if (retainOnError) throw error;
           if (ticket !== generation || !selection.isConnected) return;
-          const failure = serviceError(error, () => open(row));
+          const failure = error?.patientMismatch ? mismatchNotice() : serviceError(error, () => open(row));
           selection.replaceChildren(failure);
           if (scroll) {
             failure.tabIndex = -1;
@@ -123,14 +166,16 @@ export function nurseTodayPage({ api, mode = "today" }) {
           }
         }
       };
-      const worklist = card(mode === "activities" ? "Attività da svolgere" : "Attività da svolgere", "nurse-pending", pending.length ? nurseTable(pending, { onOpen: open }) : emptyState("Nessuna attività da svolgere", "Non risultano attività da svolgere negli accessi assegnati."));
-      const completed = card(mode === "today" ? "Completate oggi" : "Accessi completati", "nurse-completed", done.length ? nurseTable(done, { actions: false, completed: true }) : emptyState("Nessun accesso completato", "Non risultano accessi completati nella selezione."), completedExplanation());
+      const worklist = card(mode === "activities" ? "Attività da svolgere" : "Attività da svolgere", "nurse-pending", pending.length ? nurseTable(pending, { onOpen: open, homonyms }) : emptyState("Nessuna attività da svolgere", "Non risultano attività da svolgere negli accessi assegnati."));
+      const completed = card(mode === "today" ? "Completate oggi" : "Accessi completati", "nurse-completed", done.length ? nurseTable(done, { actions: false, completed: true, homonyms }) : emptyState("Nessun accesso completato", "Non risultano accessi completati nella selezione."), completedExplanation());
       const summary = h("div", { className: "nurse-summary-layout" },
         h("div", { className: "nurse-worklists" }, worklist, mode === "activities" ? null : completed),
-        h("aside", { className: "nurse-sidebar" }, nextActivity(pending[0], open), readonlyNotice()));
+        h("aside", { className: "nurse-sidebar" }, nextActivity(pending[0], open, homonyms), readonlyNotice()));
       body.replaceChildren(heading(label, intro), summary, selection);
-      // The first assigned activity is expanded by default, as in the F42 mockup.
-      if (pending.length) open(pending.find((item) => item.public_id === preferredId) || pending[0], false);
+      // C06.1 PD-07 (FE-64): no activity is opened until the Nurse chooses one, so no patient's dossier is read (and no
+      // DOSSIER_READ is audited) without a selection. Only the activity just started by the Nurse is opened again.
+      const chosen = preferredId && pending.find((item) => item.public_id === preferredId);
+      if (chosen) open(chosen, true);   // review FE-12: the Nurse just started it, focus moves to it
       else selection.replaceChildren(h("div", { className: "nurse-empty-detail", text: "Seleziona un’attività per visualizzare i dati clinici autorizzati." }));
     } catch (error) { body.replaceChildren(serviceError(error, load)); }
   };
@@ -159,21 +204,39 @@ function vitalInput(label, name, suffix, { max, min = 1, disabled = false } = {}
     h("span", { id: unitId, className: "nurse-unit", text: suffix })));
 }
 
-function observationReview(encounter, readings, submit, onConfirm) {
+// C06.1 PD-07 (FE-67): the same review step on every viewport. Before any write it shows the patient (identity line and
+// homonym warning), the access, and each parameter with value and unit; «Torna ai campi» is the safe default action.
+let reviewSequence = 0;
+function observationReview(encounter, readings, submit, onConfirm, { homonym = false, notes = [] } = {}) {
+  const n = ++reviewSequence;
   const title = h("h2", { id: "nurse-review-title", text: "Controlla le rilevazioni" });
-  const dialog = h("dialog", { className: "dialog nurse-review-dialog", "aria-labelledby": title.id },
+  // Review A11Y-3: the patient identity (and the homonym warning) is part of the dialog's description, so it is announced
+  // when the dialog opens, before the safe default action.
+  const patientId = `nurse-review-patient-${n}`, homonymId = `nurse-review-homonym-${n}`;
+  const dialog = h("dialog", { className: "dialog nurse-review-dialog", "aria-labelledby": title.id,
+    "aria-describedby": homonym || homonym === null ? `${patientId} ${homonymId}` : patientId },
     h("div", { className: "dialog__header" }, title),
     h("div", { className: "dialog__body" },
-      h("div", { className: "nurse-review-patient" },
+      h("div", { className: "nurse-review-patient", id: patientId },
         h("strong", { text: encounter.patient.display_name }),
-        h("span", { text: `Nato il ${dateLabel(encounter.patient.date_of_birth)}` })
+        h("span", { text: birthLabel(encounter.patient.date_of_birth) }),
+        homonym ? homonymBadge() : null
       ),
+      homonym || homonym === null ? h("p", { className: "nurse-review-note", id: homonymId, text: homonym ? HOMONYM_TEXT : HOMONYM_UNKNOWN_TEXT }) : null,
+      summaryList([
+        ["Accesso", `${scopeLabel(encounter.task_scope)} · ${encounter.appointment.service_name}`],
+        ["Data e ora", `${dateLabel(encounter.appointment.starts_at)} · ${timeLabel(encounter.appointment.starts_at)}`],
+        ["Sede", areaLabel(encounter)],
+      ]),
+      h("h3", { className: "nurse-review-subtitle", text: "Da registrare" }),
       summaryList(readings.map(({ label, payload }) => [
-        label, [payload.value_numeric ?? payload.value_text, payload.unit_code].filter(value => value != null).join(" "),
-      ]))
+        label, [payload.value_numeric != null ? formatClinicalDecimal(String(payload.value_numeric)) : payload.value_text, payload.unit_code].filter(value => value != null).join(" "),
+      ])),
+      ...notes.map((text) => h("p", { className: "nurse-review-note", text }))
     ),
     h("div", { className: "dialog__actions" },
-      h("button", { className: "button button--secondary", type: "button", text: "Torna ai campi",
+      // Re-review R08 NEW-2: explicit initial focus on the safe action (a scrolling body could otherwise take it).
+      h("button", { className: "button button--secondary", type: "button", text: "Torna ai campi", autofocus: true,
         onClick: () => dialog.close() }),
       h("button", { className: "button", type: "button", text: "Conferma registrazione",
         onClick: () => { if (dialog.open) dialog.close("record"); } })
@@ -186,12 +249,75 @@ function observationReview(encounter, readings, submit, onConfirm) {
   return dialog;
 }
 
+// C06.1 EXT-C06-01: what a stopped batch may state, built only from each reading's own outcome (saved, rejected by the
+// server, not sent, uncertain). A pressure is «registrata solo in parte» only when the other half is CERTAINLY not saved
+// (refused or never sent); an uncertain half is never stated as not saved. No clinical judgement.
+const CERTAINLY_NOT_SAVED = new Set(["rejected", "expired", "not-sent"]);
+/** C06.1 review C061-CS-1 / FE-9: outcome of one write. Aligned with the shared ADR-049 classifier (doctor-logic
+ * settledOutcome) on what may have committed (no status, 408, 5xx, 409 IDEMPOTENCY_REQUEST_IN_PROGRESS: uncertain), and
+ * deliberately more cautious on two points (review IR-15): a 2xx with an unreadable body is uncertain here (the re-read
+ * reconciles), and a 401 is a certain non-save of this attempt (the session is checked before any write: expired). Any
+ * other 4xx is a refusal (rejected). */
+export function writeOutcome(error) {
+  const status = Number(error?.status) || 0;
+  if (!status || (status >= 200 && status < 300) || status === 408 || status >= 500) return "uncertain";
+  if (status === 409 && error?.code === "IDEMPOTENCY_REQUEST_IN_PROGRESS") return "uncertain";
+  if (status === 401) return "expired";
+  return status >= 400 ? "rejected" : "uncertain";
+}
+function pressureFact(systolic, diastolic) {
+  const halves = [["sistolica", systolic], ["diastolica", diastolic]];
+  const other = (half) => halves.find((item) => item !== half);
+  const saved = halves.find(([, value]) => value === "saved");
+  const uncertain = halves.find(([, value]) => value === "uncertain");
+  if (saved && other(saved)[1] === "saved") return null;
+  if (saved && CERTAINLY_NOT_SAVED.has(other(saved)[1])) return `Pressione arteriosa registrata solo in parte: ${saved[0]} salvata, ${other(saved)[0]} non salvata.`;
+  if (saved) return `Pressione arteriosa: ${saved[0]} salvata; esito della ${other(saved)[0]} incerto, potrebbe essere stata salvata. Rileggi le rilevazioni prima di inviare di nuovo la pressione.`;
+  if (uncertain && CERTAINLY_NOT_SAVED.has(other(uncertain)[1])) return `Pressione arteriosa: esito della ${uncertain[0]} incerto, potrebbe essere stata salvata; ${other(uncertain)[0]} non salvata. Rileggi le rilevazioni prima di inviare di nuovo la pressione.`;
+  return null;  // neither half saved nor uncertain: the outcome list already says that nothing of the pressure was saved
+}
+export function batchFactTexts(pending, outcome) {
+  const of = (item) => outcome.get(item) || "not-sent";
+  const present = new Set(pending.map(of));
+  const texts = [];
+  if (pending.length > 1) {
+    if (present.has("saved")) texts.push("Le rilevazioni indicate come «salvata» sono registrate.");
+    if (present.has("rejected")) texts.push("Le rilevazioni rifiutate dal server non sono state salvate.");
+    if (present.has("expired")) texts.push("Le rilevazioni con sessione scaduta non sono state salvate.");
+    if (present.has("not-sent")) texts.push("Le rilevazioni «non inviata» non sono state trasmesse al server.");
+    if (present.has("uncertain")) texts.push("Per le rilevazioni con esito incerto non è possibile sapere se siano state salvate: rileggi le rilevazioni prima di inviarle di nuovo.");
+  }
+  const systolic = pending.find((item) => item.key === "systolic"), diastolic = pending.find((item) => item.key === "diastolic");
+  const pressure = systolic && diastolic ? pressureFact(of(systolic), of(diastolic)) : null;
+  if (pressure) texts.push(pressure);
+  return texts;
+}
+
+// C06.1 closure (user decision, BQ-06 / EXT-C061-01..03, CS-7, IR-3 not approved): values not sent when the session expires
+// are never kept, neither in memory nor in storage, and never offered back after the new sign-in. The session-expiry
+// handler only asks whether a Nurse editor on screen holds values not yet recorded, to choose the login notice that asks
+// to verify them and enter them again; it returns only whether such a field is non-empty and keeps nothing. Review R11 F1:
+// only the enabled fields that can become a reading count (a unit or a code alone is not a reading). The future safe
+// reactivation is in the C10/C11 backlog.
+const READING_FIELDS = ["systolic", "diastolic", "heart", "saturation", "extra_value", "notes"];
+export function hasUnsentNurseValues(root = globalThis.document) {
+  return [...(root?.querySelectorAll?.(".nurse-vitals-form") || [])].some((form) => form.isConnected
+    && READING_FIELDS.some((name) => { const field = form.elements[name]; return Boolean(field && !field.disabled && field.value.trim() !== ""); }));
+}
+
+function checkSamePatient(encounter, dossier) {
+  // C06.1 PD-12: the clinical data shown must belong to the patient of the selected access.
+  // Review CS-12: fail closed, a dossier without the patient's id is not shown either.
+  if (!dossier?.patient?.public_id || dossier.patient.public_id !== encounter.patient.public_id) throw Object.assign(new Error("patient mismatch"), { patientMismatch: true });
+}
+const mismatchNotice = () => alertBox("I dati clinici ricevuti non corrispondono al paziente dell’attività selezionata e non vengono mostrati. Ricarica la pagina.", "danger");
+
 export function mergeConfirmedObservation(observations, confirmed) {
   return [confirmed, ...observations.filter((row) => row.public_id !== confirmed.public_id)]
     .sort((a, b) => Date.parse(b.effective_at) - Date.parse(a.effective_at));
 }
 
-function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
+function clinicalObservationEditor(api, encounter, onSaved, onRefresh, { session = null, homonym = false, getObservations = () => [] } = {}) {
   const outer = h("section", { className: "nurse-card nurse-vitals" }, h("h3", { text: "Parametri vitali" }));
   const catalogMessage = h("p", { className: "nurse-field-note", role: "status", text: "Verifica codici clinici disponibili…" });
   const systolic = vitalInput("Sistolica", "systolic", "mmHg", { max: 350, disabled: true });
@@ -206,6 +332,7 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
       h("fieldset", { className: "nurse-pressure" }, h("legend", { text: "Pressione arteriosa" }), h("div", {}, systolic, diastolic)),
       heart, saturation, h("label", { className: "nurse-field nurse-notes" }, h("span", { text: "Note (facoltative)" }), notes)),
     catalogMessage,
+    h("div", { className: "nurse-pressure-check" }),
     h("details", { className: "nurse-more-vitals" }, h("summary", { text: "Altri parametri disponibili" }), h("div", {}, h("label", { className: "nurse-field" }, h("span", { text: "Parametro" }), extraSelect), h("label", { className: "nurse-field" }, h("span", { text: "Valore" }), extraValue), h("label", { className: "nurse-field" }, h("span", { text: "Unità" }), h("input", { id: "nurse-extra-unit", name: "extra_unit", maxlength: "64", placeholder: "Es. kg" })))),
     h("div", { className: "nurse-vitals-actions" }, h("span", { className: "nurse-last-update" }), h("button", { type: "reset", className: "nurse-button nurse-button--outline", text: "Annulla" }), h("button", { className: "nurse-button", type: "submit", text: "Salva rilevazioni" })));
   outer.append(form);
@@ -214,8 +341,8 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
   let ready = false;
   let uncertain = false;
   let review;
-  const compact = window.matchMedia("(max-width:47.99rem)");
   const savedInPartialRequest = new Set();
+  const savedPressureValue = new Map();   // R03 CS-N2: value of a pressure half saved alone, for the existing pair check
   const save = form.querySelector('button[type="submit"]'); save.disabled = true;
   const reset = form.querySelector('button[type="reset"]');
   const showValidation = () => {
@@ -228,13 +355,41 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
     }
     return summary;
   };
-  const feedback = (message, tone) => {
-    const notice = notify(form, message, tone);
-    if (compact.matches) {
-      notice.tabIndex = -1;
-      notice.focus();
-    }
+  // C06-BQ-01/02 (real Chrome, 1076x466): the notice is prepended above the fold and the busy Save button drops focus to
+  // <body>, so the outcome is focused (and scrolled into view) on every viewport, not only on the compact layout.
+  const showNotice = (notice) => { notice.tabIndex = -1; notice.focus(); };
+  const feedback = (message, tone, ...extras) => {
+    const notice = notify(form, message, tone, ...extras);
+    showNotice(notice);
     return notice;
+  };
+  // C06.1 PD-09: no authorized data links the two halves of a pressure, so nothing is paired here (neither by time nor by
+  // value). When the current values of this access hold a different number of systolic and diastolic readings, the
+  // complete pairs cannot be told with certainty: a prudential, factual warning asks to verify with the responsible Doctor
+  // (review CS-5: the Nurse module has no history view; PD-04 keeps the visibility unchanged). Accepting an
+  // isolated half, the relation between halves, a shared effective time and a completion procedure stay with the
+  // professional (D-15 OPEN).
+  const pressureBox = form.querySelector(".nurse-pressure-check");
+  const pressureCounts = () => {
+    if (!mapped?.systolic || !mapped?.diastolic) return null;
+    const rows = (getObservations() || []).filter((row) => row.encounter_public_id === encounter.public_id && row.is_current !== false && row.status !== "ENTERED_IN_ERROR");
+    return { systolic: rows.filter((row) => row.code === mapped.systolic.code).length, diastolic: rows.filter((row) => row.code === mapped.diastolic.code).length };
+  };
+  const splitText = (counts) => `In questo accesso risultano ${counts.systolic} ${counts.systolic === 1 ? "valore" : "valori"} di pressione sistolica e ${counts.diastolic} di diastolica: non è possibile stabilire con certezza quali coppie siano complete. Prima di registrare di nuovo la pressione verifica con il medico responsabile; un nuovo invio registra entrambi i valori come nuove rilevazioni.`;
+  // Review A11Y-1 (re-review R06/R08): the warning shown at load is a static note of the page; right after it the box
+  // becomes a live region (see the catalog load), so a warning that appears or changes after a save is announced.
+  const refreshPressure = () => {
+    const counts = pressureCounts();
+    if (!counts || counts.systolic === counts.diastolic) { pressureBox.replaceChildren(); return; }
+    pressureBox.replaceChildren(staticWarning(splitText(counts)));
+  };
+  outer.refreshPressure = refreshPressure;
+  const pressureReviewNotes = (pending) => {
+    if (!pending.some((item) => item.key === "systolic" || item.key === "diastolic")) return [];
+    const counts = pressureCounts();
+    if (!counts) return [];
+    if (counts.systolic !== counts.diastolic) return [splitText(counts)];
+    return counts.systolic ? ["In questo accesso sono già registrati valori di pressione arteriosa: verifica con il medico responsabile che non si tratti dello stesso valore inviato di nuovo."] : [];
   };
   collectAllPages((page, size) => api.listClinicalCodes(page, size)).then((result) => {
     if (!outer.isConnected) return;
@@ -242,16 +397,21 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
     mapped = mapVitalCodes(codes);
     for (const name of ["systolic", "diastolic", "heart", "saturation"]) form.elements[name].disabled = !mapped[name];
     if (mapped.notes) notes.disabled = false;
-    for (const code of codes) extraSelect.append(h("option", { value: code.public_id, text: code.display }));
+    // Review CS-14: the mapped pressure codes are recorded only through the pressure fields (both values, existing pair
+    // check); they are not offered as an «altro parametro», where a half could be sent alone without those checks.
+    const pressureCodes = new Set([mapped.systolic?.public_id, mapped.diastolic?.public_id].filter(Boolean));
+    for (const code of codes) if (!pressureCodes.has(code.public_id)) extraSelect.append(h("option", { value: code.public_id, text: code.display }));
     extraSelect.addEventListener("change", () => { extraValue.disabled = !extraSelect.value; if (!extraSelect.value) extraValue.value = ""; });
     ready = codes.length > 0;
     save.disabled = !ready;
     catalogMessage.textContent = !ready ? "Nessun parametro configurato nel catalogo clinico: impossibile registrare." :
       ["systolic", "diastolic", "heart", "saturation"].some((key) => !mapped[key]) ? "Alcuni parametri non sono configurati: usa ‘Altri parametri disponibili’ per selezionare il codice corretto, senza attribuzioni automatiche." :
       !mapped.notes ? "Le note sono disattivate: manca un codice per note infermieristiche nel catalogo." : "I valori vengono registrati sul singolo accesso clinico autorizzato.";
+    refreshPressure();
+    pressureBox.setAttribute("role", "status"); pressureBox.setAttribute("aria-live", "polite");
   }).catch(() => { if (outer.isConnected) catalogMessage.textContent = "Catalogo clinico non disponibile. La registrazione è disattivata."; });
   form.addEventListener("reset", () => {
-    savedInPartialRequest.clear();
+    savedInPartialRequest.clear(); savedPressureValue.clear();
     form.elements.systolic.setCustomValidity("");
     form.elements.diastolic.setCustomValidity("");
     // Run after the native reset has cleared the extra parameter selection.
@@ -261,33 +421,89 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
       showValidation();
     }, 0);
   });
-  const persist = async (pending) => {
+  // C06 ADR-049 Rev2 (user decision PD-01): one server operation token per recorded parameter. Readings are sent one at a
+  // time (token → write → acknowledged) and each gets its own outcome: saved, refused, uncertain or not sent. A saved
+  // reading is cleared from the form, so a resubmission can never send it again; nothing is ever resent automatically.
+  const ops = createServerOperation({ api, operation: "clinical.observation.create", targetType: "Encounter", targetId: encounter.public_id });
+  const OUTCOME_TEXT = { saved: "salvata", rejected: "non salvata, rifiutata dal server", expired: "non salvata, sessione scaduta", uncertain: "esito incerto, potrebbe essere stata salvata", "not-sent": "non inviata" };
+  const OPERATION_REFUSALS = new Set(["OPERATION_EXPIRED", "OPERATION_CANCELLED", "OPERATION_UNKNOWN", "IDEMPOTENCY_CONFLICT"]);
+  const refusalText = (error) => Number(error?.status) === 401 ? "Sessione scaduta: accedi di nuovo e controlla le rilevazioni prima di inviarle ancora."
+    // Review CS-3: a refused attempt (token no longer valid) is not a problem of the value entered.
+    : OPERATION_REFUSALS.has(error?.code) ? "Il tentativo di registrazione non è più valido. Rileggi le rilevazioni e riprova: i valori non salvati restano nel modulo."
+    : Number(error?.status) === 404 ? "L’accesso non è più disponibile per la tua assegnazione. I valori non salvati restano nel modulo: verifica l’assegnazione con il medico responsabile."
+    : Number(error?.status) === 403 ? "Registrazione non consentita con le autorizzazioni attuali. I valori non salvati restano nel modulo."
+    : "Il server ha rifiutato il valore. Controlla i campi prima di riprovare.";
+  // R03 CS-N3/N4: a notice issued after some readings were saved never says that nothing was sent, and a pressure recorded
+  // in one half only is stated as such (fact only, no clinical judgement).
+  const scopeDetail = (detail) => detail.replace(/:\s*nessun (nuovo )?dato è stato inviato\./i, ".").replace(/\s*Nessun (nuovo )?dato è stato inviato\.\s*/i, " ").trim();
+  const batchFacts = (pending, outcome) => batchFactTexts(pending, outcome).map((text) => h("p", { text }));
+  const outcomeList = (pending, outcome) => h("ul", { className: "nurse-outcomes" },
+    ...pending.map((item) => h("li", {}, h("strong", { text: item.label }), `: ${OUTCOME_TEXT[outcome.get(item) || "not-sent"]}`)));
+  let unblockChoice = null;   // set only by the explicit action of a blocked notice, consumed by the next submit
+  const persist = async (pending, firstOptions = {}) => {
     setBusy(save, true, "Salvataggio…");
     reset.disabled = true;
-    let success = 0;
+    const outcome = new Map();
+    const savedHere = new Set();      // operation ids of readings this batch saved (safe to acknowledge if an ack was lost)
+    let stop = null;
     try {
-      // Clear each confirmed value without discarding edits made while the request was pending.
-      for (const item of pending) {
-        const { payload } = await api.createObservation(encounter.public_id, item.payload);
-        const sameExtra = item.control !== extraValue || (extraSelect.value === item.payload.clinical_code_public_id
-          && (form.elements.extra_unit.value || null) === item.payload.unit_code);
-        if (sameExtra && item.control.value === item.submittedValue) item.control.value = "";
-        if (item.key) savedInPartialRequest.add(item.key);
-        success += 1;
-        onSaved(payload.data);
+      for (const [index, item] of pending.entries()) {
+        let ready = await ops.prepare(index === 0 ? firstOptions : {});
+        if (ready.kind === "completed-before" && ready.rows.length && ready.rows.every((row) => savedHere.has(row.operation_id))) ready = await ops.prepare({ newValue: ready.rows });
+        if (ready.kind !== "ready") { stop = { kind: "blocked", ready }; break; }
+        try {
+          let payload;
+          try { ({ payload } = await api.createObservation(encounter.public_id, item.payload, ready.key)); }
+          catch (error) {
+            const result = writeOutcome(error);                 // review CS-1: as the shared ADR-049 classifier
+            const rejected = result !== "uncertain";
+            ops.settle(rejected ? "rejected" : "uncertain");
+            outcome.set(item, result);
+            stop = { kind: rejected ? "rejected" : "uncertain", error };
+            break;
+          }
+          outcome.set(item, "saved"); savedHere.add(ready.operation_id);
+          // Clear each confirmed value without discarding edits made while the request was pending.
+          const sameExtra = item.control !== extraValue || (extraSelect.value === item.payload.clinical_code_public_id
+            && (form.elements.extra_unit.value || null) === item.payload.unit_code);
+          if (sameExtra && item.control.value === item.submittedValue) item.control.value = "";
+          if (item.key === "systolic" || item.key === "diastolic") { savedInPartialRequest.add(item.key); savedPressureValue.set(item.key, item.submittedValue); }
+          await ops.settle("done");
+          // R04-F1: refreshing the visible list is UI only; its failure never aborts the batch (the reading is saved).
+          try { onSaved(payload.data); } catch { /* the list is re-read on the next load */ }
+        } finally { ops.release(ready.key); }
       }
-      savedInPartialRequest.clear();
-      feedback(`${success} rilevazion${success === 1 ? "e salvata" : "i salvate"} correttamente.`, "success");
-    } catch (error) {
-      const rejected = error?.status >= 400 && error.status < 500 && error.status !== 408;
-      if (rejected) {
-        const saved = success === 1 ? "Una rilevazione è già stata salvata." : `${success} rilevazioni sono già state salvate.`;
-        feedback(success ? `${saved} Il server ha rifiutato il valore successivo. Controlla i campi prima di riprovare.` : "Registrazione rifiutata. Verifica i dati e le autorizzazioni.", "danger");
+      if (!stop) {
+        savedInPartialRequest.clear(); savedPressureValue.clear();
+        const success = pending.length;
+        feedback(`${success} rilevazion${success === 1 ? "e salvata" : "i salvate"} correttamente.`, "success");
+        return;
+      }
+      const list = outcomeList(pending, outcome);
+      const facts = batchFacts(pending, outcome);
+      const anySaved = [...outcome.values()].includes("saved");
+      if (stop.kind === "blocked") {
+        const notice = serverOperationNotice(stop.ready);
+        let unblock = null;
+        if (notice.action) {
+          // The explicit choice goes through the normal submit: the form is read again (values edited after the notice),
+          // validated and reviewed (every viewport); only the first token of that submission carries the choice.
+          unblock = h("button", { className: "nurse-button nurse-button--outline", type: "button", text: notice.action });
+          const { ready } = stop;
+          unblock.onclick = () => {
+            if (save.disabled) return;
+            unblockChoice = ready.kind === "completed-before" ? { newValue: ready.rows } : { acknowledged: ready.rows };
+            save.focus();                      // R05-A3: the notice (and this button) is removed by the submit
+            form.requestSubmit(save);
+          };
+        }
+        const detail = anySaved ? scopeDetail(notice.detail) : notice.detail;
+        const box = notify(form, `${notice.message} ${detail}`, "warning", ...facts, list, unblock);
+        if (unblock) describedAction(box, unblock); else showNotice(box);
+      } else if (stop.kind === "rejected") {
+        feedback(refusalText(stop.error), "danger", ...facts, list);
       } else {
         uncertain = true;
-        const confirmed = success === 1 ? "Una rilevazione precedente è stata salvata. "
-          : success > 1 ? `${success} rilevazioni precedenti sono state salvate. ` : "";
-        const warning = notify(form, `${confirmed}Esito non confermato. L’ultima rilevazione inviata potrebbe essere stata salvata. Rileggi le rilevazioni prima di inviare nuovi valori. La rilettura azzera i campi del modulo.`, "danger");
         const retryNotice = h("div", { role: "status" });
         const refresh = h("button", { className: "nurse-button nurse-button--outline", type: "button", text: "Rileggi le rilevazioni" });
         refresh.onclick = async () => {
@@ -295,11 +511,16 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
           setBusy(refresh, true, "Rilettura…");
           retryNotice.textContent = "";
           try { await onRefresh(); }
-          catch { retryNotice.textContent = "Rilettura non riuscita. I campi sono ancora disponibili. Riprova quando la connessione è disponibile."; }
+          catch (error) {
+            // R03 CS-N5: the masked 404 (assignment or responsible Doctor's relationship ended) is not a connection problem.
+            retryNotice.textContent = Number(error?.status) === 404 ? "L’attività non è più disponibile per la tua assegnazione: torna alle attività di oggi."
+              : "Rilettura non riuscita. I campi sono ancora disponibili. Riprova quando la connessione è disponibile.";
+          }
           finally { setBusy(refresh, false); }
         };
+        const warning = notify(form, "Esito non confermato per una rilevazione: potrebbe essere stata salvata. Rileggi le rilevazioni prima di inviare nuovi valori. La rilettura azzera i campi del modulo.", "danger", ...facts, list);
         warning.append(refresh, retryNotice);
-        refresh.focus();
+        describedAction(warning, refresh);
       }
     } finally {
       reset.disabled = false;
@@ -309,6 +530,7 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
   };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    const choice = unblockChoice; unblockChoice = null;
     if (uncertain || save.disabled || review?.isConnected) return;
     form.querySelector(".nurse-message")?.remove();
     const { systolic: systolicField, diastolic: diastolicField } = form.elements;
@@ -328,8 +550,11 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
       showValidation();
       return;
     }
-    if (systolicValue && diastolicValue && Number(systolicValue) <= Number(diastolicValue)) {
-      systolicField.setCustomValidity("Il valore sistolico deve essere maggiore di quello diastolico.");
+    // R03 CS-N2: the same existing rule, also when one half was already saved alone in this form.
+    const checkedSystolic = systolicValue || (diastolicValue && savedPressureValue.get("systolic"));
+    const checkedDiastolic = diastolicValue || (systolicValue && savedPressureValue.get("diastolic"));
+    if (checkedSystolic && checkedDiastolic && Number(checkedSystolic) <= Number(checkedDiastolic)) {
+      (systolicValue ? systolicField : diastolicField).setCustomValidity("Il valore sistolico deve essere maggiore di quello diastolico.");
       showValidation();
       return;
     }
@@ -345,8 +570,9 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh) {
       payload: { clinical_code_public_id: mapped.notes.public_id, value_type: "TEXT", value_text: notes.value.trim(), status: "FINAL" } });
     if (!pending.length) { feedback("Inserisci almeno un parametro o una nota abilitata dal catalogo.", "warning"); return; }
     for (const item of pending) item.submittedValue = item.control.value;
-    if (compact.matches) review = observationReview(encounter, pending, save, () => persist(pending));
-    else persist(pending);
+    // R04-F1: an unexpected failure is reported; nothing is resent automatically.
+    const run = () => persist(pending, choice || {}).catch(() => feedback("Errore imprevisto dell’interfaccia. Ricarica la pagina e controlla le rilevazioni prima di inviare di nuovo.", "danger"));
+    review = observationReview(encounter, pending, save, run, { homonym, notes: pressureReviewNotes(pending) });
   });
   return outer;
 }
@@ -371,16 +597,18 @@ function nurseAllergyPanel(dossier) {
     review.length ? h("p", { className: "muted", text: "Le voci da rivalutare hanno una catena di correzioni non coerente: segnalarle al medico." }) : null);
 }
 
-export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, onRefresh }) {
+/** homonym: true (flagged), false (checked, none in the Nurse's list) or null (the check could not run). */
+export function nurseActivityDetail({ api, session = null, encounter, dossier, etag, homonym = false, onStarted, onRefresh }) {
   const section = h("section", { className: "nurse-detail", tabindex: "-1" },
     h("div", { className: "nurse-detail__top" },
       h("a", { href: "/app/nurse/today", "data-route": true, className: "nurse-back" }, icon("arrow-left"), h("span", { text: "Torna a oggi" })), nurseStatus(encounter)),
     h("h2", { text: scopeLabel(encounter.task_scope) }),
     h("div", { className: "nurse-patient-banner" },
-      nursePerson(encounter, true),
+      nursePerson(encounter, true, homonym),
       h("div", { className: "nurse-patient-banner__visit" }, icon("heart-pulse"), h("div", {}, h("strong", { text: encounter.appointment.service_name }), h("span", { text: `${dateLabel(encounter.appointment.starts_at)} · ${timeLabel(encounter.appointment.starts_at)}` }), h("span", { text: areaLabel(encounter) }))),
       h("div", { className: "nurse-patient-banner__status" }, nurseStatus(encounter))),
     clinicalPatientContext(encounter.patient),
+    homonym ? staticWarning(HOMONYM_TEXT, "nurse-homonym-note") : homonym === null ? staticWarning(HOMONYM_UNKNOWN_TEXT, "nurse-homonym-note") : null,
     h("div", { className: "nurse-detail__content" },
       h("div", { className: "nurse-clinical-column" }),
       h("aside", { className: "nurse-instructions" }, icon("file-text"), h("div", {},
@@ -397,12 +625,15 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, 
   const recent = h("section", { className: "nurse-card nurse-recent" },
     h("h3", { text: "Ultime rilevazioni visibili" }), list);
   const renderRecent = () => {
-    const visible = currentObservations(observations, 5);
+    // C06 C051-N-01 (Q-F05, ADR-037 §8): the same «current» projection as the Doctor. A parameter whose latest definitive
+    // value was invalidated (record or access) shows no older value as current; a newer preliminary stays, marked.
+    const visible = summaryObservations(observations, 5);
+    const missing = missingCurrentValues(observations);
     const latest = clinical.querySelector(".nurse-last-update");
     if (latest) latest.textContent = visible.length
       ? `Ultimo aggiornamento: ${dateLabel(visible[0].effective_at, { dateStyle: "short", timeStyle: "short" })}`
+      : missing.length ? "Nessun valore attuale da mostrare: vedi gli avvisi nelle ultime rilevazioni."  // R03 CS-N8
       : "Nessuna rilevazione registrata in questo accesso.";  // Lotto 2 / SEC-04: observations are those of the assigned access
-    const missing = missingCurrentValues(observations);
     recent.querySelectorAll(".alert").forEach((node) => node.remove());
     for (const row of missing) recent.append(alertBox(missingValueNotice(row), "warning"));  // C05.2 Q-F05: cause-specific text
     recent.hidden = !visible.length && !missing.length;
@@ -412,10 +643,12 @@ export function nurseActivityDetail({ api, encounter, dossier, etag, onStarted, 
       row.status === "PRELIMINARY" ? h("span", { className: "badge badge--warning", text: "Preliminare" }) : null)));
   };
   if (encounter.status === "IN_PROGRESS") {
-    clinical.append(clinicalObservationEditor(api, encounter, (confirmed) => {
+    const editor = clinicalObservationEditor(api, encounter, (confirmed) => {
       observations = mergeConfirmedObservation(observations, confirmed);
       renderRecent();
-    }, onRefresh));
+      editor.refreshPressure?.();
+    }, onRefresh, { session, homonym, getObservations: () => observations });
+    clinical.append(editor);
   } else if (encounter.status === "PLANNED") {
     const starter = h("section", { className: "nurse-card" }, h("h3", { text: "Accesso non ancora avviato" }), h("p", { className: "nurse-muted", text: "Avvia l’accesso assegnato prima di registrare i parametri. L’operazione è verificata dal server." }));
     const action = h("button", { className: "nurse-button", type: "button", text: "Avvia accesso" });
@@ -506,21 +739,44 @@ function nurseReportDocuments({ api, encounter }) {
   return panel;
 }
 
-export function nurseEncounterPage({ api, id }) {
+export function nurseEncounterPage({ api, session = null, id }) {
   const node = root("nurse-encounter-page");
   const body = h("div", {}, loadingState("Caricamento attività infermieristica…")); node.append(body);
-  const load = async (retainOnError = false) => {
+  const load = async (retainOnError = false, focusDetail = false) => {
     try {
       const result = await api.getEncounter(id);
       const encounter = result.payload.data;
-      const dossier = await api.getDossier(encounter.patient.public_id);
-      const detail = nurseActivityDetail({ api, encounter, dossier, etag: result.headers?.get("ETag"),
-        onStarted: load, onRefresh: () => load(true) });
+      // C06.1 PD-12: homonyms within the Nurse's own authorized list (summary list, no dossier read), read in parallel with
+      // the dossier; null (stated in the page) if it fails (review CS-11/FE-8), with the same filter as «Oggi».
+      const [dossier, homonym] = await Promise.all([api.getDossier(encounter.patient.public_id),
+        collectAllPages((page, size) => api.listEncounters(page, size)).then((list) => homonymPatients(homonymRows(list.items)).has(encounter.patient.public_id), () => null)]);
+      checkSamePatient(encounter, dossier);
+      const detail = nurseActivityDetail({ api, session, encounter, dossier, etag: result.headers?.get("ETag"), homonym,
+        onStarted: () => load(false, true), onRefresh: () => load(true) });
+      // C06-A11Y-01: the route's page h1 (the router announces the route on it). Screen-reader only: the detail is shared
+      // with the inline panel of «Oggi»/«Attività», whose page already has its h1, so its visible h2 title stays as it is.
+      node.querySelector(":scope > h1")?.remove();
+      node.prepend(h("h1", { className: "sr-only", text: `Attività infermieristica: ${scopeLabel(encounter.task_scope)}` }));
       body.replaceChildren(detail);
-      if (retainOnError) detail.focus();
+      if (retainOnError || focusDetail) detail.focus();   // review FE-12: after a start, focus is not left on <body>
     } catch (error) {
       if (retainOnError) throw error;
-      body.replaceChildren(serviceError(error, load));
+      // C06-AUTH-01: the masked 404 (assignment ended, care relationship of the responsible Doctor no longer valid, or no
+      // such access) gets one neutral text that discloses nothing and leads back to the assigned activities.
+      body.replaceChildren(Number(error?.status) === 404 ? h("section", { className: "service-error service-error--missing", role: "alert" },
+        h("span", { className: "service-error__icon", "aria-hidden": "true" }, icon("file-text")),
+        h("h2", { text: "Attività non disponibile" }),
+        h("p", { text: "Questa attività non risulta disponibile per la tua assegnazione: potrebbe essere terminata o non esistere." }),
+        h("a", { href: "/app/nurse/today", "data-route": true, className: "button button--secondary", text: "Torna alle attività di oggi" }))
+        : error?.patientMismatch ? mismatchNotice() : serviceError(error, load));
+      // C06 R07-R5: after an earlier success the router has already announced the route and stopped watching for a late
+      // heading, so the stale page h1 goes and the error heading becomes the page h1 here (as followLateHeading does).
+      const stale = node.querySelector(":scope > h1");
+      if (stale) {
+        stale.remove();
+        const errorHeading = body.querySelector(".service-error h2");
+        if (errorHeading) errorHeading.replaceWith(h("h1", { className: errorHeading.className, text: errorHeading.textContent }));
+      }
     }
   };
   load(); return node;

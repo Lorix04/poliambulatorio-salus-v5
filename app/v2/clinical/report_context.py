@@ -57,6 +57,9 @@ class ClinicalReportContext:
             ))
             if assignment is None:
                 raise ResourceNotFoundError()
+            # C06-AUTH-01: the report read derives from the assignment, so the responsible Doctor's relationship applies too.
+            if db.scalar(select(Encounter.id).where(Encounter.id == row.id, self.encounters.nurse_relationship_valid(principal))) is None:
+                raise ResourceNotFoundError()
         else:
             raise ResourceNotFoundError()
         if write and row.status not in {"IN_PROGRESS", "COMPLETED"}:

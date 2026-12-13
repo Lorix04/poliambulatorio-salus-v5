@@ -116,3 +116,20 @@ FASE 2 verifica rollback della mutation Identity quando l'insert audit fallisce,
 - `SESSION_REVOKED` riceve due nuovi `reason_code`:
   - `NEW_LOGIN`: un nuovo login chiude la sessione presentata (F9);
   - `STATUS_CHANGE`: cambio di stato amministrativo (F8).
+
+C06.1 (BQ-08): le scritture cliniche del NURSE rifiutate per autorizzazione producono `ACCESS_DENIED`/`DENIED`.
+- Riguardano creazione, correzione e annullamento di una rilevazione e la creazione di allergie, problemi e terapie (PD-10).
+- `permission_code` vale `clinical.observation.create`, `clinical.observation.correct`, `clinical.observation.enter_in_error` oppure `clinical.assertion.create`.
+- `reason_code=OUT_OF_SCOPE` accompagna il 404 mascherato: assegnazione terminata, relazione del medico responsabile non valida, professionista inattivo, accesso o rilevazione non visibili o inesistenti. Il rifiuto di ruolo (403) non ha `reason_code`.
+- Il target è il solo identificativo richiesto (`Encounter` o `Observation`), con lo stesso record se il bersaglio esiste o no.
+- La transazione è separata, dopo il rollback della scrittura rifiutata; un evento per richiesta; nessun valore o corpo clinico.
+- La visibilità per l'Auditor segue `auditor_scope` per target, come per le letture negate (nessun ampliamento).
+- Errori di validazione, stato, versione, conflitti operativi e sessioni scadute non sono `ACCESS_DENIED`. Il rifiuto di ruolo su una rilevazione di un altro autore viene valutato prima di versione e stato (revisione C061-SEC-02).
+- Esclusi per scelta documentata (revisione C061-SEC-03):
+  - il replay rifiutato di una chiave o di un token già consumato;
+  - `OPERATION_UNKNOWN`, `OPERATION_EXPIRED`, `OPERATION_CANCELLED`.
+- Restano a C09:
+  - lo StaffMember inattivo con sessione valida, sui percorsi che passano da `_staff_id` (letture e avvio): 404 non registrato (SEC-04). Per una scrittura clinica del Nurse il rifiuto è già un `ACCESS_DENIED` con `OUT_OF_SCOPE`;
+  - la visibilità per l'Auditor del sito dell'attore (SEC-05);
+  - la limitazione del volume di eventi (SEC-08).
+- I rifiuti delle scritture del Doctor restano invariati fino alla revisione globale dell'audit (C09).

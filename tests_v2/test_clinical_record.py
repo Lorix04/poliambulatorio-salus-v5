@@ -84,7 +84,8 @@ def test_nurse_task_scope_allows_vitals_but_not_other_clinical_assertions(identi
     with identity_database() as db:
         observation = clinical.create_observation(db, nurse, encounter_public_id=encounter.public_id, clinical_code_public_id=code_id, value_type="BOOLEAN", value_boolean=True, status="FINAL", request_id=None)
     assert observation.author_staff_member_id == participant.staff_member_id
-    with identity_database() as db, pytest.raises(ResourceNotFoundError):
+    # C06.1 PD-10 (user decision 2026-12-12): refused by role (403) before any scope check; it was the masked 404 of the scope.
+    with identity_database() as db, pytest.raises(ForbiddenError):
         clinical.create_assertion(db, nurse, kind="allergy", encounter_public_id=encounter.public_id, clinical_code_public_id=allergy_id, payload={"assertion":"PRESENT", "clinical_status":"ACTIVE", "note":None}, request_id=None)
     with identity_database() as db:
         clinical.end_participation(db, doctor, participant_public_id=participant.public_id, expected_version=1, request_id=None)

@@ -53,7 +53,8 @@ test("F42 Nurse shell distinguishes today, accesses and activities navigation", 
 });
 test("F42 does not fake task completion, chart values, or a missing notes endpoint", () => {
   const source = read("../frontend/v2/js/nurse-pages.mjs");
-  assert.match(source, /api\.createObservation\(encounter\.public_id, item\.payload\)/);
+  // C06 ADR-049 Rev2 adaptation: the same encounter-scoped create, now with the operation token of that single reading.
+  assert.match(source, /api\.createObservation\(encounter\.public_id, item\.payload, ready\.key\)/);
   assert.doesNotMatch(source, /api\.completeEncounter\(/);
   assert.match(source, /if \(mapped\.notes\) notes\.disabled = false/);
   assert.match(source, /item\.control\.value = ""/);

@@ -41,6 +41,7 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `OPERATION_UNKNOWN` | 409 | C05.2-final (ADR-049): chiave `op_` che non è un token vivo di questo account (falsificata, di un altro utente, eliminata dopo la conservazione). Mai una prima esecuzione | nessun dettaglio del token |
 | `OPERATION_EXPIRED` | 409 | C05.2-final (ADR-049): token non usato oltre `usable_until` (12 h): non esegue più | nessun dato; emettere un nuovo token dopo la riconciliazione |
 | `OPERATION_CANCELLED` | 409 | C05.2-final (ADR-049): scrittura con un token annullato: una copia tardiva non scrive (annullare un token non `ISSUED` dà invece `INVALID_STATE_TRANSITION`) | nessun dato |
+| `OPERATION_PENDING` | 409 | C06 (ADR-049 Rev2): emissione rifiutata perché questo account ha già un token non chiuso per la stessa operazione e lo stesso bersaglio (emesso e ancora usabile, oppure consumato e non preso d'atto). Nessun token emesso | `details.operation_ids`: identificativi opachi dei token da riconciliare (stato, poi presa d'atto o annullamento); nessun dato clinico, nessuna chiave |
 | `CONCURRENT_MODIFICATION` | 409 | ETag/version non corrente | `current_version` solo se leggibile; refetch |
 | `PRECONDITION_FAILED` | 412 | `If-Match` malformed, stale o riferito ad altra risorsa | nessun tag corrente; refetch autorizzato |
 | `PRECONDITION_REQUIRED` | 428 | mutation versionata senza `If-Match` | nessun dettaglio |
@@ -80,3 +81,5 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 Constraint name PostgreSQL, eccezioni dominio e policy denial sono mappati centralmente. Il router non costruisce errori ad hoc. Errori FastAPI/Pydantic sono convertiti in `VALIDATION_ERROR`. Una risposta 5xx produce logging strutturato redatto e correlation ID; l'utente non vede eccezioni.
 
 OpenAPI contiene enum code per endpoint e contract test impedisce il ritorno del formato V1 `{"detail": ...}` sotto `/api/v2`.
+
+C06.1 (PD-10): `POST /encounters/{id}/allergies|problems|medications` da parte di un NURSE risponde `FORBIDDEN` (403) senza dettagli, dopo la sola validazione dello schema della richiesta e prima di risolvere chiave, token o accesso. La risposta è la stessa per un accesso esistente, estraneo o inesistente: nessun oracolo di esistenza. La UI del Nurse non offre queste azioni.

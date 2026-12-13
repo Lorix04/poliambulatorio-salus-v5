@@ -77,6 +77,8 @@ export function passkeyErrorMessage(error) {
 const NOTICE_KEY = "salus.notice";
 const NOTICES = Object.freeze({
   expired: ["La sessione è scaduta o è stata chiusa. Accedi di nuovo per continuare.", "warning"],
+  // C06.1 closure (BQ-06): chosen only when a Nurse editor held values not yet recorded; no value is kept anywhere.
+  expiredUnsent: ["La sessione è scaduta o è stata chiusa mentre nel modulo dei parametri c’erano valori: alcuni valori potrebbero non essere stati registrati. Per sicurezza i valori non registrati non sono stati conservati: dopo l’accesso apri di nuovo l’attività, controlla le rilevazioni già registrate, poi verificali di nuovo e inseriscili.", "warning"],
   reauth: ["Per modificare i fattori di accesso accedi di nuovo: tornerai alla pagina Sicurezza dell’account.", "info"],
   reauthAdmin: ["Per reimpostare il secondo fattore di un account accedi di nuovo: tornerai alla scheda dell’utente.", "info"],
 });

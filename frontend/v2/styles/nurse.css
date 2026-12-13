@@ -90,6 +90,10 @@
 .nurse-more-vitals summary{cursor:pointer;color:#00786b;font-size:.8rem;font-weight:650}
 .nurse-more-vitals>div{display:grid;grid-template-columns:1.2fr .65fr .5fr;align-items:end;gap:.7rem;padding-top:.5rem}
 .nurse-message .alert{padding:.65rem .8rem}
+/* C06 ADR-049 Rev2: per-reading outcomes inside a notice (review R04-F8) */
+.nurse-outcomes{margin:.35rem 0 0;padding-left:1.1rem}
+.nurse-outcomes li+li{margin-top:.15rem}
+.nurse-message .alert .nurse-button{margin-top:.5rem}
 .nurse-instructions{display:grid;grid-template-columns:1.3rem minmax(0,1fr);gap:.6rem;border:1px solid #e0e9ef;border-radius:.45rem;padding:.9rem .85rem;background:white}
 .nurse-instructions>.icon{width:1.4rem;height:1.4rem;color:#102956}
 .nurse-instructions ul{padding-left:1.15rem;margin:.5rem 0 0;color:#526e96;line-height:1.38;font-size:.82rem}
@@ -164,3 +168,16 @@
  .nurse-vitals-actions{grid-template-columns:1fr}
  .nurse-last-update{grid-column:1}
 }
+/* C06.1 PD-12 / PD-07 / PD-09: homonym badge, notes of the review dialog and the prudential pressure warning (tokens only). */
+.nurse-person .nurse-homonym,.nurse-review-patient .nurse-homonym{justify-self:start;margin-top:.15rem;font-size:.8rem;white-space:normal;color:var(--salus-warning-text)}
+.nurse-homonym-note,.nurse-pressure-check:not(:empty){margin:.25rem 0}
+.nurse-review-patient{display:grid;gap:.15rem;margin-bottom:.6rem}
+.nurse-review-patient .badge{justify-self:start}
+.nurse-review-subtitle{font-size:1rem;margin:.9rem 0 .35rem}
+.nurse-review-note{margin:.6rem 0 0;padding:.55rem .7rem;border-left:.25rem solid var(--salus-warning);background:var(--salus-badge-warning-surface);color:var(--salus-text);font-size:.88rem;overflow-wrap:anywhere}
+/* C06.1 review FE-11 / A11Y-7: on every width the review dialog fits the viewport, its body scrolls and the two actions stay reachable. */
+.nurse-review-dialog{max-height:calc(100dvh - 2rem);overflow-wrap:anywhere}
+.nurse-review-dialog[open]{display:flex;flex-direction:column}
+.nurse-review-dialog .dialog__body{overflow-y:auto;min-height:0}
+.nurse-review-dialog .dialog__actions{flex:none}
+@media (min-width:48rem){.nurse-review-dialog .dialog__header{padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--salus-border)}.nurse-review-dialog .dialog__header h2{margin:0}}

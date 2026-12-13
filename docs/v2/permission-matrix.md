@@ -107,7 +107,7 @@ Le response model sono specifiche per capability; non si serializza un ORM compl
 - Patient (da FASE 8): esiste un `PatientAccountLink.status == ACTIVE` con `user_id == principal.user_id`; `PENDING` e `REVOKED` non concedono accesso.
 - Reception/Health Manager (da FASE 4): scope organization/location aggiunto al modello di assegnazione appropriato; FASE 2 UserRole è soltanto User↔Role.
 - Doctor: CareRelationship efficace con il Patient e, per write, partecipazione/ownership dell'Encounter.
-- Nurse: assegnazione attiva a Encounter/worklist e campi necessari al task.
+- Nurse: assegnazione attiva a Encounter/worklist e campi necessari al task. Dal C06 (C06-AUTH-01, decisione PD-02) le letture e le scritture derivate dall'assegnazione richiedono anche una CareRelationship valida del Doctor responsabile dell'Encounter (vedi `care-relationship-policy.md`, «Nurse e partecipanti»); altrimenti 404 mascherato. Nessun nuovo permesso. Dal C06.1 (decisione PD-10) la creazione di allergie, problemi e terapie è riservata al DOCTOR: un NURSE riceve 403, anche con un compito `CLINICAL_RECORD`, con `ACCESS_DENIED` in audit; il permesso `observation.create` resta al Nurse per i parametri (restrizione nel servizio, nessuna modifica della matrice RBAC).
 - Auditor/SysAdmin: soltanto superfici esplicite, mai bypass globale.
 
 CareRelationship può concedere capability cliniche soltanto a un Practitioner che opera con active role clinico e permission corrispondente. Reception, Health Manager e SysAdmin non ottengono corpo clinico tramite una CareRelationship, neppure se la creano o amministrano.
@@ -128,7 +128,7 @@ Questa policy impedisce enumeration. Un Doctor che prova un Patient/Report/Docum
 
 | Endpoint | Chi | Condizione |
 |---|---|---|
-| `POST /api/v2/operations` | solo ruolo attivo DOCTOR con il permesso già esistente dell'operazione (`observation.create`, `encounter.manage`, `report.manage`, `document.upload`) | altrimenti 403; il bersaglio non è verificato all'emissione (nessun oracolo di esistenza): il vincolo bersaglio/relazione è verificato alla scrittura dalla normale autorizzazione |
+| `POST /api/v2/operations` | ruolo attivo DOCTOR con il permesso già esistente dell'operazione (`observation.create`, `encounter.manage`, `report.manage`, `document.upload`); dal C06 (ADR-049 Rev2) anche NURSE, solo per `clinical.observation.create` con `observation.create` | altrimenti 403 (NURSE per ogni altra operazione, compresa `clinical.allergy.create`); un token non chiuso dello stesso account su stessa operazione e bersaglio: 409 `OPERATION_PENDING`; il bersaglio non è verificato all'emissione (nessun oracolo di esistenza): il vincolo bersaglio/relazione è verificato alla scrittura dalla normale autorizzazione |
 | `GET /api/v2/operations`, `GET /api/v2/operations/{id}` | lo stesso account che ha emesso il token, ruolo attivo con uno dei permessi sopra | token di altri account: 404; sola lettura, nessun audit |
 | `POST /api/v2/operations/{id}/cancel`, `POST /api/v2/operations/{id}/acknowledge` | lo stesso account che ha emesso il token | token di altri account: 404 |
 

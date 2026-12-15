@@ -46,8 +46,10 @@ def macro_dataset(identity_database, owner_settings, runtime_settings):
     accounts = {role: f"{role.lower()}.{seeds[0]:08x}@demo.example.com"
                 for role in ("RECEPTION", "PATIENT", "DOCTOR", "AUDITOR")}
     actors = {}
+    # C07 DEC-C07-01/10: ORG_MANAGER is an organization-wide Health Manager (publishing the organization privacy notice is
+    # outside a site perimeter); HEALTH_MANAGER stays site-bound so its site-scope assertions are unchanged.
     for key, role in (("NURSE", "NURSE"), ("HEALTH_MANAGER", "HEALTH_MANAGER"), ("SYSADMIN", "SYSADMIN"),
-                      ("SITE_B_RECEPTION", "RECEPTION"), ("MANAGED", "NURSE")):
+                      ("SITE_B_RECEPTION", "RECEPTION"), ("MANAGED", "NURSE"), ("ORG_MANAGER", "HEALTH_MANAGER")):
         email = f"{key.lower().replace('_', '-')}.macro@demo.example.com"
         actors[key] = create_user(identity_database, email=email, password=DEMO_PASSWORD, roles=(role,))
         accounts[key] = email
@@ -64,7 +66,7 @@ def macro_dataset(identity_database, owner_settings, runtime_settings):
             assignment = db.scalar(select(UserRole).where(UserRole.user_id == actor))
             if key != "SYSADMIN":
                 assignment.organization_id = orgs[0].id
-                assignment.location_id = alternate.id if key == "SITE_B_RECEPTION" else site.id
+                assignment.location_id = None if key == "ORG_MANAGER" else alternate.id if key == "SITE_B_RECEPTION" else site.id
         nurse = StaffMember(organization_id=orgs[0].id, user_id=actors["NURSE"], employee_code="MACRO-NURSE",
                             first_name="Nora", last_name="Sintetica", email=accounts["NURSE"], status="ACTIVE",
                             created_at=now, updated_at=now)
@@ -139,7 +141,7 @@ def run_browser(runtime_settings, macro_dataset, mode):
     with local_application(runtime_settings, now) as origin:
         run = subprocess.run(
             [python, str(Path(__file__).with_name("browser_macro_sprint.py")), mode],
-            input=json.dumps({**config, "origin": origin}),
+            input=json.dumps({**config, "origin": origin, "server_now": now.isoformat()}),
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             capture_output=True, encoding="utf-8", timeout=180,
         )
@@ -147,11 +149,22 @@ def run_browser(runtime_settings, macro_dataset, mode):
     assert run.returncode == 0, run.stderr
 
 
-def test_transversal_browser_journeys(runtime_settings, macro_dataset):
+def move_booked_visit_to_today(identity_database, config, now):
+    """ADR-043 D1 (C03): check-in is accepted only on the local day of the visit; the generator books it a week ahead."""
+    with identity_database.begin() as db:
+        row = db.scalar(select(Appointment).where(Appointment.public_id == config["booked"]))
+        shift = now - row.starts_at
+        for field in ("starts_at", "ends_at", "occupancy_starts_at", "occupancy_ends_at"):
+            setattr(row, field, getattr(row, field) + shift)
+
+
+def test_transversal_browser_journeys(runtime_settings, macro_dataset, identity_database):
+    move_booked_visit_to_today(identity_database, macro_dataset[1], macro_dataset[0])
     run_browser(runtime_settings, macro_dataset, "journeys")
 
 
-def test_nurse_lost_acknowledgement(runtime_settings, macro_dataset):
+def test_nurse_lost_acknowledgement(runtime_settings, macro_dataset, identity_database):
+    move_booked_visit_to_today(identity_database, macro_dataset[1], macro_dataset[0])
     run_browser(runtime_settings, macro_dataset, "nurse-loss")
 
 

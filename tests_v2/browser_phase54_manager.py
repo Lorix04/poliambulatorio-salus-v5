@@ -22,7 +22,7 @@ def flow(run, chromium):
     assert set(names) == {cfg["site"], cfg["alternate"]}
     prefix = "/app/manager"
     surfaces = (
-        ("manager-panoramica", "overview", ".gov-overview-count"),
+        ("manager-panoramica", "overview", ".gov-kpi"),   # C07-T8: the overview shows KPI term/value pairs
         ("manager-organizzazione", "organization", ".gov-org-hero__title"),
         ("manager-sedi", "locations-rooms", ".gov-paged table"),
         ("manager-prestazioni", "services", ".gov-service-results table"),

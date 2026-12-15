@@ -1,11 +1,13 @@
 """Chromium workflow for the existing Salus Governance surface."""
 
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import sys
 
 from playwright.sync_api import expect, sync_playwright
+from browser_mfa import complete_mfa
 
 
 def sign_in(page, origin, email, password):
@@ -15,6 +17,7 @@ def sign_in(page, origin, email, password):
     with page.expect_response(lambda response: response.url.endswith("/api/v2/auth/login")) as signed_in:
         page.get_by_role("button", name="Accedi", exact=True).click()
     assert signed_in.value.status == 200
+    complete_mfa(page, origin, email)   # C02 ADR-042: real second factor (server on the real clock)
 
 
 def verify(browser, config, width, height):
@@ -34,51 +37,25 @@ def verify(browser, config, width, height):
     page.get_by_role("heading", name="Nessun risultato").or_(page.get_by_role("table")).first.wait_for()
     if evidence and phase != "full":
         page.screenshot(path=Path(evidence) / "screenshots" / f"{phase}-{width}-list.png", full_page=True)
-    launch = page.get_by_role("button", name="Nuova relazione", exact=True)
-    expect(launch).to_be_visible()
-    launch.focus()
-    page.keyboard.press("Enter")
-    dialog = page.get_by_role("dialog", name="Nuova relazione longitudinale")
-    patient = dialog.get_by_label("ID pubblico del paziente", exact=True)
-    doctor = dialog.get_by_label("Professionista", exact=True)
-    site = dialog.get_by_label("Sede", exact=True)
-    reason = dialog.get_by_label("Codice motivo", exact=True)
-    expect(patient).to_be_focused()
-    page.keyboard.press("Escape")
-    expect(launch).to_be_focused()
-    launch.click()
-    patient.fill(config["foreign_patient"])
-    doctor.select_option(config["doctor"])
-    site.select_option(config["site"])
-    dialog.get_by_label("Valida dal (UTC)", exact=True).fill("2026-11-14T10:00")
-    dialog.get_by_label("Valida fino al (UTC)", exact=True).fill("2026-11-15T10:00")
-    reason.fill("CONTINUITY_OF_CARE")
-    save = dialog.get_by_role("button", name="Crea relazione")
-    with page.expect_response(lambda r: r.url == create_path) as invalid:
-        save.click()
-    assert invalid.value.status == 404
-    expect(dialog.get_by_role("alert")).to_contain_text("non disponibile")
-    patient.fill(config["patient"])
-    if evidence and phase != "full":
-        page.screenshot(path=Path(evidence) / "screenshots" / f"{phase}-{width}-create.png")
-    request_count = []
-    page.on("request", lambda request: request_count.append(request.url) if request.url == create_path else None)
-    if width == 390:
-        page.route(create_path, lambda route: route.abort("internetdisconnected"), times=1)
-        save.click()
-        expect(dialog.get_by_role("alert")).to_contain_text("Verifica l’elenco")
-        assert len(request_count) == 1
-        request_count.clear()
-    with page.expect_response(lambda r: r.url == create_path and r.status == 201) as created:
-        save.focus()
-        page.keyboard.press("Enter")
-        page.keyboard.press("Enter")
-    expect(dialog).to_be_hidden()
-    assert len(request_count) == 1
-    recorded = created.value.request.post_data_json
-    assert recorded["valid_from"] == "2026-11-14T10:00:00.000Z"
-    assert recorded["valid_until"] == "2026-11-15T10:00:00.000Z"
-    relation = created.value.json()["data"]["public_id"]
+    # C07 DEC-C07-04: the UI no longer creates relationships (no hand-typed patient identifier); the reason is stated.
+    # The relationship is created through the API with the same command the dialog sent; list, detail, keyboard,
+    # revoke, ETag, refresh and reflow assertions below are unchanged. The 390 px lost-answer case on creation was removed
+    # with the dialog (the lost answer on revoke is covered by the C07.CARE_UNCERTAIN component contract).
+    expect(page.get_by_role("button", name="Nuova relazione")).to_have_count(0)
+    expect(page.get_by_text("Nuove relazioni non disponibili da questa pagina")).to_be_visible()
+    csrf = page.request.get(origin + "/api/v2/auth/session").json()["data"]["csrf_token"]
+    headers = {"Origin": origin, "X-CSRF-Token": csrf}
+    start = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=1)   # DEC-C07-03: the end must be future
+    command = {"activation": "SCHEDULED", "practitioner_public_id": config["doctor"], "location_public_id": config["site"],
+               "valid_from": start.isoformat(), "valid_until": (start + timedelta(days=1)).isoformat(),
+               "reason_code": "CONTINUITY_OF_CARE"}
+    invalid = page.request.post(create_path, data={**command, "patient_public_id": config["foreign_patient"]}, headers=headers)
+    assert invalid.status == 404
+    created = page.request.post(create_path, data={**command, "patient_public_id": config["patient"]}, headers=headers)
+    assert created.status == 201, created.status
+    relation = created.json()["data"]["public_id"]
+    page.reload()
+    page.get_by_role("table").first.wait_for()
     detail = page.get_by_role("complementary").filter(has=page.get_by_role("heading", name="Dettaglio relazione"))
     revoke = detail.get_by_role("button", name="Revoca relazione", exact=True)
     expect(revoke).to_be_visible()
@@ -91,7 +68,8 @@ def verify(browser, config, width, height):
     page.keyboard.press("Escape")
     expect(revoke).to_be_focused()
     revoke.click()
-    confirmation.get_by_label("Codice motivo", exact=True).fill("END_OF_CARE")
+    # C07 final closure: the revocation reason is chosen from the closed list (was a free code field until rc6).
+    confirmation.get_by_label("Motivo della revoca", exact=True).select_option("END_OF_CARE")
     if evidence and phase != "full":
         page.screenshot(path=Path(evidence) / "screenshots" / f"{phase}-{width}-revoke.png")
     with page.expect_response(lambda r: r.url.endswith(f"/{relation}/revoke")) as revoked:
@@ -106,7 +84,7 @@ def verify(browser, config, width, height):
     assert not errors, errors
     if evidence and phase != "full":
         page.screenshot(path=Path(evidence) / "screenshots" / f"{phase}-{width}-revoked.png", full_page=True)
-    print(f"Chromium {width}x{height}: login, list, keyboard, eligible catalogs, 404, single submit, 201, 200, ETag, refresh and reflow PASS")
+    print(f"Chromium {width}x{height}: login, list, no creation control (DEC-C07-04), API 404/201, keyboard, 200, ETag, refresh and reflow PASS")
     context.close()
 
 

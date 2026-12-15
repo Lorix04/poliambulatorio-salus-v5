@@ -22,6 +22,12 @@ class NoticeInput(BaseModel):
     body: str = Field(min_length=1, max_length=50_000)
 
 
+class PublishInput(BaseModel):
+    # C07 DEC-C07-16: the notice the operator saw in force when confirming (null = none was published). Required.
+    model_config = {"extra": "forbid"}
+    expected_current_public_id: UUID | None = Field(...)
+
+
 class ConsentInput(BaseModel):
     notice_public_id: UUID
     purpose_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z0-9_]+$")
@@ -51,9 +57,9 @@ def create_notice(payload: NoticeInput, request: Request, response: Response, db
 
 
 @router.post("/privacy/notices/{public_id}/publish")
-def publish_notice(public_id: UUID, request: Request, response: Response, db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
+def publish_notice(public_id: UUID, payload: PublishInput, request: Request, response: Response, db: Session = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
     principal = _principal(request, db, authenticated, "privacy.notice.manage")
-    row = request.app.state.privacy_service.publish_notice(db, principal, public_id=public_id, if_match=request.headers.get("If-Match"), request_id=request.headers.get("X-Request-ID"))
+    row = request.app.state.privacy_service.publish_notice(db, principal, public_id=public_id, if_match=request.headers.get("If-Match"), expected_current_public_id=payload.expected_current_public_id, request_id=request.headers.get("X-Request-ID"))
     response.headers["ETag"] = strong_etag("privacy-notice", row.public_id, row.version)
     return {"data": {"public_id": str(row.public_id), "version_code": row.version_code, "status": row.status, "version": row.version}}
 

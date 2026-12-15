@@ -504,6 +504,29 @@ class AppointmentService:
         rows = list(db.scalars(statement.order_by(Appointment.starts_at, Appointment.public_id).offset((page - 1) * page_size).limit(page_size)))
         return rows, total
 
+    APPOINTMENT_STATUSES = ("BOOKED", "CHECKED_IN", "FULFILLED", "CANCELLED", "NO_SHOW")
+
+    def status_counts(self, db: DbSession, principal: Principal, *, local_date: date, timezone_name: str = "Europe/Rome",
+                      location_id: int | None = None) -> dict[str, int]:
+        """C07 DEC-C07-17: per-status totals of one local day, with the scope of ``list`` for staff (organization and site
+        of the active assignment). Counts only: no row, patient or practitioner data leaves the query.
+        ``location_id`` (DEC-C07-10) only narrows: the caller has already checked it lies inside the principal's scope."""
+        organization_id = self._organization(principal)
+        if principal.active_role_code not in {"RECEPTION", "HEALTH_MANAGER"}:
+            raise ForbiddenError()
+        zone = ZoneInfo(timezone_name)
+        statement = select(Appointment.status, func.count()).where(
+            Appointment.organization_id == organization_id,
+            Appointment.starts_at >= datetime.combine(local_date, time.min, zone).astimezone(UTC),
+            Appointment.starts_at < datetime.combine(local_date + timedelta(days=1), time.min, zone).astimezone(UTC),
+        )
+        if principal.site_scope is not None:
+            statement = statement.where(Appointment.location_id == principal.site_scope)
+        if location_id is not None:
+            statement = statement.where(Appointment.location_id == location_id)
+        found = dict(db.execute(statement.group_by(Appointment.status)).all())
+        return {status: int(found.get(status, 0)) for status in self.APPOINTMENT_STATUSES}
+
     def read(self, db: DbSession, principal: Principal, public_id: UUID) -> Appointment:
         organization_id = self._organization(principal)
         if principal.active_role_code not in {"RECEPTION", "HEALTH_MANAGER", "PATIENT"}:

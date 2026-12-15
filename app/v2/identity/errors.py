@@ -195,6 +195,44 @@ class QualificationNotValidError(IdentityError):
     status_code = 409
 
 
+class CareRelationshipConflictError(IdentityError):
+    """C07 DEC-C07-15: an effective MANUAL LONGITUDINAL relationship for the same patient, practitioner and site already
+    overlaps the requested interval. No identifier of the existing row is disclosed."""
+    code = "CARE_RELATIONSHIP_CONFLICT"
+    status_code = 409
+
+
+class AvailabilityRuleConflictsChangedError(IdentityError):
+    """C07 DEC-C07-05: the number of future appointments left uncovered changed since the preview; look again."""
+    code = "AVAILABILITY_RULE_CONFLICTS_CHANGED"
+    status_code = 409
+
+
+class AvailabilityRuleOverlapError(IdentityError):
+    """C07 RV03-05: a new template overlaps an ACTIVE template of the same practitioner, site and weekday."""
+    code = "AVAILABILITY_RULE_OVERLAP"
+    status_code = 409
+
+
+class PrivacyNoticeCurrentChangedError(IdentityError):
+    """C07 DEC-C07-16: the notice in force is no longer the one the operator confirmed; re-read and confirm again."""
+    code = "PRIVACY_NOTICE_CURRENT_CHANGED"
+    status_code = 409
+
+
+class CareRelationshipIntervalError(IdentityError):
+    """C07 DEC-C07-03: a new manual relationship must end after the server's current time."""
+    code = "VALIDATION_ERROR"
+    status_code = 422
+
+
+class CareRelationshipStartError(IdentityError):
+    """C07 final closure: a SCHEDULED start must be strictly later than the server clock read inside the creation
+    transaction (no backdating, no tolerance, never turned into an immediate activation)."""
+    code = "VALIDATION_ERROR"
+    status_code = 422
+
+
 PUBLIC_MESSAGES = {
     "UNAUTHENTICATED": "Authentication failed",
     "INVALID_CSRF": "Request verification failed",
@@ -227,4 +265,10 @@ PUBLIC_MESSAGES = {
     "OPERATION_PENDING": "An earlier operation of the same kind must be reconciled first",
     "BOOKING_WINDOW_CLOSED": "The booking change window is closed",
     "QUALIFICATION_NOT_VALID": "The practitioner is not eligible for this service",
+    # F41 (C07): CatalogValidationError and CareRelationshipIntervalError share the request-validation message.
+    "VALIDATION_ERROR": "Request validation failed",
+    "CARE_RELATIONSHIP_CONFLICT": "An effective care relationship already covers this period",
+    "PRIVACY_NOTICE_CURRENT_CHANGED": "The published notice changed; review it and confirm again",
+    "AVAILABILITY_RULE_CONFLICTS_CHANGED": "The affected appointments changed; review the impact and confirm again",
+    "AVAILABILITY_RULE_OVERLAP": "The schedule overlaps an active schedule of the same practitioner",
 }

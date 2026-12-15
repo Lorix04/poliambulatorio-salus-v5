@@ -238,13 +238,16 @@ def test_care_relationship_capabilities_union_and_manual_revocation(identity_dat
         active_role_code="HEALTH_MANAGER",
         permissions=frozenset({"care_relationship.manage"}),
     )
+    # C07 DEC-C07-03 (setup only): the recipient practitioner must hold a current DOCTOR assignment.
+    staff_principal(identity_database, fixture, "DOCTOR", "doctor.c07.longitudinal@example.com")
     with identity_database() as db:
         longitudinal = relationships.create_longitudinal(
             db,
             manager,
             patient_public_id=fixture.patient_public_id,
             practitioner_public_id=fixture.practitioner_public_id,
-            valid_from=NOW,
+            activation="NOW",  # C07 final closure: the server clock sets the start
+            valid_from=None,
             valid_until=NOW + timedelta(days=90),
             reason_code="CONTINUITY_OF_CARE",
         )

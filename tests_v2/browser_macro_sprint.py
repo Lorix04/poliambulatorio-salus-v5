@@ -1,7 +1,7 @@
 """Chromium demo rehearsal. Successful operations use the real FastAPI server."""
 
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import os
@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 from browser_manager_availability import save as save_rule
+from browser_mfa import complete_mfa
 
 
 LANDING = {
@@ -72,6 +73,10 @@ class Rehearsal:
         with page.expect_response(lambda r: r.url.endswith("/api/v2/auth/login")) as login:
             button(page, "Accedi all’amministrazione" if actual == "SYSADMIN" else "Accedi").click()
         assert login.value.status == 200
+        # C02 ADR-042: a staff password opens only a pending session; the second factor is completed for real, then the
+        # app itself must still bring the signed-in user to the landing page of the role.
+        if complete_mfa(page, self.origin, self.config["accounts"][actor], self.config.get("server_now") or self.config.get("reference")):
+            page.goto(self.origin + route)
         expect(page).to_have_url(self.origin + LANDING[actual])
         expect(page.locator("main")).to_be_visible()
         session = self.get(page, "/auth/session")
@@ -186,8 +191,12 @@ def group_reception_patient(test):
 def prepare_encounter(test, reception, doctor):
     test.go(reception, "/app/reception/appointments/" + test.config["booked"])
     button(reception, "Registra check-in").click()
+    dialog = reception.get_by_role("dialog")
+    # C03-F16: the operator must acknowledge the identity check before the command is available.
+    expect(button(dialog, "Registra check-in")).to_be_disabled()
+    dialog.get_by_label("Ho verificato l’identità del paziente con un documento").check()
     checked = test.action(reception, "/check-in",
-                          lambda: button(reception.get_by_role("dialog"), "Registra check-in").click(), 200)
+                          lambda: button(dialog, "Registra check-in").click(), 200)
     eid = checked["encounter"]["public_id"]
     test.go(doctor, "/app/doctor/encounters/" + eid)
     test.action(doctor, "/start", lambda: button(doctor, "Avvia accesso").click(), 200)
@@ -237,11 +246,17 @@ def group_clinical(test):
         expect(doctor).to_have_url(test.origin + url)
         doctor.locator('textarea[name="body"]').fill("Versione finale sintetica.")
         test.action(doctor, "/draft", lambda: button(doctor, "Salva bozza").click(), 200, "PATCH")
-        test.action(doctor, "/finalize", lambda: button(doctor, "Finalizza referto").click(), 200)
+        # The page re-reads the report after the save; finalizing before that re-read ends in a (safe) 412.
+        expect(doctor.locator("#route-status")).to_have_text("Bozza salvata.")
+        # C05 D-C05-04: finalization and completion are confirmed explicitly; D-20: amendment reasons are a closed list.
+        button(doctor, "Finalizza referto").click()
+        test.action(doctor, "/finalize", lambda: button(
+            doctor.get_by_role("dialog", name="Finalizzare il referto?"), "Finalizza").click(), 200)
         expect(doctor.get_by_role("link", name="Crea correzione", exact=True)).to_be_visible()
         before = data(test.get(doctor, "/reports/" + report))["versions"]
         doctor.get_by_role("link", name="Crea correzione", exact=True).click()
-        fill(doctor, {'input[name="reason_code"]': "QA_AMENDMENT", 'textarea[name="body"]': "Rettifica sintetica."})
+        doctor.locator('select[name="reason_code"]').select_option("CLINICAL_CORRECTION")
+        fill(doctor, {'textarea[name="body"]': "Rettifica sintetica."})
         test.action(doctor, "/amendments", lambda: button(doctor, "Crea correzione").click(), 201)
         expect(doctor).to_have_url(test.origin + url)
         after = data(test.get(doctor, "/reports/" + report))
@@ -265,7 +280,9 @@ def group_clinical(test):
         denied = test.get(nurse, "/encounters/" + eid)
         assert denied.status == 404, f"Encounter visibility after end: {denied.status}"
         test.go(doctor, "/app/doctor/encounters/" + eid)
-        test.action(doctor, "/complete", lambda: button(doctor, "Completa accesso").click(), 200)
+        button(doctor, "Completa accesso").click()
+        test.action(doctor, "/complete", lambda: button(
+            doctor.get_by_role("dialog", name="Completare l’accesso?"), "Completa accesso").click(), 200)
         assert data(test.get(doctor, "/encounters/" + eid))["status"] == "COMPLETED"
 
 
@@ -331,26 +348,37 @@ def group_manager_catalog(test):
         manager.get_by_label("Valido fino al").fill(cfg["available"])
         saved = save_rule(manager, "availability-templates").json()["data"]
         expect(manager.locator(f'[data-rule-id="{saved["public_id"]}"]')).to_be_visible()
-    with test.step("C04-longitudinal-overlap-characterization", manager):
-        start = datetime.fromisoformat(cfg["today"] + "T00:00:00+00:00")
-        end = start + timedelta(days=30)
+    # C07 DEC-C07-15/03: the C04 characterization recorded duplicates and overlaps accepted (201) with a free reason code.
+    # The approved contract refuses them (409 CARE_RELATIONSHIP_CONFLICT) and accepts only the closed create reasons;
+    # the other-site 404, the revoke and the listing assertions are kept, and a revoked relationship no longer blocks.
+    # C07 final closure (user approvals 2026-12-14): explicit activation (NOW: the server clock sets the start; a past
+    # start is refused) and a closed list of revocation reasons (the former free "QA_END" is now refused with 422).
+    with test.step("C07-longitudinal-duplicate-refused", manager):
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        end = now + timedelta(days=30)
         path = "/care-relationships/longitudinal"
-        command = {"patient_public_id": cfg["linked_patient"], "practitioner_public_id": cfg["doctor"],
-                   "location_public_id": cfg["site"], "valid_from": start.isoformat(), "valid_until": end.isoformat(),
-                   "reason_code": "QA_CONTINUITY"}
+        command = {"activation": "NOW", "patient_public_id": cfg["linked_patient"], "practitioner_public_id": cfg["doctor"],
+                   "location_public_id": cfg["site"], "valid_until": end.isoformat(), "reason_code": "CONTINUITY_OF_CARE"}
         assert test.post(manager, path, {**command, "location_public_id": cfg["alternate"]}).status == 404
-        first, duplicate, overlap = (data(test.post(manager, path, payload), 201) for payload in (
-            command, command, {**command, "valid_from": (start + timedelta(days=1)).isoformat()},
-        ))
-        ids = {row["public_id"] for row in (first, duplicate, overlap)}
-        assert len(ids) == 3
-        revoked = test.post(manager, f'/care-relationships/{first["public_id"]}/revoke', {"reason_code": "QA_END"},
-                            etag=f'"care-relationship:{first["public_id"]}:{first["version"]}"')
+        assert test.post(manager, path, {**command, "reason_code": "QA_CONTINUITY"}).status == 422
+        assert test.post(manager, path, {**command, "activation": "SCHEDULED", "valid_from": (now - timedelta(hours=1)).isoformat()}).status == 422
+        first = data(test.post(manager, path, command), 201)
+        refused = [test.post(manager, path, payload) for payload in (
+            command, {**command, "activation": "SCHEDULED", "valid_from": (now + timedelta(days=1)).isoformat()},
+        )]
+        assert [(r.status, r.json()["code"]) for r in refused] == [(409, "CARE_RELATIONSHIP_CONFLICT")] * 2
+        etag = f'"care-relationship:{first["public_id"]}:{first["version"]}"'
+        assert test.post(manager, f'/care-relationships/{first["public_id"]}/revoke', {"reason_code": "QA_END"}, etag=etag).status == 422
+        revoked = test.post(manager, f'/care-relationships/{first["public_id"]}/revoke', {"reason_code": "END_OF_CARE"},
+                            etag=etag)
         assert data(revoked)["status"] == "REVOKED"
+        after_revoke = data(test.post(manager, path, command), 201)
+        ids = {first["public_id"], after_revoke["public_id"]}
+        assert len(ids) == 2
         listing = test.get(manager, "/governance/care-relationships").json()["items"]
         assert {row["status"] for row in listing if row["public_id"] in ids} == {"ACTIVE", "REVOKED"}
-        print("MACRO_LONGITUDINAL", json.dumps({"exact_duplicate": "201", "overlap": "201",
-                                               "distinct_ids": len(ids), "other_site": "404"}))
+        print("MACRO_LONGITUDINAL", json.dumps({"exact_duplicate": "409", "overlap": "409", "free_reason": "422",
+                                               "after_revoke": "201", "distinct_ids": len(ids), "other_site": "404"}))
 
 
 def group_auditor(test):
@@ -454,7 +482,7 @@ def patient_profile(test):
     expect(mobile.locator("#profile-phone")).to_have_value(phone)
     desktop.locator("#profile-phone").fill("+390000000914")
     test.action(desktop, "/api/v2/patients/me", lambda: button(desktop, "Salva modifiche").click(), 412, "PATCH")
-    expect(desktop.get_by_text("Questa scheda è stata modificata da un altro utente.", exact=True)).to_be_visible()
+    expect(desktop.get_by_text("I tuoi dati sono stati modificati in un’altra scheda o sessione.", exact=True)).to_be_visible()
     test.shot(desktop, "patient-profile-conflict")
     button(desktop, "Rivedi dati").click()
     expect(desktop.locator("#profile-phone")).to_have_value(phone)
@@ -463,7 +491,7 @@ def patient_profile(test):
 
 
 def privacy_publication(test):
-    manager = test.open("HEALTH_MANAGER", 1440)
+    manager = test.open("ORG_MANAGER", 1440, role="HEALTH_MANAGER")   # C07 DEC-C07-01: organization-wide publication
     patient = test.open("PATIENT", 390)
     other = test.open("OTHER_PATIENT", 390)
     previous = data(test.get(patient, "/privacy/notices/current"))
@@ -484,8 +512,9 @@ def privacy_publication(test):
     button(row, "Apri").click()
     published = test.action(
         manager, f"/api/v2/privacy/notices/{draft['public_id']}/publish",
-        lambda: button(manager, "Pubblica questa bozza").click(), 200,
-    )
+        lambda: (button(manager, "Pubblica questa bozza").click(),
+                 button(manager.get_by_role("dialog", name=f"Pubblicare la versione {version}?"), "Pubblica versione").click()), 200,
+    )   # C07-T7 / DEC-C07-16: publication now asks for an explicit confirmation naming the version in force
     assert published["status"] == "PUBLISHED"
     expect(row).to_contain_text("Pubblicata")
     if previous is not None:

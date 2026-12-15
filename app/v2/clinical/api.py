@@ -1,6 +1,6 @@
 """Phase 9 Encounter and CareRelationship HTTP contracts."""
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -32,14 +32,44 @@ class ReasonInput(BaseModel): reason_code: str = Field(min_length=1, max_length=
 # identifying) never reaches audit metadata, Encounter.error_reason_code or observation provenance (SEC-F3).
 ClinicalInvalidationReason = Literal["WRONG_PATIENT", "WRONG_ENCOUNTER", "DATA_ENTRY_ERROR", "DUPLICATE_RECORD"]
 ObservationCorrectionReason = Literal["TRANSCRIPTION_ERROR", "MEASUREMENT_ERROR", "UNIT_ERROR"]
+# C07 DEC-C07-03: closed list of reasons for creating a manual LONGITUDINAL relationship (revocation reasons are separate).
+LongitudinalCreateReason = Literal["CONTINUITY_OF_CARE", "REFERRAL", "COVERAGE", "ADMINISTRATIVE_CORRECTION"]
+# C07 final closure (user approval 2026-12-14, C07_DESIGN_DECISIONS.md §2): closed list of MANUAL revocation reasons of a
+# LONGITUDINAL relationship (kept in step with LONGITUDINAL_REVOKE_REASONS). Administrative, never clinical; no free text,
+# no OTHER. Automatic revocations (booking, check-in, reschedule) keep their internal codes and do not use this model.
+LongitudinalRevokeReason = Literal["END_OF_CARE", "PATIENT_REQUEST", "PRACTITIONER_UNAVAILABLE", "CREATED_IN_ERROR",
+                                   "DUPLICATE_RELATIONSHIP", "ADMINISTRATIVE_CORRECTION"]
 class ClinicalInvalidationInput(BaseModel): reason_code: ClinicalInvalidationReason
+class LongitudinalRevokeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason_code: LongitudinalRevokeReason
 class LongitudinalInput(BaseModel):
+    # C07 final closure (user approval 2026-12-14): explicit activation mode. NOW: the start is the server clock inside the
+    # creation transaction (no valid_from in the body). SCHEDULED: valid_from required, with an explicit offset, strictly
+    # later than the server clock (checked by the service after the pair lock). Breaking change, documented in
+    # api-contracts.md: a body without `activation` is a 422.
+    activation: Literal["NOW", "SCHEDULED"]
     patient_public_id: UUID
     practitioner_public_id: UUID
     location_public_id: UUID | None = None
-    valid_from: AwareDatetime
+    valid_from: AwareDatetime | None = None
     valid_until: AwareDatetime
-    reason_code: str = Field(min_length=1, max_length=64)
+    reason_code: LongitudinalCreateReason
+
+    @model_validator(mode="after")
+    def _interval(self):
+        # C07 (care-relationship-policy.md:41, api-contracts.md C07 section): an empty, inverted or longer-than-365-days
+        # interval is a 422 validation error, not a state conflict. For NOW the start is known only to the server, which
+        # applies the same checks to it; the service keeps every check as a backstop.
+        if self.activation == "NOW":
+            if self.valid_from is not None:
+                raise ValueError("valid_from must be omitted when activation is NOW")
+            return self
+        if self.valid_from is None:
+            raise ValueError("valid_from is required when activation is SCHEDULED")
+        if self.valid_until <= self.valid_from or self.valid_until - self.valid_from > timedelta(days=365):
+            raise ValueError("valid_until must follow valid_from by at most 365 days")
+        return self
 
 class ParticipantInput(BaseModel):
     staff_public_id: UUID
@@ -192,7 +222,9 @@ def get_encounter(public_id:UUID,request:Request,response:Response,db:DbSession=
     principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage","clinical.dossier.read"})); row=request.app.state.encounter_service.read(db,principal,public_id,request_id=request.headers.get("X-Request-ID")); response.headers["ETag"]=strong_etag("encounter",row.public_id,row.version); return {"data":_encounter(row,db,principal)}
 
 def _transition(name, public_id, request, response, db, authenticated, reason=None):
-    principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage","care_relationship.manage"})); expected=require_if_match(request.headers.get("If-Match"),"encounter",public_id); service=request.app.state.encounter_service
+    # C07 (permission-matrix.md:61, audit-policy.md «Un denial è ACCESS_DENIED», ADR-037): only encounter.manage (DOCTOR, NURSE) passes; a Health Manager is refused by the
+    # permission gate, which writes ACCESS_DENIED, instead of passing it and being refused unaudited in the service.
+    principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage"})); expected=require_if_match(request.headers.get("If-Match"),"encounter",public_id); service=request.app.state.encounter_service
     result=getattr(service,name)(db,principal,public_id=public_id,expected_version=expected,request_id=request.headers.get("X-Request-ID"),**({"reason_code":reason} if reason else {})); row=result[0] if isinstance(result,tuple) else result; response.headers["ETag"]=strong_etag("encounter",row.public_id,row.version); return {"data":_encounter(row,db,principal)}
 
 @router.post("/encounters/{public_id}/start")
@@ -207,7 +239,7 @@ def longitudinal(payload:LongitudinalInput,request:Request,response:Response,db:
     principal=_db_principal(request,db,authenticated,frozenset({"care_relationship.manage"})); row=request.app.state.care_relationship_service.create_longitudinal(db,principal,**payload.model_dump()); response.headers["ETag"]=strong_etag("care-relationship",row.public_id,row.version); return {"data":{"public_id":str(row.public_id),"scope":row.scope,"status":row.status,"version":row.version}}
 
 @router.post("/care-relationships/{public_id}/revoke")
-def revoke_longitudinal(public_id:UUID,payload:ReasonInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
+def revoke_longitudinal(public_id:UUID,payload:LongitudinalRevokeInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
     principal=_db_principal(request,db,authenticated,frozenset({"care_relationship.manage"})); row=request.app.state.care_relationship_service.revoke_longitudinal(db,principal,public_id=public_id,expected_version=require_if_match(request.headers.get("If-Match"),"care-relationship",public_id),reason_code=payload.reason_code); response.headers["ETag"]=strong_etag("care-relationship",row.public_id,row.version); return {"data":{"public_id":str(row.public_id),"scope":row.scope,"status":row.status,"version":row.version}}
 
 @router.get("/patients/{patient_public_id}/dossier")

@@ -213,22 +213,24 @@ def test_document_commit_failure_cleans_only_owned_bytes(identity_database, tmp_
     assert list(tmp_path.rglob("*.pdf")) == []
 
 def test_document_archive_preserves_bytes_and_restore_verifies_hash(identity_database, tmp_path):
-    fixture, doctor, reports, row = setup_report(identity_database)
-    row = change(identity_database, reports, doctor, row, "finalize")
-    with identity_database() as db:
-        version_id = db.get(ReportVersion, row.current_version_id).public_id
+    # C07 DEC-C07-12 (adapted): the Health Manager may no longer archive a FINAL report attachment (refusal pinned in
+    # test_c07_document_lifecycle.py); the archive/restore invariants are kept on an ADMINISTRATIVE patient document,
+    # archived by an organization-wide manager and read back by the uploader (Reception).
+    fixture, _doctor, reports, _row = setup_report(identity_database)
     storage = PrivateDocumentStorage(tmp_path, "test")
     documents = DocumentService(reports.clock, reports.audit, reports, storage)
+    reader = replace(fixture.principal, permissions=fixture.principal.permissions | {"document.upload", "document.read"})
     with identity_database() as db:
         uploaded = documents.upload(
-            db, doctor, target_type="ReportVersion", target_public_id=version_id,
-            kind="CLINICAL", category=None, data=PDF, filename="archive.pdf",
+            db, reader, target_type="Patient", target_public_id=fixture.patient_public_id,
+            kind="ADMINISTRATIVE", category="CONSENT", data=PDF, filename="archive.pdf",
             declared_mime="application/pdf",
         )
     public_id = UUID(uploaded["public_id"])
     manager = replace(
         fixture.principal,
         active_role_code="HEALTH_MANAGER",
+        location_id=None,
         permissions=fixture.principal.permissions | {"document.lifecycle.manage"},
     )
     with identity_database() as db:
@@ -240,7 +242,7 @@ def test_document_archive_preserves_bytes_and_restore_verifies_hash(identity_dat
         stored_path = storage.path(row.storage_key)
         assert archived["status"] == "ARCHIVED" and stored_path.read_bytes() == PDF
     with identity_database() as db, pytest.raises(ResourceNotFoundError):
-        documents.download(db, doctor, public_id)
+        documents.download(db, reader, public_id)
     with identity_database() as db:
         restored = documents.change_lifecycle(
             db, manager, public_id=public_id, action="restore", expected_version=2,
@@ -248,7 +250,7 @@ def test_document_archive_preserves_bytes_and_restore_verifies_hash(identity_dat
         )
         assert restored["status"] == "AVAILABLE"
     with identity_database() as db:
-        assert documents.download(db, doctor, public_id)[0] == PDF
+        assert documents.download(db, reader, public_id)[0] == PDF
 
 def test_report_api_etag_patient_visibility_and_document_headers(identity_database, runtime_settings):
     from fastapi.testclient import TestClient

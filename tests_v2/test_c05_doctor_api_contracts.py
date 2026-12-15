@@ -71,8 +71,12 @@ def test_report_amendment_reason_is_a_closed_list() -> None:
 
 
 def test_longitudinal_revocation_keeps_its_administrative_reason() -> None:
+    # C07 final closure (user approval 2026-12-14): the administrative reason is now a closed list (was free text until rc6);
+    # it stays administrative (never clinical) and distinct from the clinical invalidation reasons.
     model = _body_model(clinical_api.router, "/care-relationships/{public_id}/revoke", "POST")
-    assert model(reason_code="CONTINUITY_ENDED").reason_code == "CONTINUITY_ENDED"
+    assert model(reason_code="END_OF_CARE").reason_code == "END_OF_CARE"
+    with pytest.raises(ValidationError):
+        model(reason_code="CONTINUITY_ENDED")
 
 
 @pytest.mark.parametrize(("model", "field"), [

@@ -537,3 +537,76 @@
     padding: .85rem 1rem;
   }
 }
+
+/* C07-T8 Health Manager overview: KPI sections (tokens only; reflow to one column on narrow viewports). */
+.gov-overview-kpis {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  margin-bottom: 1.25rem;
+}
+.gov-kpi-section {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.gov-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: .75rem;
+}
+.gov-kpi {
+  display: grid;
+  gap: .25rem;
+  padding: .75rem;
+  border: 1px solid var(--salus-border);
+  border-radius: .75rem;
+  background: var(--salus-surface);
+  min-width: 0;
+}
+.gov-kpi__label {
+  color: var(--salus-text-secondary);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.gov-kpi__value {
+  color: var(--salus-heading);
+  font-size: 1.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.gov-kpi-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+@media (max-width: 63.99rem) {
+  .gov-overview-kpis { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* C07 RV05-8/RV05-9: list pagers keep the 44px manager target (ADR-033) and a visible focus ring on the current page,
+   which receives programmatic focus after a page change. */
+.gov-page-nav .gov-page-arrow{min-block-size:44px;min-inline-size:44px}
+.gov-page-current:focus-visible{outline:3px solid var(--salus-focus);outline-offset:2px}
+/* C07 DEC-C07-10: overview site filter (organization-wide manager only). */
+.gov-overview-filter{display:flex;flex-wrap:wrap;align-items:end;gap:.5rem 1rem;margin-bottom:1rem}
+.gov-overview-filter .gov-field{min-inline-size:min(100%,18rem)}
+/* C07 DEC-C07-05: outcome of a rule deactivation, focusable after the row re-renders. */
+.gov-rule-outcome:empty{display:none}
+.gov-rule-outcome:focus-visible{outline:3px solid var(--salus-focus);outline-offset:2px}
+.gov-availability-impact{font-weight:600}
+/* C07 DEC-C07-06: practitioner deactivation outcome, actions and impact list (existing tokens only) */
+.gov-practitioner-outcome:empty{display:none}
+.gov-practitioner-outcome:focus-visible{outline:3px solid var(--salus-focus);outline-offset:2px}
+.gov-detail-actions{display:flex;justify-content:flex-end;margin-top:1rem}
+.gov-practitioner-impact{margin:0 0 .75rem;padding-left:1.25rem}
+/* C07 rc3 real-Chrome finding: these danger confirmations carry no icon, so the danger dialog's icon column would squeeze
+   the reason field and impact list into 3.4rem and stack paragraphs in one cell. One column, natural row order.
+   Both rules are (0,3,0), above the (0,2,0)/(0,2,1) dialog rules of components.css whatever the import order (RV-C07-08 N8). */
+.state-dialog.gov-availability-deactivate .dialog__body,.state-dialog.gov-practitioner-deactivate .dialog__body{grid-template-columns:minmax(0,1fr);text-align:left}
+.state-dialog--danger.gov-availability-deactivate .dialog__body>*,.state-dialog--danger.gov-practitioner-deactivate .dialog__body>*{grid-column:1/-1;grid-row:auto}
+/* C07 final §9 (independent audit of rc6: Privacy versions table cut at 1024 px). Between 64rem and 70rem the side panel
+ * left the table less than its minimum width (status badge, dates, row action), so the panel goes below the table there as
+ * it does under 64rem; long version codes and titles wrap instead of widening the table. The table keeps its focusable,
+ * named scroll region (dataTable .table-wrap) as the fallback. */
+.gov-privacy .gov-privacy-list td{overflow-wrap:anywhere}
+@media (min-width:64rem) and (max-width:69.99rem){.gov-privacy .gov-grid--side{grid-template-columns:minmax(0,1fr)}}

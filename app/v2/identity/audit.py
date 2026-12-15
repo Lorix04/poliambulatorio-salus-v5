@@ -67,6 +67,11 @@ IDENTITY_AUDIT_CODES = frozenset(
         "CLOSURE_DAY_CREATED",
         "SCHEDULE_BLOCK_CREATED",
         "SCHEDULE_BLOCK_CANCELLED",
+        # C07 DEC-C07-05: availability-rule deactivation (metadata reason_code only: the DB allowlist
+        # ck_audit_events_metadata_allowlist cannot gain a conflict_count key without a migration)
+        "AVAILABILITY_TEMPLATE_DEACTIVATED",
+        "AVAILABILITY_EXCEPTION_DEACTIVATED",
+        "CLOSURE_DAY_REVOKED",
         "APPOINTMENT_CREATED",
         "APPOINTMENT_RESCHEDULED",
         "APPOINTMENT_CANCELLED",

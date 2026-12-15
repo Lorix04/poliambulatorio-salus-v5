@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.appointments.models import Appointment
@@ -15,8 +16,12 @@ from app.v2.identity.audit import AuditWriter
 from app.v2.identity.errors import (
     ForbiddenError,
     CareLocationRequiredError,
+    CareRelationshipConflictError,
+    CareRelationshipIntervalError,
+    CareRelationshipStartError,
     InvalidStateError,
     PreconditionFailedError,
+    ReasonNotAllowedError,
     ResourceNotFoundError,
 )
 from app.v2.organization.models import Location, Patient, Practitioner, StaffMember
@@ -30,6 +35,25 @@ SCOPE_CAPABILITIES = {
     "FOLLOW_UP": frozenset({"dossier.read", "episode.read", "follow_up.act"}),
     "LONGITUDINAL": frozenset({"dossier.read", "continuity.read"}),
 }
+
+
+# C07 DEC-C07-03: closed list of creation reasons (kept in step with LongitudinalCreateReason in clinical/api.py).
+LONGITUDINAL_CREATE_REASONS = frozenset({"CONTINUITY_OF_CARE", "REFERRAL", "COVERAGE", "ADMINISTRATIVE_CORRECTION"})
+# C07 final closure (user approval 2026-12-14): closed list of MANUAL revocation reasons (LongitudinalRevokeReason in
+# clinical/api.py). The automatic revocations (revoke_for_appointment, check-in rectification) keep their internal codes.
+LONGITUDINAL_REVOKE_REASONS = frozenset({"END_OF_CARE", "PATIENT_REQUEST", "PRACTITIONER_UNAVAILABLE", "CREATED_IN_ERROR",
+                                         "DUPLICATE_RELATIONSHIP", "ADMINISTRATIVE_CORRECTION"})
+MAX_LONGITUDINAL_DURATION = timedelta(days=365)
+
+
+def _longitudinal_lock_key(organization_id: int, patient_id: int, practitioner_id: int) -> int:
+    """C07 DEC-C07-15: one transaction advisory lock per (organization, patient, practitioner).
+
+    The site is deliberately not part of the key: a row without a resolved site covers every site, so every creation
+    for the pair must serialize on the same key whatever site it names."""
+    payload = "\x1f".join(("care_relationship.longitudinal", str(organization_id), str(patient_id), str(practitioner_id))).encode()
+    unsigned = int.from_bytes(sha256(payload).digest()[:8], "big")
+    return unsigned - (1 << 64) if unsigned >= (1 << 63) else unsigned
 
 
 def relationship_scope(organization_id, location_id=None):
@@ -148,19 +172,28 @@ class CareRelationshipService:
         self._audit(db, principal, "CARE_RELATIONSHIP_CREATED", row.public_id, None)
         return row
 
-    def create_longitudinal(self, db: DbSession, principal: Principal, *, patient_public_id: UUID, practitioner_public_id: UUID, valid_from, valid_until, reason_code: str, location_public_id: UUID | None = None) -> CareRelationship:
-        if principal.active_role_code != "HEALTH_MANAGER" or principal.organization_id is None or valid_until <= valid_from or valid_until - valid_from > timedelta(days=365):
+    def create_longitudinal(self, db: DbSession, principal: Principal, *, activation: str, patient_public_id: UUID, practitioner_public_id: UUID, valid_from, valid_until, reason_code: str, location_public_id: UUID | None = None) -> CareRelationship:
+        if principal.active_role_code != "HEALTH_MANAGER" or principal.organization_id is None:
             raise ForbiddenError() if principal.active_role_code != "HEALTH_MANAGER" else InvalidStateError()
+        # C07 final closure: explicit activation mode (backstop of LongitudinalInput). NOW never takes a client start.
+        if activation not in ("NOW", "SCHEDULED") or (activation == "NOW") != (valid_from is None):
+            raise CareRelationshipStartError()
+        if reason_code not in LONGITUDINAL_CREATE_REASONS:
+            raise ReasonNotAllowedError()                      # backstop: the API already answers 422 VALIDATION_ERROR
+        now = self.clock.now()
+        self._check_interval(activation, valid_from, valid_until, now)   # early refusal; repeated after the pair lock
         with db.begin():
-            patient = db.scalar(select(Patient).where(Patient.public_id == patient_public_id, Patient.organization_id == principal.organization_id))
+            # DEC-C07-14: only an ACTIVE patient can receive a new manual relationship. A non-ACTIVE patient is answered as
+            # not found: the Health Manager has no patient read and must not learn the patient's status.
+            patient = db.scalar(select(Patient).where(Patient.public_id == patient_public_id, Patient.organization_id == principal.organization_id, Patient.status == "ACTIVE"))
             practitioner = db.scalar(select(Practitioner).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(Practitioner.public_id == practitioner_public_id, StaffMember.organization_id == principal.organization_id))
             if patient is None or practitioner is None:
                 raise ResourceNotFoundError()
             target_assignment = db.scalar(select(UserRole).join(Role, Role.id == UserRole.role_id).join(StaffMember, StaffMember.user_id == UserRole.user_id).where(
                 StaffMember.id == practitioner.staff_member_id, UserRole.organization_id == principal.organization_id,
                 UserRole.is_current.is_(True), UserRole.active.is_(True), Role.code == 'DOCTOR', Role.active.is_(True),
-                or_(UserRole.valid_from.is_(None), UserRole.valid_from <= self.clock.now()),
-                or_(UserRole.valid_until.is_(None), self.clock.now() < UserRole.valid_until),
+                or_(UserRole.valid_from.is_(None), UserRole.valid_from <= now),
+                or_(UserRole.valid_until.is_(None), now < UserRole.valid_until),
             ))
             site_id = principal.location_id
             if location_public_id is not None:
@@ -179,9 +212,46 @@ class CareRelationshipService:
                 raise ResourceNotFoundError()
             if target_assignment is not None and target_assignment.location_id is not None and target_assignment.location_id != site_id:
                 raise ResourceNotFoundError()
-            row = CareRelationship(organization_id=principal.organization_id, location_id=site_id, scope_level='LOCATION', patient_id=patient.id, practitioner_id=practitioner.id, source="MANUAL", scope="LONGITUDINAL", status="ACTIVE", valid_from=valid_from, valid_until=valid_until, reason_code=reason_code, created_by=principal.user_id, version=1, created_at=self.clock.now(), updated_at=self.clock.now())
+            # DEC-C07-03: the recipient is an ACTIVE practitioner whose StaffMember is ACTIVE and who holds a current DOCTOR
+            # assignment coherent with the site (checked above). No non-clinical recipient can receive the grant.
+            staff = db.get(StaffMember, practitioner.staff_member_id)
+            if practitioner.status != "ACTIVE" or staff is None or staff.status != "ACTIVE" or target_assignment is None:
+                raise InvalidStateError()
+            # DEC-C07-15: serialize every creation for the pair, then refuse an effective overlapping duplicate. A row
+            # without a resolved site (location NULL) covers every site, so it cannot be bypassed by naming one.
+            db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _longitudinal_lock_key(principal.organization_id, patient.id, practitioner.id)})
+            # C07 final closure: the authoritative instant is read AFTER the pair lock (a wait may be long). NOW starts at
+            # that instant; a SCHEDULED start that is no longer strictly future is refused, never made immediate.
+            now = self.clock.now()
+            valid_from = self._check_interval(activation, valid_from, valid_until, now)
+            duplicate = db.scalar(select(CareRelationship.id).where(
+                CareRelationship.organization_id == principal.organization_id,
+                CareRelationship.patient_id == patient.id,
+                CareRelationship.practitioner_id == practitioner.id,
+                CareRelationship.source == "MANUAL",
+                CareRelationship.scope == "LONGITUDINAL",
+                CareRelationship.status == "ACTIVE",
+                or_(CareRelationship.location_id.is_(None), CareRelationship.location_id == site_id),
+                or_(CareRelationship.valid_until.is_(None), CareRelationship.valid_until > now),
+                or_(CareRelationship.valid_until.is_(None), CareRelationship.valid_until > valid_from),
+                CareRelationship.valid_from < valid_until,
+            ).limit(1))
+            if duplicate is not None:
+                raise CareRelationshipConflictError()
+            row = CareRelationship(organization_id=principal.organization_id, location_id=site_id, scope_level='LOCATION', patient_id=patient.id, practitioner_id=practitioner.id, source="MANUAL", scope="LONGITUDINAL", status="ACTIVE", valid_from=valid_from, valid_until=valid_until, reason_code=reason_code, created_by=principal.user_id, version=1, created_at=now, updated_at=now)
             db.add(row); db.flush(); self._audit(db, principal, "CARE_RELATIONSHIP_CREATED", row.public_id, reason_code)
         return row
+
+    @staticmethod
+    def _check_interval(activation: str, valid_from, valid_until, now):
+        """[start, end): start = now for NOW, the requested instant for SCHEDULED (strictly after now); the end is later
+        than the start and than now, at most 365 days (absolute duration) after the start. Returns the start."""
+        start = now if activation == "NOW" else valid_from
+        if activation == "SCHEDULED" and not start > now:
+            raise CareRelationshipStartError()
+        if valid_until <= start or valid_until <= now or valid_until - start > MAX_LONGITUDINAL_DURATION:
+            raise CareRelationshipIntervalError()
+        return start
 
     def revoke_longitudinal(
         self,
@@ -194,6 +264,8 @@ class CareRelationshipService:
     ) -> CareRelationship:
         if principal.active_role_code != "HEALTH_MANAGER" or principal.organization_id is None:
             raise ForbiddenError()
+        if reason_code not in LONGITUDINAL_REVOKE_REASONS:
+            raise ReasonNotAllowedError()                      # backstop: the API already answers 422 VALIDATION_ERROR
         with db.begin():
             row = db.scalar(
                 select(CareRelationship)

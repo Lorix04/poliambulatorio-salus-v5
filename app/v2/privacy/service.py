@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import and_, exists, func, or_, select
+from hashlib import sha256
+
+from sqlalchemy import and_, exists, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.v2.clinical.models import Encounter
@@ -13,6 +16,7 @@ from app.v2.identity.errors import (
     ForbiddenError,
     InvalidStateError,
     PreconditionFailedError,
+    PrivacyNoticeCurrentChangedError,
     ResourceNotFoundError,
 )
 from app.v2.identity.models import AuditEvent
@@ -22,6 +26,7 @@ from app.v2.privacy.models import ConsentRecord, PrivacyNoticeVersion
 from app.v2.reports.models import Report, ReportVersion
 from app.v2.reports.service import RELEASED_VERSION_STATUSES, released_report
 from app.v2.shared.http import require_if_match
+from app.v2.shared.scope_denial import SiteScopeDenied, audit_site_scope_denial
 
 
 STAFF_COLLECTION_CHANNELS = frozenset({"IN_PERSON", "PHONE"})
@@ -79,40 +84,71 @@ class PrivacyService:
             self._audit(db, principal, "PRIVACY_NOTICE_CREATED", "PrivacyNoticeVersion", row.public_id, request_id)
         return row
 
-    def publish_notice(self, db, principal, *, public_id, if_match, request_id=None):
+    @staticmethod
+    def _lock_publication(db, organization_id) -> None:
+        """C07 DEC-C07-16: every publication of an organization serializes on one transaction advisory lock, so the
+        notice in force is compared under the lock, also for the first publication (no PUBLISHED row to lock yet)."""
+        payload = f"privacy.notice.publish\x1f{organization_id}".encode()
+        unsigned = int.from_bytes(sha256(payload).digest()[:8], "big")
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": unsigned - (1 << 64) if unsigned >= (1 << 63) else unsigned})
+
+    def publish_notice(self, db, principal, *, public_id, if_match, expected_current_public_id: UUID | None, request_id=None):
         if not principal.has("privacy.notice.manage") or principal.organization_id is None:
             raise ForbiddenError()
-        with db.begin():
-            existing = list(db.scalars(
-                select(PrivacyNoticeVersion)
-                .where(
-                    PrivacyNoticeVersion.organization_id == principal.organization_id,
-                    PrivacyNoticeVersion.status == "PUBLISHED",
+        if principal.location_id is not None:
+            # C07 DEC-C07-01: the notice applies to the whole organization; a site-bound Health Manager cannot publish it.
+            audit_site_scope_denial(self.audit, db, principal, permission_code="privacy.notice.manage",
+                                    target_type="PrivacyNoticeVersion", target_public_id=public_id, request_id=request_id)
+            raise SiteScopeDenied()
+        try:
+            with db.begin():
+                self._lock_publication(db, principal.organization_id)
+                existing = list(db.scalars(
+                    select(PrivacyNoticeVersion)
+                    .where(
+                        PrivacyNoticeVersion.organization_id == principal.organization_id,
+                        PrivacyNoticeVersion.status == "PUBLISHED",
+                    )
+                    .with_for_update()
+                ))
+                row = db.scalar(
+                    select(PrivacyNoticeVersion).where(
+                        PrivacyNoticeVersion.public_id == public_id,
+                        PrivacyNoticeVersion.organization_id == principal.organization_id,
+                    ).with_for_update()
                 )
-                .with_for_update()
-            ))
-            row = db.scalar(
-                select(PrivacyNoticeVersion).where(
-                    PrivacyNoticeVersion.public_id == public_id,
-                    PrivacyNoticeVersion.organization_id == principal.organization_id,
-                ).with_for_update()
-            )
-            if row is None:
-                raise ResourceNotFoundError()
-            expected = require_if_match(if_match, "privacy-notice", row.public_id)
-            if expected != row.version:
-                raise PreconditionFailedError()
-            if row.status != "DRAFT":
-                raise InvalidStateError()
-            now = self.clock.now()
-            for previous in existing:
-                previous.status = "RETIRED"
-                previous.retired_at = now
-                previous.version += 1
-            row.status = "PUBLISHED"
-            row.published_at = now
-            row.version += 1
-            self._audit(db, principal, "PRIVACY_NOTICE_PUBLISHED", "PrivacyNoticeVersion", row.public_id, request_id)
+                if row is None:
+                    raise ResourceNotFoundError()
+                expected = require_if_match(if_match, "privacy-notice", row.public_id)
+                if expected != row.version:
+                    raise PreconditionFailedError()
+                if row.status != "DRAFT":
+                    raise InvalidStateError()
+                # DEC-C07-16: the operator confirmed against a specific notice in force (None = none published). If the
+                # notice in force changed since, nothing is changed: re-read and confirm again. No last-writer-wins.
+                in_force = {item.public_id for item in existing}
+                if in_force != ({expected_current_public_id} if expected_current_public_id is not None else set()):
+                    raise PrivacyNoticeCurrentChangedError()
+                now = self.clock.now()
+                for previous in existing:
+                    previous.status = "RETIRED"
+                    previous.retired_at = now
+                    previous.version += 1
+                # RV-C07-07 F1: the unique index on PUBLISHED is not deferrable and one flush orders UPDATEs by primary key,
+                # so an older draft (lower id) would be written PUBLISHED before the notice in force is RETIRED.
+                db.flush()
+                row.status = "PUBLISHED"
+                row.published_at = now
+                row.version += 1
+                db.flush()
+                self._audit(db, principal, "PRIVACY_NOTICE_PUBLISHED", "PrivacyNoticeVersion", row.public_id, request_id)
+        except IntegrityError as error:
+            # Backstop: the partial unique index refused a second PUBLISHED notice. Mapped here, for this constraint only;
+            # the global IntegrityError handler (app/v2/main.py) is unchanged. No SQL, parameters or values are logged.
+            constraint = getattr(getattr(getattr(error, "orig", None), "diag", None), "constraint_name", None)
+            if constraint == "uq_privacy_notice_one_published":
+                raise PrivacyNoticeCurrentChangedError() from None
+            raise
         return row
 
     def current_notice(self, db, principal):

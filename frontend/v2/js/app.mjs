@@ -16,7 +16,7 @@ import { receptionClosures, receptionPatientDetail, receptionPatientNew, recepti
 import { patientBook, patientHome, patientProfile, patientReport } from "./patient-pages.mjs";
 import { notificationsPage, patientAppointment, patientAppointments, patientPrivacy, patientReports, receptionAgenda, receptionAppointment, receptionBook, receptionPatients } from "./workflow-pages.mjs";
 import { clinicalEncounter, clinicalToday, doctorAccesses, doctorPatients, doctorReportDetail, doctorReports } from "./clinical-pages.mjs";
-import { auditorExports, auditorRegistry, governanceCareRelationships, governanceLocationsRooms, governanceOverview, governanceOrganization, governancePractitioners, governancePrivacy, governanceServices, governanceStaff } from "./governance-pages.mjs";
+import { auditorExports, auditorRegistry, governanceCareRelationships, governanceLocationsRooms, governanceOverview, governanceOrganization, governancePractitioners, governancePrivacy, governanceServices, governanceStaff, managerPageGuard } from "./governance-pages.mjs";
 import { governanceAvailability } from "./governance-availability.mjs";
 import { administrationAssignment, administrationNewAccount, administrationRoles, administrationSecurity, administrationSessions, administrationUserDetail, administrationUsers } from "./administration-pages.mjs";
 
@@ -120,14 +120,14 @@ function renderContent(route, session, routeApi, signal, setLeaveGuard) {
     case "auditor-audit": return auditorRegistry(shared);
     case "auditor-exports": return auditorExports(shared);
     case "manager-overview": return governanceOverview(shared);
-    case "manager-organization": return governanceOrganization(shared);
-    case "manager-locations-rooms": return governanceLocationsRooms(shared);
-    case "manager-staff": return governanceStaff(shared);
-    case "manager-services": return governanceServices(shared);
-    case "manager-practitioners": return governancePractitioners(shared);
-    case "manager-availability": return governanceAvailability(shared);
-    case "manager-privacy": return governancePrivacy(shared);
-    case "manager-care-relationships": return governanceCareRelationships(shared);
+    case "manager-organization": return managerPageGuard(route.name, store) || governanceOrganization(shared);
+    case "manager-locations-rooms": return managerPageGuard(route.name, store) || governanceLocationsRooms(shared);
+    case "manager-staff": return managerPageGuard(route.name, store) || governanceStaff(shared);
+    case "manager-services": return managerPageGuard(route.name, store) || governanceServices(shared);
+    case "manager-practitioners": return managerPageGuard(route.name, store) || governancePractitioners(shared);
+    case "manager-availability": return managerPageGuard(route.name, store) || governanceAvailability(shared);
+    case "manager-privacy": return managerPageGuard(route.name, store) || governancePrivacy(shared);
+    case "manager-care-relationships": return managerPageGuard(route.name, store) || governanceCareRelationships(shared);
     case "administration-users": return administrationUsers(shared);
     case "administration-user": return administrationUserDetail({ ...shared, id: route.params.id, logout });
     case "account-security": return accountSecurityPage({ ...shared, logout });

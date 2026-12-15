@@ -36,7 +36,7 @@ export function formatDate(value, options = { dateStyle: "medium" }) { if (!valu
 export function statusBadge(code) { const [label, tone] = STATUS[code] || [String(code || "Non disponibile").replaceAll("_", " "), ""]; return h("span", { className: `badge${tone ? ` badge--${tone}` : ""}`, dataset: { status: code || "" }, text: label }); }
 export function loadingState(label = "Caricamento…") { return h("div", { role: "status", "aria-busy": "true" }, h("p", { text: label }), h("div", { className: "skeleton skeleton--row", "aria-hidden": "true" }), h("div", { className: "skeleton skeleton--row", "aria-hidden": "true" })); }
 export function emptyState(title, message, action) { const body = h("div", { className: "empty-state" }, h("span", { className: "empty-state__icon", "aria-hidden": "true" }, icon("circle")), h("h2", { text: title }), h("p", { className: "muted", text: message })); if (action) body.append(action); return body; }
-export function serviceError(error, retry, { title: retryableTitle, message: retryableMessage, icon: retryableIcon = "settings", className = "" } = {}) {
+export function serviceError(error, retry, { title: retryableTitle, message: retryableMessage, icon: retryableIcon = "settings", className = "", headingLevel = 2 } = {}) {
   const status = Number(error?.status);
   const unauthenticated = status === 401;
   const denied = status === 403;
@@ -51,7 +51,7 @@ export function serviceError(error, retry, { title: retryableTitle, message: ret
   } }, icon("rotate-ccw"), h("span", { text: "Riprova" })) : denied ? h("button", { className: "button button--secondary", type: "button", onClick: () => { if (history.length > 1) history.back(); else location.assign("/"); } }, h("span", { text: "Torna indietro" })) : null;
   return h("section", { className: `service-error service-error--${unauthenticated ? "unauthenticated" : denied ? "denied" : missing ? "missing" : "unavailable"}${retryable && className ? ` ${className}` : ""}`, role: "alert" },
     h("span", { className: "service-error__icon", "aria-hidden": "true" }, icon(denied ? "lock" : unauthenticated ? "shield" : missing ? "file-text" : retryableIcon)),
-    h("h2", { text: title }), h("p", { text: message }), action);
+    h(`h${headingLevel}`, { text: title }), h("p", { text: message }), action);
 }
 export function pageHeader(title, intro, actions = []) { return h("header", { className: "page-header" }, h("div", {}, h("h1", { text: title }), intro ? h("p", { className: "page-intro", text: intro }) : null), h("div", { className: "cluster" }, actions)); }
 export function backLink(href, label = "Indietro") { return h("a", { className: "button button--quiet", href, "data-route": true }, icon("arrow-left"), h("span", { text: label })); }
@@ -148,7 +148,7 @@ export function mountDialog(dialog, trigger = document.activeElement) {
   dialog.showModal();
   return dialog;
 }
-export function confirmationDialog({ title, message, confirmLabel = "Conferma", danger = false, contextRows = [], reasonLabel = "", acknowledgeLabel = "", onConfirm, errorMessage }) {
+export function confirmationDialog({ title, message, confirmLabel = "Conferma", danger = false, contextRows = [], reasonLabel = "", acknowledgeLabel = "", onConfirm, errorMessage, retryAfter = () => true }) {
   const body = h("div", { className: "dialog__body" }, h("span", { className: `state-dialog__icon${danger ? " state-dialog__icon--danger" : ""}`, "aria-hidden": "true" }, icon(danger ? "trash" : "triangle-alert")), h("h2", { text: title }), h("p", { text: message }));
   if (contextRows.length) body.append(h("dl", { className: "state-dialog__summary" }, ...contextRows.flatMap(([label, value]) => [h("dt", { text: label }), h("dd", { text: value })])));
   if (reasonLabel) body.append(h("div", { className: "state-dialog__reason" }, h("strong", { text: "Motivo" }), h("p", { text: reasonLabel })));
@@ -158,11 +158,15 @@ export function confirmationDialog({ title, message, confirmLabel = "Conferma", 
   const dialog = h("dialog", { className: `state-dialog${danger ? " state-dialog--danger" : ""}`, "aria-labelledby": "state-confirm-title" }, body, h("div", { className: "dialog__actions" }));
   body.querySelector("h2").id = "state-confirm-title";
   const cancel = h("button", { className: "button button--secondary", type: "button", text: "Indietro", onClick: () => dialog.close() });
+  // C07 RV-C07-07 F3 / RV-C07-08 N3: once a caller forbids the retry, no later tick of the acknowledgement re-enables it.
+  let blocked = false;
   const confirm = h("button", { className: `button${danger ? " button--danger" : ""}`, type: "button", text: confirmLabel, onClick: async () => {
     setBusy(confirm, true);
     if (acknowledge) acknowledge.disabled = true;
     try { await onConfirm(); if (dialog.open) dialog.close(); }
     catch (error) {
+      // C07 RV-C07-07 F3: a caller may forbid a blind retry after a conflict or an uncertain outcome (default: allowed).
+      blocked = blocked || !retryAfter(error);
       if (dialog.isConnected) {
         const fallback = error.status === 412 ? "I dati sono cambiati. Chiudi e ricarica la pagina." : "Operazione non completata. Verifica lo stato aggiornato prima di riprovare.";
         dialog.querySelector(".alert")?.remove();
@@ -173,14 +177,16 @@ export function confirmationDialog({ title, message, confirmLabel = "Conferma", 
     finally {
       setBusy(confirm, false);
       if (acknowledge) { acknowledge.disabled = false; confirm.disabled = !acknowledge.checked; }
+      if (blocked) confirm.disabled = true;
       // C03 a11y A1: disabling the focused confirm moved focus to <body>; after a failure the error takes it (no-op otherwise).
-      if (dialog.open && !dialog.contains(document.activeElement)) dialog.querySelector(".alert")?.focus();
+      // RV-C07-08: a confirm disabled just now may still be document.activeElement, so a blocked confirm hands focus over.
+      if (dialog.open && (blocked || !dialog.contains(document.activeElement))) dialog.querySelector(".alert")?.focus();
     }
   } });
   if (acknowledge) {
     confirm.disabled = !acknowledge.checked;
     // A busy confirm stays disabled whatever happens to the tick (no second POST during the request).
-    acknowledge.addEventListener("change", () => { if (confirm.getAttribute("aria-busy") === "true") return; confirm.disabled = !acknowledge.checked; });
+    acknowledge.addEventListener("change", () => { if (confirm.getAttribute("aria-busy") === "true") return; confirm.disabled = blocked || !acknowledge.checked; });
   }
   dialog.lastChild.append(cancel, confirm); mountDialog(dialog); cancel.focus(); return dialog;
 }

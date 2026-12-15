@@ -1,6 +1,6 @@
 """Health Manager longitudinal workflow against real FastAPI and PostgreSQL."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -129,9 +129,11 @@ def test_manager_longitudinal_browser(manager_care, identity_database, runtime_s
 def test_manager_command_permissions_and_version_checks(manager_care, runtime_settings):
     app = identity_app(runtime_settings)
     base = "/api/v2/care-relationships"
+    # C07 final closure B5 (user approval 2026-12-14): explicit activation; NOW takes the start from the server clock and a
+    # past start is a 422, so the fixed fixture NOW (2026-08-27) can no longer be sent. Same command and assertions otherwise.
     payload = {"patient_public_id": manager_care["patient"], "practitioner_public_id": manager_care["doctor"],
-               "location_public_id": manager_care["site"], "valid_from": NOW.isoformat(),
-               "valid_until": (NOW + timedelta(days=30)).isoformat(), "reason_code": "CONTINUITY_OF_CARE"}
+               "location_public_id": manager_care["site"], "activation": "NOW",
+               "valid_until": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(), "reason_code": "CONTINUITY_OF_CARE"}
     with TestClient(app) as manager:
         signed_in = login(manager, "care-manager@example.com")
         assert signed_in.status_code == 200

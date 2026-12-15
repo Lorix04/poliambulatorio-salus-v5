@@ -65,7 +65,7 @@ def test_inactive_service_blocks_new_booking_but_preserves_history(identity_data
     with identity_database() as db:
         lifecycle.transition(
             db,
-            fixture.principal,
+            replace(fixture.principal, location_id=None),  # C07 DEC-C07-01 (setup only): org-wide manager
             resource_type="services",
             public_id=fixture.service_public_id,
             action="inactivate",
@@ -156,12 +156,13 @@ def test_deactivation_race_with_booking_has_only_coherent_outcomes(
         with identity_database() as db:
             lifecycle.transition(
                 db,
-                fixture.principal,
+                replace(fixture.principal, location_id=None),  # C07 DEC-C07-01 (setup only): org-wide manager
                 resource_type=resource_type,
                 public_id=target_public_id,
                 action="inactivate",
                 expected_version=1,
-                reason_code="OPERATIONS_HOLD",
+                # C07 final closure I7: a practitioner deactivation takes a reason of the closed list
+                reason_code="TEMPORARY_SUSPENSION" if resource_type == "practitioners" else "OPERATIONS_HOLD",
                 request_id=None,
             )
         return "inactive"
@@ -244,6 +245,10 @@ def test_archive_vs_update_has_one_versioned_winner(identity_database):
 
 def test_lifecycle_http_requires_if_match_and_uses_governance_permission(identity_database, runtime_settings):
     fixture = build_scheduling_fixture(identity_database, role="HEALTH_MANAGER")
+    # C07 DEC-C07-01 (setup only): organization-level services are managed by an organization-wide Health Manager.
+    from app.v2.identity.models import UserRole
+    with identity_database.begin() as db:
+        db.get(UserRole, fixture.principal.active_user_role_id).location_id = None
     app = create_app(
         runtime_settings.model_copy(update={"trusted_origins": "http://testserver"}),
         clock=FrozenClock(NOW),
@@ -291,12 +296,13 @@ def test_inactive_master_cannot_receive_new_scheduling_references(
     with identity_database() as db:
         lifecycle.transition(
             db,
-            fixture.principal,
+            replace(fixture.principal, location_id=None),  # C07 DEC-C07-01 (setup only): org-wide manager
             resource_type=resource_type,
             public_id=getattr(fixture, public_id_attribute),
             action="inactivate",
             expected_version=1,
-            reason_code="OPERATIONS_HOLD",
+            # C07 final closure I7: a practitioner deactivation takes a reason of the closed list
+            reason_code="TEMPORARY_SUSPENSION" if resource_type == "practitioners" else "OPERATIONS_HOLD",
             request_id=None,
         )
     with identity_database() as db, pytest.raises(ResourceNotFoundError):

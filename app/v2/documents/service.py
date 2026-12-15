@@ -8,6 +8,7 @@ from app.v2.patients.models import PatientAccountLink
 from app.v2.reports.models import Report, ReportVersion
 from app.v2.clinical.models import Encounter
 from app.v2.shared.idempotency import IdempotencyGuard
+from app.v2.shared.scope_denial import deny_outside_perimeter
 
 
 class DocumentService:
@@ -179,6 +180,11 @@ class DocumentService:
 
         if not principal.has("document.lifecycle.manage"):
             raise ForbiddenError()
+        if principal.location_id is not None:
+            # C07 DEC-C07-12 / DEC-C07-01: documents and patients carry no site, so no document lies inside the perimeter
+            # of a site-bound Health Manager: the lifecycle is refused and audited.
+            deny_outside_perimeter(self.audit, db, principal, permission_code="document.lifecycle.manage",
+                                   target_type="Document", target_public_id=public_id, request_id=request_id)
         with db.begin():
             row = db.scalar(select(Document).where(Document.public_id == public_id).with_for_update())
             if row is None or row.organization_id != principal.organization_id:
@@ -187,6 +193,14 @@ class DocumentService:
                 raise PreconditionFailedError()
             if action == "archive":
                 if row.status != "AVAILABLE":
+                    raise InvalidStateError()
+                # C07 DEC-C07-12: the Health Manager lifecycle is administrative. A clinical document (kind CLINICAL) or a
+                # document with an ACTIVE link to an encounter or a report version (FINAL/AMENDED attachments included)
+                # is never archived by it; clinical invalidation stays a clinical workflow.
+                clinical_link = db.scalar(select(DocumentLink.id).where(
+                    DocumentLink.document_id == row.id, DocumentLink.status == "ACTIVE",
+                    (DocumentLink.encounter_id.is_not(None)) | (DocumentLink.report_version_id.is_not(None))).limit(1))
+                if row.kind == "CLINICAL" or clinical_link is not None:
                     raise InvalidStateError()
                 row.status = "ARCHIVED"
                 event_code = "DOCUMENT_ARCHIVED"

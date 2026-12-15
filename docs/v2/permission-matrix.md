@@ -52,9 +52,9 @@ Legenda: `O` proprio, `R` Reception scope, `C` CareRelationship/worklist, `M` ge
 | gestire master StaffMember/Practitioner | — | — | — | — | M | A read | — |
 | gestire sedi/stanze/servizi | — | — | — | — | M | A read | — |
 | gestire disponibilità/block | — | R limitato | O propria se concesso | — | M | A read | — |
-| consultare slot pubblicabili | O | R | O | O worklist | M | — | — |
+| consultare slot pubblicabili | O | R | O | O worklist | — (DEC-C07-11: nessun `appointment.search`) | — | — |
 | creare Appointment | O proprio | R | — | — | — | — | — |
-| cancel/reschedule Appointment | O con policy | R con reason | — | — | M eccezione | A read | — |
+| cancel/reschedule Appointment | O con policy | R con reason | — | — | — (DEC-C07-11: restano a Reception; il servizio rifiuta l'HM) | A read | — |
 | check-in/no-show | — | R | C check-in read | C read | — | A read | — |
 | leggere dossier clinico | O proprio | — | C | C assegnato | — | — | — |
 | inserire Observation | — | — | C | C assegnato | — | A metadata | — |
@@ -147,3 +147,27 @@ Specialty/HealthcareService, `staff.manage` per StaffMember/Practitioner e
 `document.lifecycle.manage` (Health Manager) per archive/restore Document. La capability è
 sempre combinata con active role, scope Organization/Location, `If-Match` e
 motivo. Nessuna concede accesso al corpo clinico o hard delete/purge.
+
+## C07 — Perimetro del Health Manager (DEC-C07-01, 02, 12; nessun nuovo grant)
+
+Nessuna capability è stata aggiunta né tolta alla matrice. Le restrizioni seguenti sono applicate nel servizio, in base allo scope dell'assegnazione attiva (`location_id`).
+
+| Operazione | Health Manager di sede | Health Manager di organizzazione | Ruolo autorizzato per l'effetto globale |
+|---|---|---|---|
+| Creare sedi; disattivare o archiviare l'organizzazione | 403 `OUT_OF_SCOPE` | consentito (`organization.manage`) | — |
+| Prestazioni condivise (creazione, stato, lifecycle) | 403 | consentito (`catalog.manage`) | — |
+| Professionisti e credenziali (creazione); stato globale di StaffMember e Practitioner (lifecycle) | 403 | consentito (`staff.manage`) | — |
+| Codici clinici dell'organizzazione | 403 | consentito (`catalog.manage`) | — |
+| Specialità (catalogo globale): creazione e lifecycle | 403 | 403 | nessun contratto: indisponibile, backlog C08 |
+| Pubblicazione dell'informativa privacy dell'organizzazione | 403 | consentito (`privacy.notice.manage`) | — |
+| Archiviazione/ripristino documenti | 403 | consentito (`document.lifecycle.manage`) solo per documenti amministrativi non collegati a dati clinici | governance documentale di sede: C08 |
+| Staff, account staff, stanze, ruoli e prestazioni del professionista, blocchi e chiusure | solo nella propria sede | intera organizzazione | — |
+| Inviti `POST /admin/staff-accounts` | solo RECEPTION, DOCTOR, NURSE | solo RECEPTION, DOCTOR, NURSE | HEALTH_MANAGER e AUDITOR: SysAdmin (`identity.user.manage`) |
+| Anteprima e disattivazione delle regole di disponibilità (DEC-C07-05) | solo regole della propria sede; regole di organizzazione 403 | intera organizzazione (`organization.manage`) | — |
+| Anteprima d'impatto della disattivazione di professionisti e staff (DEC-C07-06) | 403 `OUT_OF_SCOPE` | consentita (`staff.manage`), soli conteggi | — |
+| Filtro di sede degli aggregati (DEC-C07-10) | solo la propria sede (altre 404) | qualsiasi sede della propria organizzazione | sottoinsiemi arbitrari: C08 |
+| Aggregati della Panoramica: credenziali (`staff.read`) e struttura (`organization.read`) (C07 chiusura definitiva, EXT-C07-05) | struttura limitata alla propria sede per sedi e stanze; credenziali e altri totali dell'organizzazione, come gli elenchi già leggibili | intera organizzazione | — (soli conteggi, nessun nuovo grant) |
+
+Nell'interfaccia il comando «Pubblica questa bozza» è offerto solo a chi ha `privacy.notice.manage` e nessuna sede di lavoro (C07-F60); il rifiuto 403 del servizio per il Health Manager di sede resta la regola.
+
+Ogni rifiuto è auditato come `ACCESS_DENIED` con `permission_code` e `reason_code=OUT_OF_SCOPE`. Le guardie di pagina del frontend (INT-06) nascondono le pagine senza la capability necessaria; restano cosmetiche, il server resta l'unica autorità.

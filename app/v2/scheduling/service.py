@@ -12,10 +12,19 @@ from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
-from app.v2.appointments.models import ResourceOccupancy
+from app.v2.appointments.models import Appointment, ResourceOccupancy
 from app.v2.authorization.service import Principal
 from app.v2.identity.audit import AuditWriter
-from app.v2.identity.errors import ForbiddenError, InvalidStateError, ResourceNotFoundError, SlotAlreadyBookedError
+from app.v2.identity.errors import (
+    AvailabilityRuleConflictsChangedError,
+    AvailabilityRuleOverlapError,
+    ForbiddenError,
+    InvalidStateError,
+    PreconditionFailedError,
+    ReasonNotAllowedError,
+    ResourceNotFoundError,
+    SlotAlreadyBookedError,
+)
 from app.v2.organization.models import (
     HealthcareService,
     Location,
@@ -35,6 +44,7 @@ from app.v2.scheduling.models import (
     ScheduleBlock,
 )
 from app.v2.scheduling.time import valid_local_instants
+from app.v2.shared.scope_denial import SiteScopeDenied, audit_site_scope_denial, deny_outside_perimeter
 from app.v2.shared.clock import Clock
 
 
@@ -59,6 +69,22 @@ def _overlaps(start_a: datetime, end_a: datetime, start_b: datetime, end_b: date
 def _candidate_id(*parts: object) -> str:
     canonical = "\x1f".join(str(part) for part in parts).encode("utf-8")
     return sha256(canonical).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class RuleImpact:
+    kind: str
+    public_id: UUID
+    status: str
+    version: int
+    conflicts: int
+
+
+def credential_is_bookable(row, local_day) -> bool:
+    """The booking rule for a professional credential on a civil day: status VALID, verified (verified_at set) and
+    valid_from <= day <= valid_until (dates, both ends inclusive). compute_slots already loads only VALID verified rows;
+    C07 EXT-C07-05 reuses this single rule for the Health Manager credential indicator (governance/kpis.py)."""
+    return row.status == "VALID" and row.verified_at is not None and row.valid_from <= local_day <= row.valid_until
 
 
 class SchedulingService:
@@ -98,6 +124,7 @@ class SchedulingService:
         timezone_name: str,
         limit: int = 100,
         exclude_appointment_id: int | None = None,
+        exclude_rule: tuple[str, int] | None = None,
     ) -> list[ComputedSlot]:
         organization_id = self._scope(principal)
         if date_to < date_from or (date_to - date_from).days > 180:
@@ -154,6 +181,8 @@ class SchedulingService:
                     AvailabilityTemplate.status == "ACTIVE",
                     AvailabilityTemplate.valid_from <= date_to,
                     AvailabilityTemplate.valid_until >= date_from,
+                    # C07 DEC-C07-05: the conflict preview asks "covered without this rule?" with the same computation.
+                    *((AvailabilityTemplate.id != exclude_rule[1],) if exclude_rule and exclude_rule[0] == "template" else ()),
                 )
             )
         )
@@ -165,6 +194,7 @@ class SchedulingService:
                     or_(AvailabilityException.healthcare_service_id.is_(None), AvailabilityException.healthcare_service_id == service.id),
                     AvailabilityException.status == "ACTIVE",
                     AvailabilityException.local_date.between(date_from, date_to),
+                    *((AvailabilityException.id != exclude_rule[1],) if exclude_rule and exclude_rule[0] == "exception" else ()),
                 )
             )
         )
@@ -416,6 +446,22 @@ class SchedulingService:
                 location_id=location.id,
                 service_id=service.id if service else None,
             )
+            # C07 RV03-05: under the locks above, refuse a template overlapping an ACTIVE one of the same practitioner, site
+            # and weekday (same service, or either for every service). Existing rows are left untouched.
+            overlap = db.scalar(select(AvailabilityTemplate.id).where(
+                AvailabilityTemplate.practitioner_id == practitioner.id,
+                AvailabilityTemplate.location_id == location.id,
+                AvailabilityTemplate.weekday == weekday,
+                AvailabilityTemplate.status == "ACTIVE",
+                AvailabilityTemplate.local_start < local_end,
+                AvailabilityTemplate.local_end > local_start,
+                AvailabilityTemplate.valid_from <= valid_until,
+                AvailabilityTemplate.valid_until >= valid_from,
+                or_(AvailabilityTemplate.healthcare_service_id.is_(None), service is None,
+                    AvailabilityTemplate.healthcare_service_id == (service.id if service else None)),
+            ).limit(1))
+            if overlap is not None:
+                raise AvailabilityRuleOverlapError()
             row = AvailabilityTemplate(
                 practitioner_id=practitioner.id,
                 location_id=location.id,
@@ -506,6 +552,10 @@ class SchedulingService:
         request_id: str | None,
     ) -> ClosureDay:
         organization_id = self._scope(principal)
+        if location_public_id is None and principal.location_id is not None:
+            # C07 (permission-matrix.md:108): a closure without a site is organization-wide; a site-bound principal may
+            # only close its own site. Refused before any lock, audited as ACCESS_DENIED.
+            self._deny_site_scope(db, principal, "ClosureDay", None, request_id)
         now = self.clock.now()
         with db.begin():
             location = self._location_in_scope(db, location_public_id, organization_id, principal) if location_public_id else None
@@ -562,6 +612,13 @@ class SchedulingService:
         organization_id = self._scope(principal)
         if starts_at.tzinfo is None or ends_at.tzinfo is None or starts_at >= ends_at:
             raise InvalidStateError()
+        if practitioner_public_id is None and room_public_id is None:
+            raise InvalidStateError()
+        if principal.location_id is not None and (room_public_id is None or practitioner_public_id is not None):
+            # C07 (permission-matrix.md:108), RV02-01: occupancy and slot computation key a practitioner block on the
+            # practitioner with no site, so any block naming a practitioner applies at every site, even with a room of
+            # the own site. A site-bound principal may only block rooms of its own site.
+            self._deny_site_scope(db, principal, "ScheduleBlock", practitioner_public_id, request_id)
         now = self.clock.now()
         zone = ZoneInfo(timezone_name)
         try:
@@ -612,7 +669,147 @@ class SchedulingService:
                 raise SlotAlreadyBookedError() from exc
             raise
 
-    def _audit(self, db, principal, event_code, target_type, target_public_id, request_id) -> None:
+    # ------------------------------------------------------------------ C07 DEC-C07-05: rule deactivation with preview
+    RULE_MODELS = {"template": AvailabilityTemplate, "exception": AvailabilityException, "closure": ClosureDay, "block": ScheduleBlock}
+    RULE_TARGET = {"template": "INACTIVE", "exception": "INACTIVE", "closure": "REVOKED", "block": "CANCELLED"}
+    RULE_EVENT = {"template": ("AVAILABILITY_TEMPLATE_DEACTIVATED", "AvailabilityTemplate"),
+                  "exception": ("AVAILABILITY_EXCEPTION_DEACTIVATED", "AvailabilityException"),
+                  "closure": ("CLOSURE_DAY_REVOKED", "ClosureDay"), "block": ("SCHEDULE_BLOCK_CANCELLED", "ScheduleBlock")}
+    DEACTIVATION_REASONS = frozenset({"SCHEDULE_CHANGED", "RESOURCE_UNAVAILABLE", "CREATED_IN_ERROR", "ADMINISTRATIVE_CORRECTION"})
+
+    def _rule_row(self, db, kind, public_id, organization_id):
+        model = self.RULE_MODELS[kind]
+        if kind in ("template", "exception"):
+            statement = select(model).join(Location, Location.id == model.location_id).where(Location.organization_id == organization_id)
+        else:
+            statement = select(model).where(model.organization_id == organization_id)
+        return db.scalar(statement.where(model.public_id == public_id))
+
+    @staticmethod
+    def _rule_site(db, kind, row) -> tuple[int | None, bool]:
+        """(site id, organization-level?) of a rule: a closure without site and a block naming a practitioner act beyond
+        a single site (occupancy keys a practitioner block on the practitioner, RV02-01)."""
+        if kind in ("template", "exception"):
+            return row.location_id, False
+        if kind == "closure":
+            return row.location_id, row.location_id is None
+        room_site = db.scalar(select(Room.location_id).where(Room.id == row.room_id)) if row.room_id else None
+        return room_site, row.practitioner_id is not None
+
+    def _visible_rule(self, db, principal, kind, public_id, request_id):
+        """The rule, after the site perimeter: organization-level rules are refused to a site-bound principal (403 with
+        ACCESS_DENIED, own transaction, before any business transaction); a rule of another site is 404."""
+        organization_id = self._scope(principal)
+        with db.begin():
+            row = self._rule_row(db, kind, public_id, organization_id)
+            if row is None:
+                raise ResourceNotFoundError()
+            row_id = row.id
+            site_id, organization_level = self._rule_site(db, kind, row)
+        if principal.location_id is not None:
+            if organization_level:
+                deny_outside_perimeter(self.audit, db, principal, permission_code="organization.manage",
+                                       target_type=self.RULE_EVENT[kind][1], target_public_id=public_id, request_id=request_id)
+            if site_id != principal.location_id:
+                raise ResourceNotFoundError()
+        return row_id
+
+    def _covered(self, db, principal, appointment, public_ids, timezone_name, exclude_rule) -> bool:
+        service_id, location_id, practitioner_id = public_ids
+        local_day = appointment.starts_at.astimezone(ZoneInfo(timezone_name)).date()
+        try:
+            slots = self.compute_slots(db, principal, service_public_id=service_id, location_public_id=location_id,
+                                       date_from=local_day, date_to=local_day, practitioner_public_id=practitioner_id,
+                                       timezone_name=timezone_name, limit=10000, exclude_appointment_id=appointment.id,
+                                       exclude_rule=exclude_rule)
+        except (InvalidStateError, ResourceNotFoundError):
+            return False
+        return any(slot.starts_at == appointment.starts_at for slot in slots)
+
+    def _rule_conflicts(self, db, principal, kind, row, timezone_name) -> int:
+        """Future appointments holding occupancy (BOOKED, CHECKED_IN) that the booking path's own slot computation covers
+        with the rule and would not cover without it. Closures, blocks and REMOVE exceptions only reopen time: 0."""
+        if kind in ("closure", "block") or (kind == "exception" and row.kind != "ADD"):
+            return 0
+        now = self.clock.now()
+        zone = ZoneInfo(timezone_name)
+        rows = db.execute(
+            select(Appointment, HealthcareService.public_id, Location.public_id, Practitioner.public_id)
+            .join(HealthcareService, HealthcareService.id == Appointment.healthcare_service_id)
+            .join(Location, Location.id == Appointment.location_id)
+            .join(Practitioner, Practitioner.id == Appointment.practitioner_id)
+            .where(Appointment.practitioner_id == row.practitioner_id, Appointment.location_id == row.location_id,
+                   Appointment.status.in_(("BOOKED", "CHECKED_IN")), Appointment.starts_at > now,
+                   *((Appointment.healthcare_service_id == row.healthcare_service_id,) if row.healthcare_service_id else ()))
+        ).all()
+        count = 0
+        for appointment, service_id, location_id, practitioner_id in rows:
+            local_day = appointment.starts_at.astimezone(zone).date()
+            if kind == "template" and (local_day.weekday() != row.weekday or not row.valid_from <= local_day <= row.valid_until):
+                continue
+            if kind == "exception" and local_day != row.local_date:
+                continue
+            ids = (service_id, location_id, practitioner_id)
+            if self._covered(db, principal, appointment, ids, timezone_name, None) and not self._covered(db, principal, appointment, ids, timezone_name, (kind, row.id)):
+                count += 1
+        return count
+
+    def _rule_lock_keys(self, db, kind, row, organization_id, timezone_name):
+        keys = {("organization", organization_id, "global")}
+        site_id, _ = self._rule_site(db, kind, row)
+        if site_id is not None:
+            keys.add(("location", site_id, "global"))
+        if getattr(row, "practitioner_id", None):
+            keys.add(("practitioner", row.practitioner_id, "global"))
+        if kind == "block":
+            zone = ZoneInfo(timezone_name)
+            if row.practitioner_id:
+                keys |= self.locks.interval_keys("practitioner", row.practitioner_id, row.starts_at, row.ends_at, zone)
+            if row.room_id:
+                keys |= self.locks.interval_keys("room", row.room_id, row.starts_at, row.ends_at, zone)
+        return keys
+
+    def rule_impact(self, db, principal, *, kind, public_id, timezone_name, request_id=None) -> "RuleImpact":
+        row_id = self._visible_rule(db, principal, kind, public_id, request_id)
+        with db.begin():
+            row = db.get(self.RULE_MODELS[kind], row_id)
+            conflicts = self._rule_conflicts(db, principal, kind, row, timezone_name) if row.status == "ACTIVE" else 0
+            return RuleImpact(kind, row.public_id, row.status, row.version, conflicts)
+
+    def deactivate_rule(self, db, principal, *, kind, public_id, expected_version, expected_conflicts, reason_code,
+                        timezone_name, request_id) -> "RuleImpact":
+        if reason_code not in self.DEACTIVATION_REASONS:
+            raise ReasonNotAllowedError()                       # backstop: the API already answers 422
+        row_id = self._visible_rule(db, principal, kind, public_id, request_id)
+        model = self.RULE_MODELS[kind]
+        with db.begin():
+            unlocked = db.get(model, row_id)
+            # The same exclusive scheduling locks the rule writers take; booking takes them shared, so a booking either
+            # waits for this deactivation or is seen by the recount below.
+            self.locks.acquire(db, self._rule_lock_keys(db, kind, unlocked, principal.organization_id, timezone_name))
+            row = db.scalar(select(model).where(model.id == row_id).with_for_update())
+            if row.version != expected_version:
+                raise PreconditionFailedError()
+            if row.status != "ACTIVE":
+                raise InvalidStateError()
+            conflicts = self._rule_conflicts(db, principal, kind, row, timezone_name)
+            if conflicts != expected_conflicts:
+                raise AvailabilityRuleConflictsChangedError()
+            row.status = self.RULE_TARGET[kind]
+            row.version += 1
+            row.updated_at = self.clock.now()
+            db.flush()
+            event_code, target_type = self.RULE_EVENT[kind]
+            self._audit(db, principal, event_code, target_type, row.public_id, request_id,
+                        metadata={"reason_code": reason_code})
+            return RuleImpact(kind, row.public_id, row.status, row.version, conflicts)
+
+    def _deny_site_scope(self, db, principal, target_type, target_public_id, request_id) -> None:
+        audit_site_scope_denial(self.audit, db, principal, permission_code="organization.manage", target_type=target_type,
+                                target_public_id=target_public_id, request_id=request_id)
+        raise SiteScopeDenied()
+
+    def _audit(self, db, principal, event_code, target_type, target_public_id, request_id, metadata=None) -> None:
         self.audit.append(
             db,
             event_code=event_code,
@@ -623,6 +820,7 @@ class SchedulingService:
             target_type=target_type,
             target_public_id=target_public_id,
             request_id=request_id,
+            metadata=metadata,
         )
 
     @staticmethod
@@ -701,7 +899,7 @@ class SchedulingService:
         local_day = starts_at.astimezone(zone).date()
         has_credential = any(
             row.practitioner_id == practitioner_id
-            and row.valid_from <= local_day <= row.valid_until
+            and credential_is_bookable(row, local_day)
             for row in credentials
         )
         return has_role and has_credential

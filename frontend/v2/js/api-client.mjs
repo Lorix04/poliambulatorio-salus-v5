@@ -240,8 +240,20 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     createClosureDay: (body) => request("/api/v2/admin/closure-days", { method: "POST", authenticated: true, body }),
     createScheduleBlock: (body) => request("/api/v2/admin/schedule-blocks", { method: "POST", authenticated: true, body }),
     listAvailabilityRules: (filters) => request(`/api/v2/governance/availability-rules?${query(filters)}`, { unwrap: false }),
+    // C07 DEC-C07-05: conflict preview (counts only, ETag) and deactivation confirmed against the previewed count.
+    availabilityRuleImpact: (kind, id) => request(`/api/v2/governance/availability-rules/${kind}/${id}/impact`, { unwrap: false }),
+    deactivateAvailabilityRule: (kind, id, etag, body) => request(`/api/v2/governance/availability-rules/${kind}/${id}/deactivate`, { method: "POST", authenticated: true, unwrap: false, extraHeaders: { "If-Match": etag }, body }),
+    // C07 DEC-C07-06: counts-only preview, then the lifecycle transition with the ETag of the preview.
+    lifecycleImpact: (resource, id) => request(`/api/v2/admin/lifecycle/${resource}/${id}/impact`, { unwrap: false }),
+    changeLifecycle: (resource, id, action, etag, body) => request(`/api/v2/admin/lifecycle/${resource}/${id}/${action}`, { method: "POST", authenticated: true, unwrap: false, extraHeaders: { "If-Match": etag }, body }),
     governancePrivacyNotices: (page = 1) => request(`/api/v2/governance/privacy-notices?page=${page}`, { unwrap: false }),
     governanceCareRelationships: (page = 1) => request(`/api/v2/governance/care-relationships?page=${page}`, { unwrap: false }),
+    // C07 DEC-C07-17: server-side aggregates (counts only).
+    governanceAppointmentCounts: (localDate, locationId) => request(`/api/v2/governance/appointment-counts?${query({ local_date: localDate, location_public_id: locationId || undefined })}`),
+    // C07 final EXT-C07-05: credential categories and structure totals as server-side counts (no practitioner list is paged).
+    governanceCredentialCounts: () => request("/api/v2/governance/credential-counts"),
+    governanceStructureCounts: () => request("/api/v2/governance/structure-counts"),
+    governanceCareRelationshipCounts: (locationId) => request(`/api/v2/governance/care-relationship-counts${locationId ? `?${query({ location_public_id: locationId })}` : ""}`),
     createCareRelationship: (body) => request("/api/v2/care-relationships/longitudinal", {
       method: "POST", authenticated: true, body,
     }),
@@ -250,7 +262,8 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
       extraHeaders: { "If-Match": `"care-relationship:${id}:${version}"` },
     }),
     createPrivacyNotice: (body) => request("/api/v2/privacy/notices", { method: "POST", authenticated: true, body, unwrap: false }),
-    publishPrivacyNotice: (id, etag) => request(`/api/v2/privacy/notices/${id}/publish`, { method: "POST", authenticated: true, unwrap: false, extraHeaders: { "If-Match": etag } }),
+    // C07 DEC-C07-16: the publication names the notice the operator saw in force when confirming (null = none).
+    publishPrivacyNotice: (id, etag, expectedCurrentId) => request(`/api/v2/privacy/notices/${id}/publish`, { method: "POST", authenticated: true, unwrap: false, extraHeaders: { "If-Match": etag }, body: { expected_current_public_id: expectedCurrentId ?? null } }),
     listAdminUsers: (values = {}) => request(`/api/v2/admin/users?${query(values)}`, { unwrap: false }),
     getAdminUser: (id) => request(`/api/v2/admin/users/${id}`, { unwrap: false }),
     listAdminUserSessions: (id, page = 1, pageSize = 25) => request(`/api/v2/admin/users/${id}/sessions?page=${page}&page_size=${pageSize}`, { unwrap: false }),

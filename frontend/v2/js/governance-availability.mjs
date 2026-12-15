@@ -264,7 +264,7 @@ export function governanceAvailability({ api, session, signal, setLeaveGuard }) 
     main.append(serviceError({ status: 403 }));
     return main;
   }
-  const inventory = createAvailabilityRuleList({ api, signal });
+  const inventory = createAvailabilityRuleList({ api, signal, canManage: true });   // organization.manage checked above
   const inventoryHeading = inventory.root.querySelector("h2");
   main.querySelector(".page-header .cluster").append(h("a", {
     className: "button button--secondary", href: `#${inventoryHeading.id}`, text: "Vai alle regole configurate",
@@ -313,7 +313,7 @@ export function governanceAvailability({ api, session, signal, setLeaveGuard }) 
         h("div", { className: "gov-availability-form" }, field("Operazione", choice), activeForm));
       const info = h("aside", { className: "card gov-card gov-availability-info" },
         h("h2", { text: "Effetto sulle prenotazioni" }),
-        h("p", { text: "Le modifiche alle disponibilità non annullano automaticamente gli appuntamenti già confermati." }),
+        h("p", { text: "Le modifiche alle disponibilità non annullano automaticamente gli appuntamenti già confermati. Prima di disattivare una regola viene mostrato quanti appuntamenti futuri resterebbero senza copertura." }),
         h("p", { text: "Una chiusura riguarda l’intera sede per la giornata. Un blocco impedisce l’uso della stanza nell’intervallo e viene rifiutato se entra in conflitto con un’occupazione esistente." }));
       body.replaceChildren(h("div", { className: "gov-availability-form" }, state.receipt, editor), info);
     } catch (error) {

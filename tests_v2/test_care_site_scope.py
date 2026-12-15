@@ -17,8 +17,18 @@ from tests_v2.test_encounters import phase9_services
 def grant(factory, fixture, service, manager, **extra):
     with factory() as db:
         return service.create_longitudinal(db, manager, patient_public_id=fixture.patient_public_id,
-            practitioner_public_id=fixture.practitioner_public_id, valid_from=NOW,
+            practitioner_public_id=fixture.practitioner_public_id, activation='NOW', valid_from=None,
             valid_until=NOW+timedelta(days=30),reason_code='CONTINUITY_OF_CARE',**extra)
+
+
+def link_doctor(factory, fixture, location):
+    """C07 DEC-C07-03 (setup only): a new manual grant requires the recipient practitioner to hold a current DOCTOR
+    assignment; link the fixture practitioner to the fixture DOCTOR user with the given site (None = organization-wide)."""
+    with factory.begin() as db:
+        practitioner=db.get(Practitioner,fixture.practitioner_id)
+        db.get(StaffMember,practitioner.staff_member_id).user_id=fixture.principal.user_id
+        assignment=db.get(UserRole,fixture.principal.active_user_role_id)
+        assignment.organization_id=fixture.organization_id;assignment.location_id=location
 
 
 def manager_for(fixture, location=None):
@@ -28,6 +38,7 @@ def manager_for(fixture, location=None):
 
 def test_manual_continuity_snapshots_creator_site_and_denies_another_site(identity_database):
     f=build_scheduling_fixture(identity_database,role='DOCTOR');_,service,_=phase9_services()
+    link_doctor(identity_database,f,f.location_id)
     row=grant(identity_database,f,service,manager_for(f,f.location_id))
     assert (row.scope_level,row.location_id)==('LOCATION',f.location_id)
     with identity_database() as db:
@@ -84,6 +95,7 @@ def test_implicit_scope_cannot_create_a_grant_at_an_inactive_site(identity_datab
 
 def test_unbounded_creator_and_target_must_select_a_site_instead_of_implicit_global_grant(identity_database):
     f=build_scheduling_fixture(identity_database,role='DOCTOR');_,service,_=phase9_services()
+    link_doctor(identity_database,f,None)
     with pytest.raises(CareLocationRequiredError):
         grant(identity_database,f,service,manager_for(f))
     row=grant(identity_database,f,service,manager_for(f),location_public_id=f.location_public_id)

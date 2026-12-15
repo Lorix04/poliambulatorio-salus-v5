@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from uuid import uuid4
 
 import pytest
@@ -51,10 +53,16 @@ def published_notice(factory, fixture, manager):
         notice = privacy.create_notice(
             db, manager, version_code="2026.1", title="Informativa privacy", body="Testo informativo"
         )
+    # C07 DEC-C07-01/16 (setup only): an organization notice is published by an organization-wide Health Manager that
+    # names the notice it saw in force (here: the one currently published, if any).
+    with factory() as db:
+        current = privacy.current_notice(db, manager)
+        current_id = current.public_id if current is not None else None
     with factory() as db:
         return privacy.publish_notice(
-            db, manager, public_id=notice.public_id,
+            db, replace(manager, location_id=None), public_id=notice.public_id,
             if_match=strong_etag("privacy-notice", notice.public_id, notice.version),
+            expected_current_public_id=current_id,
         )
 
 
@@ -94,8 +102,9 @@ def test_publishing_a_new_notice_retires_the_previous_without_changing_its_conte
         )
     with identity_database() as db:
         privacy.publish_notice(
-            db, manager, public_id=second.public_id,
+            db, replace(manager, location_id=None), public_id=second.public_id,     # C07 DEC-C07-01/16 (setup only)
             if_match=strong_etag("privacy-notice", second.public_id, second.version),
+            expected_current_public_id=first.public_id,
         )
     with identity_database() as db:
         first_db = db.get(PrivacyNoticeVersion, first.id)

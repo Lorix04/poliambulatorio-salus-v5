@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import date, timedelta
+from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import func, select
@@ -11,7 +13,9 @@ from sqlalchemy.orm import Session as DbSession
 from app.v2.authorization.service import Principal
 from app.v2.clinical.models import CareRelationship
 from app.v2.clinical.care_relationships import relationship_scope
-from app.v2.identity.api import _db, authenticated_session
+from app.v2.governance.kpis import credential_counts, structure_counts
+from app.v2.identity.api import _db, authenticated_mutation, authenticated_session
+from app.v2.identity.errors import ResourceNotFoundError
 from app.v2.identity.models import Role
 from app.v2.identity.service import AuthenticatedSession, STAFF_ROLE_CODES
 from app.v2.organization.models import (
@@ -29,7 +33,9 @@ from app.v2.organization.models import (
 )
 from app.v2.privacy.models import PrivacyNoticeVersion
 from app.v2.scheduling.read import AvailabilityRulePage, AvailabilityRuleQuery, read_availability_rules
+from app.v2.shared.http import require_if_match, strong_etag
 from app.v2.shared.pagination import page_response
+from pydantic import BaseModel, ConfigDict, Field
 
 
 router = APIRouter(prefix="/api/v2", tags=["Governance V2"])
@@ -39,6 +45,48 @@ def _require(request: Request, db: DbSession, authenticated: AuthenticatedSessio
     return request.app.state.authorization_service.require(
         db, authenticated, permission, request_id=request.headers.get("X-Request-ID")
     )
+
+
+RuleKind = Literal["template", "exception", "closure", "block"]
+DeactivationReason = Literal["SCHEDULE_CHANGED", "RESOURCE_UNAVAILABLE", "CREATED_IN_ERROR", "ADMINISTRATIVE_CORRECTION"]
+
+
+class RuleDeactivationInput(BaseModel):
+    """C07 DEC-C07-05: closed reason (no free text) and the conflict count the operator saw in the preview."""
+    model_config = ConfigDict(extra="forbid")
+    reason_code: DeactivationReason
+    expected_conflicts: int = Field(ge=0)
+
+
+def _rule_body(response: Response, result) -> dict[str, object]:
+    response.headers["ETag"] = strong_etag(f"availability-{result.kind}", result.public_id, result.version)
+    response.headers["Cache-Control"] = "no-store"
+    return {"data": {"kind": result.kind, "public_id": str(result.public_id), "status": result.status,
+                     "version": result.version, "conflicts": result.conflicts}}
+
+
+@router.get("/governance/availability-rules/{kind}/{public_id}/impact")
+def availability_rule_impact(kind: RuleKind, public_id: UUID, request: Request, response: Response, db: DbSession = Depends(_db),
+                             authenticated: AuthenticatedSession = Depends(authenticated_session)) -> dict[str, object]:
+    """C07 DEC-C07-05: future appointments that would be left uncovered (counts only), with the ETag to confirm with."""
+    principal = _require(request, db, authenticated, "organization.manage")
+    result = request.app.state.scheduling_service.rule_impact(
+        db, principal, kind=kind, public_id=public_id, timezone_name=request.app.state.settings.organization_timezone,
+        request_id=request.headers.get("X-Request-ID"))
+    return _rule_body(response, result)
+
+
+@router.post("/governance/availability-rules/{kind}/{public_id}/deactivate")
+def deactivate_availability_rule(kind: RuleKind, public_id: UUID, payload: RuleDeactivationInput, request: Request, response: Response,
+                                 db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)) -> dict[str, object]:
+    """C07 DEC-C07-05: deactivate after the preview; the count is re-checked under the scheduling locks. Nothing is cancelled."""
+    principal = _require(request, db, authenticated, "organization.manage")
+    result = request.app.state.scheduling_service.deactivate_rule(
+        db, principal, kind=kind, public_id=public_id,
+        expected_version=require_if_match(request.headers.get("If-Match"), f"availability-{kind}", public_id),
+        expected_conflicts=payload.expected_conflicts, reason_code=payload.reason_code,
+        timezone_name=request.app.state.settings.organization_timezone, request_id=request.headers.get("X-Request-ID"))
+    return _rule_body(response, result)
 
 
 def _paged(request: Request, db: DbSession, statement, mapper, page: int, page_size: int, order_by):
@@ -132,6 +180,71 @@ def care_relationships_projection(request: Request, page: int = Query(1, ge=1), 
     principal = _require(request, db, authenticated, "care_relationship.manage")
     statement = select(CareRelationship, Patient, Practitioner, StaffMember, Location).outerjoin(Location, Location.id == CareRelationship.location_id).join(Patient, Patient.id == CareRelationship.patient_id).join(Practitioner, Practitioner.id == CareRelationship.practitioner_id).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(relationship_scope(principal.organization_id, principal.location_id))
     return _paged(request, db, statement, lambda result: {"public_id": str(result[0].public_id), "patient": {"public_id": str(result[1].public_id), "display_name": f"{result[1].first_name} {result[1].last_name}", "date_of_birth": result[1].date_of_birth.isoformat()}, "practitioner": {"public_id": str(result[2].public_id), "display_name": f"{result[3].first_name} {result[3].last_name}"}, "scope": result[0].scope, "scope_level": result[0].scope_level, "location_public_id": str(result[4].public_id) if result[4] else None, "source": result[0].source, "status": result[0].status, "valid_from": result[0].valid_from.isoformat(), "valid_until": result[0].valid_until.isoformat() if result[0].valid_until else None, "version": result[0].version}, page, page_size, (CareRelationship.created_at.desc(), CareRelationship.public_id))
+
+
+def _narrowing_site(db: DbSession, principal: Principal, location_public_id: UUID | None) -> int | None:
+    """C07 DEC-C07-10: optional site filter that can only narrow the principal's perimeter.
+
+    A site of another organization, an unknown site, or (for a site-bound principal) any site other than its own is
+    404, so the filter never widens the scope nor reveals which sites exist elsewhere.
+    """
+    if location_public_id is None:
+        return None
+    location_id = db.scalar(select(Location.id).where(Location.public_id == location_public_id,
+                                                      Location.organization_id == principal.organization_id))
+    if location_id is None or principal.organization_id is None or (
+            principal.location_id is not None and location_id != principal.location_id):
+        raise ResourceNotFoundError()
+    return location_id
+
+
+@router.get("/governance/appointment-counts")
+def appointment_counts(request: Request, local_date: date = Query(...), location_public_id: UUID | None = Query(default=None),
+                       db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    """C07 DEC-C07-17: per-status totals for one local day (counts only), same scope as GET /appointments."""
+    principal = _require(request, db, authenticated, "appointment.manage")
+    counts = request.app.state.appointment_service.status_counts(
+        db, principal, local_date=local_date, timezone_name=request.app.state.settings.organization_timezone,
+        location_id=_narrowing_site(db, principal, location_public_id))
+    return {"data": {"local_date": local_date.isoformat(), "counts": counts, "total": sum(counts.values())}}
+
+
+LONGITUDINAL_EXPIRY_HORIZON_DAYS = 30  # INT-04: administrative horizon, no automatic authorization consequence
+
+
+@router.get("/governance/care-relationship-counts")
+def care_relationship_counts(request: Request, location_public_id: UUID | None = Query(default=None), db: DbSession = Depends(_db),
+                             authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    """C07 DEC-C07-17: ACTIVE LONGITUDINAL relationships ending within the horizon (server clock), relationship site scope."""
+    principal = _require(request, db, authenticated, "care_relationship.manage")
+    site = _narrowing_site(db, principal, location_public_id)
+    now = request.app.state.clock.now()
+    total = db.scalar(select(func.count()).select_from(CareRelationship).where(
+        relationship_scope(principal.organization_id, site if site is not None else principal.location_id),
+        CareRelationship.scope == "LONGITUDINAL", CareRelationship.status == "ACTIVE",
+        # C07 final closure EXT-C07-08: only relationships already in force (start inclusive); a relationship that has not
+        # started yet is not "expiring". Indicator only: authorizations are unchanged.
+        CareRelationship.valid_from <= now,
+        CareRelationship.valid_until > now,
+        CareRelationship.valid_until <= now + timedelta(days=LONGITUDINAL_EXPIRY_HORIZON_DAYS))) or 0
+    return {"data": {"horizon_days": LONGITUDINAL_EXPIRY_HORIZON_DAYS, "longitudinal_expiring": int(total)}}
+
+
+@router.get("/governance/credential-counts")
+def credential_counts_projection(request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    """C07 final closure EXT-C07-05: the overview's five credential categories as counts (permission and scope of GET
+    /governance/practitioners); no names, codes, registration or credential numbers."""
+    principal = _require(request, db, authenticated, "staff.read")
+    return {"data": credential_counts(db, principal, now=request.app.state.clock.now(),
+                                      timezone_name=request.app.state.settings.organization_timezone)}
+
+
+@router.get("/governance/structure-counts")
+def structure_counts_projection(request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    """C07 final closure EXT-C07-05: totals of the structure indicator, one key per list the principal may already read
+    (organization.read: locations and rooms; catalog.manage: services; staff.read: practitioners), same scope as the lists."""
+    principal = _require(request, db, authenticated, "organization.read")
+    return {"data": structure_counts(db, principal)}
 
 
 @router.get("/admin/provisioning-options")

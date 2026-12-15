@@ -19,6 +19,7 @@ from app.v2.organization.models import Patient
 from app.v2.organization.service import OrganizationService
 from app.v2.shared.http import require_if_match, strong_etag
 from app.v2.shared.pagination import PageParams, page_response
+from app.v2.shared.scope_denial import deny_outside_perimeter
 
 
 router = APIRouter(prefix="/api/v2", tags=["Organization V2"])
@@ -77,6 +78,10 @@ class PatientUpdate(BaseModel):
     email: str | None = Field(default=None, max_length=320)
     phone: str | None = Field(default=None, max_length=64)
     address: str | None = Field(default=None, max_length=320)
+
+
+# C07 DEC-C07-02: roles a Health Manager (staff.manage without identity.user.manage) may invite.
+HEALTH_MANAGER_INVITABLE_ROLES = frozenset({"RECEPTION", "DOCTOR", "NURSE"})
 
 
 class StaffAccountInput(BaseModel):
@@ -371,6 +376,10 @@ def provision_staff_account(payload: StaffAccountInput, request: Request, db: Db
         frozenset({"identity.user.manage", "staff.manage"}),
         request_id=_request_id(request),
     )
+    if not principal.has("identity.user.manage") and payload.role_code not in HEALTH_MANAGER_INVITABLE_ROLES:
+        # C07 DEC-C07-02: HEALTH_MANAGER and AUDITOR invitations stay on the SysAdmin path (identity.user.manage).
+        deny_outside_perimeter(request.app.state.organization_service.audit, db, principal, permission_code="identity.user.manage",
+                               target_type="User", target_public_id=None, request_id=_request_id(request))
     organization_id, location_id = _service(request).resolve_account_scope(
         db,
         principal,

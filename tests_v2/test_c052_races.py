@@ -173,7 +173,7 @@ def test_an_independent_revocation_does_not_deadlock_the_assessment(identity_dat
 
     def revoke():
         with identity_database() as db:
-            return relationships.revoke_longitudinal(db, manager, public_id=public_id, expected_version=version, reason_code="RACE")
+            return relationships.revoke_longitudinal(db, manager, public_id=public_id, expected_version=version, reason_code="ADMINISTRATIVE_CORRECTION")  # C07 final: closed list
     with ThreadPoolExecutor(max_workers=2) as pool:
         revocation = pool.submit(revoke)
         assert paused.wait(10)

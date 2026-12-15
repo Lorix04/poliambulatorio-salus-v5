@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.authorization.service import Principal
-from app.v2.identity.api import _db, authenticated_mutation
+from app.v2.identity.api import _db, authenticated_mutation, authenticated_session
 from app.v2.identity.service import AuthenticatedSession
 from app.v2.shared.http import require_if_match, strong_etag
 
@@ -50,6 +50,27 @@ def _etag_kind(resource_type: str) -> str:
         "staff": "staff",
         "practitioners": "practitioner",
     }[resource_type]
+
+
+@router.get("/{resource_type}/{public_id}/impact")
+def lifecycle_impact(
+    resource_type: Literal["practitioners", "staff"],
+    public_id: UUID,
+    request: Request,
+    response: Response,
+    db: DbSession = Depends(_db),
+    authenticated: AuthenticatedSession = Depends(authenticated_session),
+) -> dict[str, object]:
+    """C07 DEC-C07-06: counts-only preview before inactivating a practitioner or a staff member; nothing is changed."""
+    request_id = request.headers.get("X-Request-ID")
+    principal: Principal = request.app.state.authorization_service.require(
+        db, authenticated, _permission(resource_type), request_id=request_id)
+    result = request.app.state.lifecycle_service.impact(
+        db, principal, resource_type=resource_type, public_id=public_id, request_id=request_id)
+    response.headers["ETag"] = strong_etag(_etag_kind(resource_type), result.public_id, result.version)
+    response.headers["Cache-Control"] = "no-store"
+    return {"data": {"resource_type": result.resource_type, "public_id": str(result.public_id), "status": result.status,
+                     "version": result.version, "counts": dict(result.counts)}}
 
 
 @router.post("/{resource_type}/{public_id}/{action}")

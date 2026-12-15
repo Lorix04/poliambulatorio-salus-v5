@@ -99,6 +99,15 @@ RECTIFICATION_REASONS = frozenset({
 })
 
 
+def _lock_responsible_staff(db, practitioner_id) -> None:
+    """C07 F42: the StaffMember of the responsible practitioner FOR SHARE, taken right after the practitioner row (lock order
+    of a Nurse write: encounter, relationships, practitioner, staff member). A staff deactivation (lifecycle: advisory keys,
+    then the staff row FOR UPDATE, never an encounter or a practitioner row) either waits for the write or is seen by the
+    fresh re-check that follows. Locks only the staff_members row; nothing is changed on it."""
+    db.execute(select(StaffMember.id).where(StaffMember.id == select(Practitioner.staff_member_id).where(
+        Practitioner.id == practitioner_id).scalar_subquery()).with_for_update(read=True)).all()
+
+
 class EncounterService:
     def __init__(self, clock: Clock, audit: AuditWriter, appointments: AppointmentService, relationships: CareRelationshipService) -> None:
         self.clock = clock; self.audit = audit; self.appointments = appointments; self.relationships = relationships
@@ -244,6 +253,7 @@ class EncounterService:
                 db.execute(select(CareRelationship.id).where(CareRelationship.encounter_id == row.id, CareRelationship.status == "ACTIVE")
                            .order_by(CareRelationship.id).with_for_update(read=True)).all()
                 db.execute(select(Practitioner.id).where(Practitioner.id == row.responsible_practitioner_id).with_for_update(read=True)).all()
+                _lock_responsible_staff(db, row.responsible_practitioner_id)
                 if db.scalar(select(Encounter.id).where(Encounter.id == row.id, self.nurse_relationship_valid(principal))) is None: raise ResourceNotFoundError()
                 # C06.1 review C061-SEC-01: the visibility of the locked row was evaluated on the snapshot taken before the lock
                 # wait, and end_participation locks the encounter without updating it; the full visibility (own ACTIVE
@@ -435,6 +445,10 @@ class EncounterService:
             # C06 PD-02a (reviews R01 C06-SEC-01, R02-F6): valid only while the responsible practitioner is ACTIVE, as for
             # the Doctor (effective_capabilities). Narrows access only; deactivation does not revoke relationships.
             exists(select(Practitioner.id).where(Practitioner.id == CareRelationship.practitioner_id, Practitioner.status == "ACTIVE")),
+            # C07 F42 (user approval 2026-12-14): and while the practitioner's StaffMember is ACTIVE (the relationship with
+            # the organization, distinct from the professional state above). Narrows access only; nothing is revoked.
+            exists(select(StaffMember.id).join(Practitioner, Practitioner.staff_member_id == StaffMember.id).where(
+                Practitioner.id == CareRelationship.practitioner_id, StaffMember.status == "ACTIVE")),
         ))
 
     def _locked_visible(self, db, principal, public_id):
@@ -924,6 +938,7 @@ class ClinicalRecordService:
             # so a concurrent deactivation (an UPDATE of practitioners.status) either waits for this write or is seen by the
             # fresh re-check below. Narrows access only; nothing is changed on the practitioner.
             db.execute(select(Practitioner.id).where(Practitioner.id == encounter.responsible_practitioner_id).with_for_update(read=True)).all()
+            _lock_responsible_staff(db, encounter.responsible_practitioner_id)
             if db.scalar(select(Encounter.id).where(Encounter.id == encounter.id, self.encounters.nurse_relationship_valid(principal))) is None:
                 raise out_of_scope()
         return encounter, staff

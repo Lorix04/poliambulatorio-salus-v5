@@ -28,6 +28,7 @@ from app.v2.organization.models import (
 from app.v2.patients.models import PatientAccountLink
 from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.shared.clock import Clock
+from app.v2.shared.scope_denial import SiteScopeDenied, audit_site_scope_denial, deny_outside_perimeter, require_site_scope
 
 UNSET = object()  # sentinel: field not supplied in a partial update (BE-02)
 
@@ -363,6 +364,10 @@ class OrganizationService:
         return row
 
     def create_location(self, db: DbSession, principal: Principal, *, organization_public_id: UUID, code: str, name: str, address: str | None, request_id: str | None) -> Location:
+        if principal.location_id is not None:
+            # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
+            deny_outside_perimeter(self.audit, db, principal, permission_code="organization.manage", target_type="Location",
+                                   target_public_id=organization_public_id, request_id=request_id)
         now = self.clock.now()
         with db.begin():
             organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id, Organization.status == "ACTIVE"))
@@ -383,6 +388,10 @@ class OrganizationService:
         return row
 
     def create_specialty(self, db: DbSession, principal: Principal, *, code: str, name: str, description: str | None, request_id: str | None) -> Specialty:
+        # C07 DEC-C07-01: specialties are a global catalogue (no organization); no existing grant authorizes a Health
+        # Manager, organization-wide included, to change it. Unavailable until a contract exists (C08 backlog).
+        deny_outside_perimeter(self.audit, db, principal, permission_code="catalog.manage", target_type="Specialty",
+                               target_public_id=None, request_id=request_id)
         now = self.clock.now()
         with db.begin():
             row = Specialty(code=code.strip().upper(), normalized_name=name.strip().casefold(), name=name.strip(), description=description, status="ACTIVE", created_at=now, updated_at=now)
@@ -390,6 +399,10 @@ class OrganizationService:
         return row
 
     def create_service(self, db: DbSession, principal: Principal, *, organization_public_id: UUID, specialty_public_id: UUID, code: str, name: str, duration_minutes: int, buffer_before_minutes: int, buffer_after_minutes: int, required_room_type: str | None, price_amount: Decimal | None, request_id: str | None) -> HealthcareService:
+        if principal.location_id is not None:
+            # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
+            deny_outside_perimeter(self.audit, db, principal, permission_code="catalog.manage", target_type="HealthcareService",
+                                   target_public_id=organization_public_id, request_id=request_id)
         now = self.clock.now()
         with db.begin():
             organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id, Organization.status == "ACTIVE"))
@@ -549,6 +562,10 @@ class OrganizationService:
         return row
 
     def create_practitioner(self, db: DbSession, principal: Principal, *, staff_public_id: UUID, registration_scheme: str, registration_number: str, request_id: str | None) -> Practitioner:
+        if principal.location_id is not None:
+            # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
+            deny_outside_perimeter(self.audit, db, principal, permission_code="staff.manage", target_type="Practitioner",
+                                   target_public_id=staff_public_id, request_id=request_id)
         now = self.clock.now()
         with db.begin():
             staff = db.scalar(select(StaffMember).where(StaffMember.public_id == staff_public_id, StaffMember.status == "ACTIVE"))
@@ -567,6 +584,17 @@ class OrganizationService:
         if valid_from and valid_until and valid_from >= valid_until:
             raise InvalidStateError()
         now = self.clock.now()
+        try:
+            return self._create_practitioner_role(db, principal, practitioner_public_id=practitioner_public_id, code=code,
+                                                  specialty_public_id=specialty_public_id, location_public_id=location_public_id,
+                                                  valid_from=valid_from, valid_until=valid_until, request_id=request_id, now=now)
+        except SiteScopeDenied:
+            audit_site_scope_denial(self.audit, db, principal, permission_code="staff.manage", target_type="PractitionerRole",
+                                    target_public_id=practitioner_public_id, request_id=request_id)
+            raise
+
+    def _create_practitioner_role(self, db, principal, *, practitioner_public_id, code, specialty_public_id,
+                                  location_public_id, valid_from, valid_until, request_id, now) -> PractitionerRole:
         with db.begin():
             result = db.execute(
                 select(Practitioner, StaffMember)
@@ -584,6 +612,8 @@ class OrganizationService:
             location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == staff.organization_id)) if location_public_id else None
             if location_public_id and location is None:
                 raise ResourceNotFoundError()
+            # C07 (permission-matrix.md:108): a site-bound principal assigns roles only at its own site, never org-wide.
+            require_site_scope(principal, location.id if location else None)
             self._scope(principal, staff.organization_id, location.id if location else None)
             row = PractitionerRole(
                 practitioner_id=practitioner.id, code=code.strip().upper(),
@@ -597,6 +627,10 @@ class OrganizationService:
         return row
 
     def create_credential(self, db: DbSession, principal: Principal, *, practitioner_public_id: UUID, issuer: str, credential_number: str, valid_from: date, valid_until: date, verified: bool, request_id: str | None) -> ProfessionalCredential:
+        if principal.location_id is not None:
+            # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
+            deny_outside_perimeter(self.audit, db, principal, permission_code="staff.manage", target_type="ProfessionalCredential",
+                                   target_public_id=practitioner_public_id, request_id=request_id)
         if valid_from >= valid_until: raise InvalidStateError()
         now = self.clock.now()
         with db.begin():
@@ -611,6 +645,17 @@ class OrganizationService:
     def create_practitioner_service(self, db: DbSession, principal: Principal, *, practitioner_public_id: UUID, service_public_id: UUID, location_public_id: UUID | None, valid_from: datetime | None, valid_until: datetime | None, request_id: str | None) -> PractitionerService:
         if valid_from and valid_until and valid_from >= valid_until: raise InvalidStateError()
         now = self.clock.now()
+        try:
+            return self._create_practitioner_service(db, principal, practitioner_public_id=practitioner_public_id,
+                                                     service_public_id=service_public_id, location_public_id=location_public_id,
+                                                     valid_from=valid_from, valid_until=valid_until, request_id=request_id, now=now)
+        except SiteScopeDenied:
+            audit_site_scope_denial(self.audit, db, principal, permission_code="staff.manage", target_type="PractitionerService",
+                                    target_public_id=practitioner_public_id, request_id=request_id)
+            raise
+
+    def _create_practitioner_service(self, db, principal, *, practitioner_public_id, service_public_id, location_public_id,
+                                     valid_from, valid_until, request_id, now) -> PractitionerService:
         with db.begin():
             practitioner, staff = db.execute(select(Practitioner, StaffMember).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(Practitioner.public_id == practitioner_public_id)).one_or_none() or (None, None)
             service = db.scalar(select(HealthcareService).where(HealthcareService.public_id == service_public_id))
@@ -621,6 +666,8 @@ class OrganizationService:
             if location_public_id:
                 location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == staff.organization_id))
                 if location is None: raise ResourceNotFoundError()
+            # C07 (permission-matrix.md:108): a site-bound principal assigns services only at its own site, never org-wide.
+            require_site_scope(principal, location.id if location else None)
             self.locks.acquire(
                 db,
                 {
@@ -636,6 +683,10 @@ class OrganizationService:
         self, db: DbSession, principal: Principal, *, service_public_id: UUID,
         status: str, expected_version: int, request_id: str | None,
     ) -> HealthcareService:
+        if principal.location_id is not None:
+            # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
+            deny_outside_perimeter(self.audit, db, principal, permission_code="catalog.manage", target_type="HealthcareService",
+                                   target_public_id=service_public_id, request_id=request_id)
         transitions = {
             "DRAFT": {"ACTIVE", "ARCHIVED"},
             "ACTIVE": {"INACTIVE", "ARCHIVED"},
@@ -662,6 +713,10 @@ class OrganizationService:
         category: str, system: str, code: str, version_label: str, display: str,
         request_id: str | None,
     ) -> ClinicalCode:
+        if principal.location_id is not None:
+            # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
+            deny_outside_perimeter(self.audit, db, principal, permission_code="catalog.manage", target_type="ClinicalCode",
+                                   target_public_id=organization_public_id, request_id=request_id)
         now = self.clock.now()
         with db.begin():
             organization_id = None

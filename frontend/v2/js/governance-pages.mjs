@@ -1,18 +1,36 @@
 /** F43 Governance — metadata-only UI on the existing V2 capability-scoped API.
  * Do not invent mutating endpoints or expose clinical contents to governance roles.
  */
-import { alertBox, dataTable, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pageHeader, pagination, serviceError, setBusy, statusBadge } from './components.mjs';
+import { alertBox, confirmationDialog, dataTable, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pageHeader, pagination, serviceError, setBusy, statusBadge } from './components.mjs';
 import { icon } from './icons.mjs';
+import { blocksRetry, commandOutcome, confirmedText, rateLimitedText, romeDay, sessionText } from './manager-logic.mjs';
+import { deactivatePractitioner } from './practitioner-deactivation.mjs';
 
 const mk = (tag, cls, ...children) => h(tag, { className: cls }, ...children);
 const main = (title, intro) => h('main', { className: 'page-main governance-main', id:'main-content', tabindex:'-1' }, pageHeader(title, intro));
+// C07 INT-06: each Health Manager page opens only with the capability its read projection needs (the server checks it
+// again on every request; this guard only avoids rendering a page whose data the active role cannot obtain).
+export const MANAGER_PAGE_CAPABILITY = Object.freeze({
+  'manager-organization': 'organization.read', 'manager-locations-rooms': 'organization.read', 'manager-staff': 'staff.read',
+  'manager-services': 'catalog.manage', 'manager-practitioners': 'staff.read', 'manager-availability': 'organization.manage',
+  'manager-privacy': 'privacy.notice.manage', 'manager-care-relationships': 'care_relationship.manage',
+});
+export function managerPageGuard(routeName, store) {
+  const capability = MANAGER_PAGE_CAPABILITY[routeName];
+  if (!capability || store?.hasCapability?.(capability)) return null;
+  const node = main('Funzione non disponibile', 'Il ruolo attivo non dispone dell’autorizzazione necessaria per questa pagina.');
+  node.append(emptyState('Nessun dato mostrato', 'Le informazioni di questa pagina non sono disponibili per il ruolo attivo. Torna alla panoramica.'));
+  return node;
+}
 const card = (title, ...children) => mk('section','card gov-card', title ? h('h2', {text:title}) : null, ...children);
 const sectionHeading = (glyph,title,description) => mk('div','gov-section-heading',mk('span','gov-section-heading__icon',icon(glyph)),mk('div','gov-section-heading__copy',h('h2',{text:title}),h('p',{text:description})));
 const rowIdentity = (glyph,label,abbr='') => mk('span','gov-cell-identity',mk('span','gov-cell-identity__icon',abbr ? h('strong',{text:abbr}) : icon(glyph)),h('strong',{text:label}));
 const btn = (label, action, cls='button button--secondary') => h('button',{type:'button',className:cls,text:label,onClick:action});
 const action = (label, handler) => btn(label,handler,'button button--secondary gov-mini-button');
 const wrap = (title, children) => mk('section','gov-section',h('h2',{text:title}),children);
-const info = (heading, body) => mk('aside','gov-info',icon('info'),mk('div','gov-info__copy',h('strong',{text:heading}),h('p',{text:body})));
+// C07 rc4 axe landmark-unique: each complementary landmark is named by its heading (a page may show more than one).
+// RV-C07-08 N1: a notice inside a detail panel (itself an aside) is a named note, not a complementary landmark nested in one.
+const info = (heading, body, nested=false) => h(nested?'div':'aside',{className:'gov-info','aria-label':heading,...(nested?{role:'note'}:{})},icon('info'),mk('div','gov-info__copy',h('strong',{text:heading}),h('p',{text:body})));
 const field = (label, input) => h('label',{className:`gov-field${input.type==='search'?' gov-field--search':''}`},h('span',{text:label}),input);
 const input = (name, placeholder='',type='search') => h('input',{type,name,placeholder,autocomplete:'off'});
 const select = (name, options) => h('select',{name}, ...options.map(([value,label])=>h('option',{value,text:label})));
@@ -33,8 +51,28 @@ const govPager = ({page,hasNext,onPrevious,onNext}) => h('nav',{
   h('span',{className:'gov-page-current','aria-current':'page',text:String(page)}),
   h('button',{type:'button',className:'gov-page-arrow',disabled:!hasNext,'aria-label':'Pagina successiva',onClick:onNext},icon('chevron-right')));
 
+// C07-T9: a page change replaces the pager; focus returns to the arrow used (or to the current page when that arrow is
+// now disabled) and the new page is announced, instead of falling to the document body.
+function pagerFocus(){
+  let intent=null;
+  const announcer=h('p',{className:'sr-only',role:'status'});
+  return {announcer,
+    go:(direction,callback)=>()=>{intent=direction;callback();},
+    restore(root,page){
+      if(!intent)return;const direction=intent;intent=null;
+      const nav=root.querySelector('.gov-page-nav');if(!nav)return;
+      const arrow=nav.querySelector(`button[aria-label="${direction==='next'?'Pagina successiva':'Pagina precedente'}"]`);
+      const current=nav.querySelector('.gov-page-current');current.tabIndex=-1;
+      (arrow&&!arrow.disabled?arrow:current).focus();
+      announcer.textContent=`Pagina ${page}`;
+    },
+    // A failed page load drops the intent, so a later unrelated render never steals focus.
+    reset(){intent=null;},
+  };
+}
+
 const detailHeading = (title,glyph='file-text') => mk('div','gov-detail-heading',mk('span','gov-detail-heading__icon',icon(glyph)),h('h2',{text:title}));
-const detailPanel = (title, description='') => mk('aside','card gov-detail',detailHeading(title),description ? h('p',{className:'muted',text:description}):null);
+const detailPanel = (title, description='') => h('aside',{className:'card gov-detail','aria-label':title},detailHeading(title),description ? h('p',{className:'muted',text:description}):null);
 function richDetail(entries){return mk('dl','gov-detail-facts',...entries.map(([glyph,label,value])=>mk('div','gov-detail-item',h('dt',{},h('span',{className:'gov-detail-item__icon','aria-hidden':'true'},icon(glyph)),h('span',{text:label})),h('dd',{className:'gov-detail-item__body'},value instanceof Node?value:visible(value)))));}
 
 const dl = (entries) => mk('dl','gov-facts',...entries.flatMap(([k,v])=>[h('dt',{text:k}),h('dd',{},v instanceof Node?v:visible(v))]));
@@ -240,12 +278,14 @@ export function governanceOrganization({api}){
     card('',sectionHeading('door-open','Stanze','Elenco delle stanze operative e relativa destinazione d’uso.'),rooms)));
   return node;
 }
+// C07-T11: one tariff format for list and detail (a zero amount is a tariff, a missing one is «Non definita»).
+const servicePrice=(r)=>r.price_amount!=null&&r.price_amount!==''?new Intl.NumberFormat('it-IT',{style:'currency',currency:r.price_currency||'EUR'}).format(Number(r.price_amount)):'Non definita';
 // Lists rely on server-side pagination; rows are not filtered across pages.
 function pagedList(load,labels,cells,options){return promisePage(load,(items)=>emptyOrTable(labels.map((label,i)=>({label,render:row=>{const content=cells(row)[i];return content instanceof Node?content:visible(content)}})),items),options);}
 export function governanceServices({api}){
   const node=main('Prestazioni','Catalogo dell’organizzazione. Cerca una prestazione per consultarne durata e tariffa.');node.classList.add('gov-services','gov-manager-page');
   const detail=detailPanel('Dettaglio prestazione','Seleziona una prestazione per visualizzarne i dati.');
-  let selectedService=null;function showService(r){selectedService=r.code;detail.replaceChildren(detailHeading('Dettaglio prestazione','file-text'),h('h3',{className:'gov-detail-lead',text:r.name}),statusBadge(r.status),richDetail([['clock','Durata standard',`${r.duration_minutes} minuti`],['file-text','Tariffa corrente',r.price_amount!=null?new Intl.NumberFormat('it-IT',{style:'currency',currency:r.price_currency||'EUR'}).format(Number(r.price_amount)):'Non definita'],['heart-pulse','Specialità',r.specialty],['file-text','Codice',r.code],['shield-check','Stato',statusBadge(r.status)]]));}
+  let selectedService=null;function showService(r){selectedService=r.code;detail.replaceChildren(detailHeading('Dettaglio prestazione','file-text'),h('h3',{className:'gov-detail-lead',text:r.name}),statusBadge(r.status),richDetail([['clock','Durata standard',`${r.duration_minutes} minuti`],['file-text','Tariffa corrente',servicePrice(r)],['heart-pulse','Specialità',r.specialty],['file-text','Codice',r.code],['shield-check','Stato',statusBadge(r.status)]]));}
   const results=mk('div','gov-service-results',loadingState());const search=input('search','Cerca prestazione…');const specialty=select('specialty',anyOpt);const status=select('status',[...anyOpt,['ACTIVE','Attive'],['INACTIVE','Inattive']]);
   const filters=mk('div','gov-service-filters',field('Cerca',search),field('Specialità',specialty),field('Stato',status));
   let page=1,current=[],hasNext=false,total=0,serial=0,searchTimer=null;
@@ -253,33 +293,36 @@ export function governanceServices({api}){
     const currentRequest=++serial;
     results.replaceChildren(loadingState());
     try{
-      const [res,sp]=await Promise.all([
-        api.governanceServices(page,{q:search.value.trim()||undefined,specialty:specialty.value||undefined,status:status.value||undefined}),
-        specialty.options.length===1?api.listSpecialties(1,100):Promise.resolve(null),
-      ]);
+      const res=await api.governanceServices(page,{q:search.value.trim()||undefined,specialty:specialty.value||undefined,status:status.value||undefined});
       if(currentRequest!==serial||!results.isConnected)return;
       const data=res.payload;current=data.items;total=data.total;hasNext=Boolean(data.links?.next);
-      if(sp&&specialty.options.length===1)for(const row of sp.payload.items)specialty.append(h('option',{value:row.name,text:row.name}));
       render();
     }catch(e){if(currentRequest===serial)results.replaceChildren(serviceError(e,load));}
   };
   const render=()=>{
     const list=current;
-    results.replaceChildren(emptyOrTable([{label:'Prestazione',key:'name'},{label:'Specialità',key:'specialty'},{label:'Durata',render:r=>`${r.duration_minutes} min`},{label:'Tariffa',render:r=>r.price_amount?new Intl.NumberFormat('it-IT',{style:'currency',currency:r.price_currency||'EUR'}).format(Number(r.price_amount)):'Non definita'},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>{showService(r);const heading=detail.querySelector('h2');heading.tabIndex=-1;heading.focus();})}],list),mk('div','gov-list-footer',notice(`${total} ${total === 1 ? "prestazione corrispondente" : "prestazioni corrispondenti"} · ricerca sull’intero perimetro autorizzato.`),govPager({page,hasNext,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}})));
+    results.replaceChildren(emptyOrTable([{label:'Prestazione',key:'name'},{label:'Specialità',key:'specialty'},{label:'Durata',render:r=>`${r.duration_minutes} min`},{label:'Tariffa',render:servicePrice},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>{showService(r);const heading=detail.querySelector('h2');heading.tabIndex=-1;heading.focus();})}],list),mk('div','gov-list-footer',notice(`${total} ${total === 1 ? "prestazione corrispondente" : "prestazioni corrispondenti"} · ricerca sull’intero perimetro autorizzato.`),govPager({page,hasNext,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}})));
     if(list.length&&!list.some(r=>r.code===selectedService))showService(list[0]);
   };
   const newSearch=()=>{page=1;++serial;results.replaceChildren(loadingState());clearTimeout(searchTimer);searchTimer=setTimeout(load,160);};
   search.addEventListener('input',newSearch);
   [specialty,status].forEach(el=>el.addEventListener('change',()=>{page=1;clearTimeout(searchTimer);load();}));
   node.append(mk('div','gov-grid gov-grid--side',card('Prestazioni',filters,results),card('Specialità',mk('div','gov-specialties',loadingState()),h('p',{className:'muted',text:'Catalogo in sola consultazione.'})),detail));
-  const specBox=node.querySelector('.gov-specialties');api.listSpecialties(1,100).then(r=>specBox.replaceChildren(...r.payload.items.map(x=>mk('div','gov-specialty-row',icon('heart-pulse'),h('span',{text:x.name}))))).catch(e=>specBox.replaceChildren(serviceError(e)));
+  // C07-T11: the specialty catalog is read once, for the filter and the side card, and independently of the services list
+  // (its failure no longer hides the list; the filter then offers «Tutti» only).
+  const specBox=node.querySelector('.gov-specialties');
+  const loadSpecialties=()=>{specBox.replaceChildren(loadingState());api.listSpecialties(1,100).then(r=>{if(!specBox.isConnected)return;const rows=r.payload.items;specBox.replaceChildren(...rows.map(x=>mk('div','gov-specialty-row',icon('heart-pulse'),h('span',{text:x.name}))));if(specialty.options.length===1)for(const row of rows)specialty.append(h('option',{value:row.name,text:row.name}));}).catch(e=>{if(specBox.isConnected)specBox.replaceChildren(serviceError(e,loadSpecialties));});};
+  loadSpecialties();
   queueMicrotask(()=>load());return node;
 }
-export function governancePractitioners({api}){
+export function governancePractitioners({api,store,session}){
  const node=main('Professionisti','Consulta assegnazioni, qualifiche e abilitazioni professionali.');node.classList.add('gov-practitioners','gov-manager-page');
+ // DEC-C07-01/06: deactivation only for an organization-wide manager (the server refuses a site-bound one anyway).
+ const canDeactivate=Boolean(store?.hasCapability('staff.manage')&&session?.workplace&&session.workplace.location_name==null);
+ const outcome=h('p',{role:'status','aria-atomic':'true',className:'gov-practitioner-outcome',tabIndex:-1});let reselect=null;
  const search=input('search','Cerca professionista…'),specialty=select('specialty',anyOpt),location=select('location',anyOpt),credential=select('credential',[...anyOpt,['VALID','Valida'],['EXPIRED','Scaduta'],['PENDING','In verifica']]);
  const filters=mk('div','gov-filter-panel',field('Ricerca',search),mk('div','gov-filter-grid gov-filter-grid--three',field('Specialità',specialty),field('Sede',location),field('Credenziale',credential)),notice('La sede filtra le assegnazioni nella pagina corrente.'));
- const detail=detailPanel('Dettaglio professionista','Seleziona un professionista per visualizzare abilitazioni e scadenze.');const root=mk('div','gov-practitioner-list',loadingState());let page=1,current=[],hasNext=false;
+ const detail=detailPanel('Dettaglio professionista','Seleziona un professionista per visualizzare abilitazioni e scadenze.');const root=mk('div','gov-practitioner-list',loadingState());let page=1,current=[],hasNext=false,run=0;const pager=pagerFocus();
  function show(r){
   const c=(r.credentials||[])[0];
   // Keep all existing credential fields, but group them in one visual section
@@ -294,24 +337,79 @@ export function governancePractitioners({api}){
       ['map-pin','Sedi',(r.roles||[]).map(v=>v.location).filter(Boolean).join(', ')],
       ['file-text','Prestazioni abilitate',services.length?mk('ul','gov-enabled-services',...services.map(name=>h('li',{text:name}))):'Nessuna'],
       ['shield-check','Credenziale professionale',credential]]));
+  if(canDeactivate&&r.status==='ACTIVE'){const trigger=h('button',{type:'button',className:'button button--danger',text:'Disattiva professionista'});
+   trigger.addEventListener('click',()=>deactivatePractitioner({api,row:r,trigger,onDone:()=>{reselect=r.public_id;load();},onStatus:(text)=>{outcome.textContent=text;outcome.focus();}}));
+   detail.append(mk('div','gov-detail-actions',trigger));}
  }
  function fillOpts(items){if(specialty.options.length!==1)return;for(const [selectEl,values] of [[specialty,new Set(items.flatMap(r=>(r.roles||[]).map(x=>x.specialty).filter(Boolean)))],[location,new Set(items.flatMap(r=>(r.roles||[]).map(x=>x.location).filter(Boolean)))]])for(const v of [...values].sort())selectEl.append(h('option',{value:v,text:v}));}
  function render(){const found=current.filter(r=>localSearch(r.display_name,search.value)&&(!specialty.value||(r.roles||[]).some(x=>x.specialty===specialty.value))&&(!location.value||(r.roles||[]).some(x=>x.location===location.value))&&(!credential.value||(r.credentials||[]).some(x=>x.status===credential.value)));
-  root.replaceChildren(h('h2',{text:`Professionisti (${found.length})`}),emptyOrTable([{label:'Professionista',key:'display_name'},{label:'Specialità',render:r=>(r.roles||[]).map(x=>x.specialty).filter(Boolean).join(', ')||'—'},{label:'Sede',render:r=>(r.roles||[]).map(x=>x.location).filter(Boolean).join(', ')||'—'},{label:'Credenziale',render:r=>(r.credentials||[])[0]?statusBadge(r.credentials[0].status):'—'},{label:'Scadenza',render:r=>date((r.credentials||[])[0]?.valid_until)},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>show(r))}],found),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}})));}
- const load=async()=>{root.replaceChildren(loadingState());try{const response=await api.governancePractitioners(page);current=response.payload.items;hasNext=Boolean(response.payload.links?.next);fillOpts(current);render();if(current.length&&!detail.querySelector('.gov-detail__content'))show(current[0]);}catch(e){root.replaceChildren(serviceError(e,load));}};
+  root.replaceChildren(h('h2',{text:`Professionisti (${found.length})`}),emptyOrTable([{label:'Professionista',key:'display_name'},{label:'Specialità',render:r=>(r.roles||[]).map(x=>x.specialty).filter(Boolean).join(', ')||'—'},{label:'Sede',render:r=>(r.roles||[]).map(x=>x.location).filter(Boolean).join(', ')||'—'},{label:'Credenziale',render:r=>(r.credentials||[])[0]?statusBadge(r.credentials[0].status):'—'},{label:'Scadenza',render:r=>date((r.credentials||[])[0]?.valid_until)},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>show(r))}],found),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:pager.go('previous',()=>{page--;load()}),onNext:pager.go('next',()=>{page++;load()})})));pager.restore(root,page);}
+ const load=async()=>{const call=++run;root.replaceChildren(loadingState());try{const response=await api.governancePractitioners(page);if(call!==run)return;current=response.payload.items;hasNext=Boolean(response.payload.links?.next);fillOpts(current);render();const again=reselect&&current.find(r=>r.public_id===reselect);reselect=null;if(again)show(again);else if(current.length&&!detail.querySelector('.gov-detail__content'))show(current[0]);}catch(e){if(call!==run)return;pager.reset();root.replaceChildren(serviceError(e,load));}};
  [search,specialty,location,credential].forEach(el=>el.addEventListener(el===search?'input':'change',render));
- node.append(mk('div','gov-grid gov-grid--side',mk('div','gov-column',card('',filters),card('',root)),detail));queueMicrotask(load);return node;
+ node.append(outcome,mk('div','gov-grid gov-grid--side',mk('div','gov-column',card('',filters),card('',root)),detail),pager.announcer);queueMicrotask(load);return node;
 }
-export function governancePrivacy({api}){
+// C07-T7: publishing replaces the notice shown to patients, so it is confirmed explicitly; the outcome stated is the
+// server's (success only from its answer; 412, 409 and a lost answer are told apart and the list is re-read).
+const privacyPublishError = (error) => {
+  // C07 final N5: 401 and 429 are refused before any change, so they are never reported as an uncertain outcome.
+  if (commandOutcome(error) === 'session') return sessionText('nulla è stato pubblicato');
+  if (commandOutcome(error) === 'rate_limited') return rateLimitedText('nulla è stato pubblicato');
+  if (commandOutcome(error) === 'confirmed') return confirmedText('la versione risulta inviata per la pubblicazione');
+  if (error?.status === 412) return 'La versione è stata modificata nel frattempo. Torna indietro: l’elenco viene aggiornato, verifica prima di riprovare.';
+  // DEC-C07-16: the notice in force changed after the confirmation; nothing was published, no automatic retry.
+  if (error?.status === 409 && error?.code === 'PRIVACY_NOTICE_CURRENT_CHANGED') return 'L’informativa in vigore è cambiata dopo la tua conferma: nulla è stato pubblicato. Torna indietro, verifica la versione in vigore e conferma di nuovo.';
+  // 409: INVALID_STATE_TRANSITION (no longer a draft) or another conflict with the current state.
+  if (error?.status === 409) return 'La versione non è più una bozza oppure un’altra versione è stata pubblicata nel frattempo. Torna indietro: l’elenco viene aggiornato con lo stato attuale.';
+  if (error?.status === 403) return 'Operazione non autorizzata.';
+  if (error?.status === 404) return 'Versione non disponibile. Torna indietro: l’elenco viene aggiornato.';
+  // RV-C07-08 N4: the request was rejected before any change; it is the only failure that may be corrected and resent.
+  if (error?.status === 422) return 'Richiesta non valida: nulla è stato pubblicato. Verifica i dati e riprova.';
+  return 'Esito non confermato: la versione potrebbe essere stata pubblicata. Torna indietro e verifica l’elenco aggiornato prima di riprovare.';
+};
+export function governancePrivacy({api, store, session}){
  const node=main('Privacy','Gestisci le versioni dell’informativa privacy pubblicata ai pazienti.');node.classList.add('gov-privacy');
- const list=mk('div','gov-privacy-list',loadingState()),current=detailPanel('Informativa attuale','Seleziona una versione.');let page=1,items=[],hasNext=false,selectedPrivacyId=null;
+ const canManage=Boolean(store?.hasCapability('privacy.notice.manage'));
+ // C07 final F60: publication is organization-wide (privacy/service.py refuses a site-bound manager with 403); the command is
+ // offered only with the capability and without a site workplace, the same perimeter test as practitioner deactivation.
+ const canPublish=canManage&&Boolean(session?.workplace)&&session.workplace.location_name==null;
+ const list=mk('div','gov-privacy-list',loadingState()),current=detailPanel('Informativa attuale','Seleziona una versione.');let page=1,items=[],hasNext=false,selectedPrivacyId=null,run=0;const pager=pagerFocus();
+ const feedback=h('p',{className:'gov-privacy-feedback',role:'status',tabIndex:-1});
  const search=input('search','Cerca versione…');
- function show(row){selectedPrivacyId=row.public_id;list.querySelectorAll('tbody tr').forEach(tr=>tr.classList.toggle('gov-row-selected',tr.dataset.publicId===row.public_id));current.replaceChildren(detailHeading(row.status==='PUBLISHED'?'Informativa attuale':'Dettaglio informativa','file-text'),richDetail([['file-text','Versione',h('strong',{text:row.version_code})],['calendar-days','Pubblicata',date(row.published_at)],['calendar-check','Valida dal',date(privacyValidFrom(row))],['shield-check','Stato',statusBadge(row.status)]]),btn('Visualizza testo',e=>dialog('Testo informativa',mk('div','gov-privacy-text',h('h3',{text:row.title}),h('p',{text:row.body||'Testo non disponibile'})),e.currentTarget)), ...(row.status==='DRAFT'?[btn('Pubblica questa bozza',async(e)=>{const trigger=e.currentTarget;setBusy(trigger,true);try{await api.publishPrivacyNotice(row.public_id,`"privacy-notice:${row.public_id}:${row.version}"`);load();}catch{message(current,'Impossibile pubblicare: verifica che la versione non sia cambiata.')}finally{setBusy(trigger,false)}})]:[]),info('Versioni conservate','La pubblicazione di una nuova versione non elimina quelle precedenti.'));}
- function render(){const found=items.filter(r=>localSearch(`${r.version_code} ${r.title}`,search.value));list.replaceChildren(emptyOrTable([{label:'Versione',key:'version_code'},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Pubblicata',render:r=>date(r.published_at)},{label:'Valida dal',render:r=>date(privacyValidFrom(r))},{label:'Azioni',render:r=>rowAction('Apri',()=>show(r))}],found),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}})));list.querySelectorAll('tbody tr').forEach((tr,i)=>{tr.dataset.publicId=found[i]?.public_id||'';tr.classList.toggle('gov-row-selected',found[i]?.public_id===selectedPrivacyId);});}
- async function load(){list.replaceChildren(loadingState());try{const response=await api.governancePrivacyNotices(page);items=response.payload.items;hasNext=Boolean(response.payload.links?.next);render();const published=items.find(x=>x.status==='PUBLISHED');if(published)show(published);}catch(e){list.replaceChildren(serviceError(e,load));}}
+ // EXT-C07-01 / DEC-C07-16: the version in force is asked to the server (never inferred from the page shown) and is the
+ // one the confirmation names and sends; if it cannot be determined nothing is opened and nothing is sent.
+ async function publish(row,trigger){
+  let inForce;
+  setBusy(trigger,true);
+  try{inForce=await api.getCurrentPrivacyNotice();}
+  catch{feedback.textContent='Impossibile verificare quale informativa è in vigore: nulla è stato inviato. Riprova.';if(trigger.isConnected)setBusy(trigger,false);feedback.focus();return;}
+  if(trigger.isConnected)setBusy(trigger,false);
+  const published=inForce&&inForce.public_id?inForce:null;let failed=false;
+  const d=confirmationDialog({title:`Pubblicare la versione ${row.version_code}?`,
+   message:'La versione pubblicata diventa l’informativa mostrata ai pazienti. Le versioni precedenti restano conservate nello storico.',
+   confirmLabel:'Pubblica versione',
+   contextRows:[['Versione da pubblicare',`${row.version_code} · ${row.title||'—'}`],['Versione in vigore che verrà ritirata',published?`${published.version_code} · ${published.title||'—'}`:'Nessuna versione pubblicata']],
+   errorMessage:(error)=>{failed=true;return privacyPublishError(error);},
+   // RV-C07-07 F3: after 409/412 or an uncertain outcome the list is re-read on close; only a 422 may be corrected here.
+   retryAfter:(error)=>error?.status===422||commandOutcome(error)==='rate_limited',
+   onConfirm:async()=>{
+    const result=await api.publishPrivacyNotice(row.public_id,`"privacy-notice:${row.public_id}:${row.version}"`,published?published.public_id:null);
+    const data=result?.payload?.data||result?.data||result;
+    feedback.textContent=data?.status==='PUBLISHED'?`Versione ${data.version_code||row.version_code} pubblicata.`:'Richiesta completata: verifica lo stato nell’elenco aggiornato.';
+    await load(data?.public_id||row.public_id);
+   }});
+  d.addEventListener('close',()=>{if(failed)load(row.public_id);if(!trigger.isConnected)queueMicrotask(()=>{if(feedback.isConnected)feedback.focus();});},{once:true});
+ }
+ // RV-C07-08 N2: the panel is named by the heading it shows, so a draft is never announced as the notice in force.
+ const titleDetail=(title)=>{current.setAttribute('aria-label',title);return detailHeading(title,'file-text');};
+ function show(row){selectedPrivacyId=row.public_id;list.querySelectorAll('tbody tr').forEach(tr=>tr.classList.toggle('gov-row-selected',tr.dataset.publicId===row.public_id));current.replaceChildren(titleDetail(row.status==='PUBLISHED'?'Informativa attuale':'Dettaglio informativa'),richDetail([['file-text','Versione',h('strong',{text:row.version_code})],['calendar-days','Pubblicata',date(row.published_at)],['calendar-check','Valida dal',date(privacyValidFrom(row))],['shield-check','Stato',statusBadge(row.status)]]),btn('Visualizza testo',e=>dialog('Testo informativa',mk('div','gov-privacy-text',h('h3',{text:row.title}),h('p',{text:row.body||'Testo non disponibile'})),e.currentTarget)), ...(canPublish&&row.status==='DRAFT'?[btn('Pubblica questa bozza',e=>publish(row,e.currentTarget))]:[]),...(canManage&&!canPublish&&row.status==='DRAFT'?[notice('La pubblicazione è riservata alla Direzione dell’intera organizzazione: la bozza resta disponibile per la revisione.')]:[]),info('Versioni conservate','La pubblicazione di una nuova versione non elimina quelle precedenti.',true));}
+ function render(){const found=items.filter(r=>localSearch(`${r.version_code} ${r.title}`,search.value));list.replaceChildren(emptyOrTable([{label:'Versione',key:'version_code'},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Pubblicata',render:r=>date(r.published_at)},{label:'Valida dal',render:r=>date(privacyValidFrom(r))},{label:'Azioni',render:r=>rowAction('Apri',()=>show(r))}],found),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:pager.go('previous',()=>{page--;load()}),onNext:pager.go('next',()=>{page++;load()})})));list.querySelectorAll('tbody tr').forEach((tr,i)=>{tr.dataset.publicId=found[i]?.public_id||'';tr.classList.toggle('gov-row-selected',found[i]?.public_id===selectedPrivacyId);});pager.restore(list,page);}
+ // preferredId keeps the version the user acted on in the detail after a re-read (else the published one).
+ // EXT-C07-01: a detail is never left showing a version the last read did not return (page change, failed re-read).
+ function clearDetail(text){selectedPrivacyId=null;current.replaceChildren(titleDetail('Dettaglio informativa'),h('p',{className:'muted',text}));}
+ async function load(preferredId){const call=++run;list.replaceChildren(loadingState());try{const response=await api.governancePrivacyNotices(page);if(call!==run)return;items=response.payload.items;hasNext=Boolean(response.payload.links?.next);render();const chosen=items.find(x=>x.public_id===preferredId)||items.find(x=>x.status==='PUBLISHED');if(chosen)show(chosen);else clearDetail('Seleziona una versione di questa pagina.');}catch(e){if(call!==run)return;pager.reset();clearDetail('Dettaglio non disponibile: l’elenco non è stato aggiornato.');list.replaceChildren(serviceError(e,()=>load(preferredId)));}}
  function createDraft(e){const trigger=e.currentTarget;const form=h('form',{className:'gov-create-form'},field('Codice versione',h('input',{name:'version_code',required:true,pattern:'[A-Za-z0-9._-]+',maxlength:'64'})),field('Titolo',h('input',{name:'title',required:true})),field('Testo dell’informativa',h('textarea',{name:'body',required:true,rows:'8'})));const save=h('button',{type:'submit',className:'button',text:'Crea bozza'});const content=mk('div','',form);const d=dialog('Nuova bozza informativa',content,trigger);form.append(mk('div','gov-export-actions',btn('Annulla',()=>d.close()),save));form.onsubmit=async(ev)=>{ev.preventDefault();if(!form.reportValidity())return;setBusy(save,true);try{await api.createPrivacyNotice(Object.fromEntries(new FormData(form)));d.close();page=1;await load()}catch{message(content,'Creazione non riuscita. Verifica dati e permessi.')}finally{setBusy(save,false)}};}
- node.querySelector('.page-header .cluster').append(btn('＋ Nuova versione',createDraft,'button'));
- node.append(mk('div','gov-grid gov-grid--side',card('Informative privacy',field('Ricerca',search),list),current));search.addEventListener('input',render);queueMicrotask(load);return node;
+ if(canManage)node.querySelector('.page-header .cluster').append(btn('＋ Nuova versione',createDraft,'button'));
+ node.append(feedback,mk('div','gov-grid gov-grid--side',card('Informative privacy',field('Ricerca',search),list),current),pager.announcer);search.addEventListener('input',render);queueMicrotask(()=>load());return node;
 }
 const careDate = (value) => value ? `${formatDate(value, {dateStyle:'medium', timeStyle:'short', timeZone:'UTC'})} UTC` : '—';
 
@@ -324,32 +422,66 @@ async function careCatalog(loadPage) {
   }
 }
 
+// C07-T10: each refusal of the care-relationship API is told apart (docs/v2/error-catalog.md); 409 and 412 also re-read
+// the list behind the dialog, so the state the user returns to is the server's.
+// C07 final N5: the class of the failure comes from commandOutcome (manager-logic.mjs); 401 and 429 have their own text.
 function careCommandError(error) {
+  const outcome = commandOutcome(error);
+  if (outcome === 'confirmed') return 'Richiesta accettata dal server, ma la risposta non è leggibile: non ripetere la richiesta. L’elenco viene riletto per mostrare lo stato attuale.';
+  if (outcome === 'uncertain') return 'Esito della richiesta non confermato: l’operazione potrebbe essere stata eseguita. Non ripetere la richiesta: l’elenco viene riletto per verificare.';
+  if (outcome === 'session') return sessionText();
+  if (outcome === 'rate_limited') return rateLimitedText();
   if (error.status === 403) return 'Operazione non autorizzata.';
   if (error.status === 404) return 'Paziente, professionista, sede o relazione non disponibile.';
-  if (error.status === 409 || error.status === 412) return 'La richiesta è in conflitto con i dati attuali. Chiudi e aggiorna l’elenco.';
+  // EXT-C07-02: the refusal itself is stated here; whether the list was re-read is reported separately (careRereadStatus).
+  if (error.status === 412) return 'La relazione è stata modificata nel frattempo: questa richiesta non ha modificato nulla.';
+  if (error.status === 409 && error.code === 'CARE_RELATIONSHIP_CONFLICT') return 'Esiste già una relazione efficace che copre questo periodo: questa richiesta non ha creato nulla.';
+  if (error.status === 409) return 'La relazione non è più attiva o lo stato non consente l’operazione: questa richiesta non ha modificato nulla.';
+  if (error.status === 422 && error.code === 'CARE_LOCATION_REQUIRED') return 'Seleziona la sede della relazione: il professionista non ha una sede di riferimento.';
   if (error.status === 422) return 'Verifica identificativi, sede, periodo e codice motivo.';
-  return 'Esito della richiesta non confermato. Verifica l’elenco prima di riprovare.';
+  return 'Richiesta rifiutata: nulla è stato modificato.';
 }
 
-function careCommandDialog({title, content, trigger, submitLabel, cancelFirst = false, missingFocus, submit}) {
+// C07 final B2: manual revocation of a longitudinal relationship takes one of six closed administrative reasons (no free
+// text reaches the audit trail); automatic revocations keep their internal codes and are not offered here.
+export const CARE_REVOKE_REASONS = [
+  ['END_OF_CARE', 'Presa in carico conclusa'],
+  ['PATIENT_REQUEST', 'Richiesta del paziente (validata)'],
+  ['PRACTITIONER_UNAVAILABLE', 'Professionista non più disponibile'],
+  ['CREATED_IN_ERROR', 'Relazione creata per errore'],
+  ['DUPLICATE_RELATIONSHIP', 'Relazione duplicata'],
+  ['ADMINISTRATIVE_CORRECTION', 'Correzione amministrativa'],
+];
+
+// C07 final N5: after an uncertain outcome the re-read list is compared with the relationship the command was about.
+// The text reports what the list shows, never that this request succeeded or failed.
+function careReconciliation(before, found) {
+  if (found?.status === 'REVOKED') return 'Elenco aggiornato: la relazione risulta revocata. Chiudi e verifica il dettaglio.';
+  if (found && found.status === before.status && found.version === before.version)
+    return 'Elenco aggiornato: la relazione risulta ancora attiva e invariata, la revoca non risulta applicata. Chiudi e, se serve, riapri la revoca dall’elenco aggiornato.';
+  return 'Impossibile stabilire l’esito dall’elenco aggiornato: chiudi e verifica la relazione prima di decidere.';
+}
+
+function careCommandDialog({title, content, trigger, submitLabel, cancelFirst = false, missingFocus, submit, onConflict = () => {}, onUncertain = null}) {
   const feedback = mk('div', 'gov-inline-feedback');
-  const reason = h('input', {name:'reason_code', required:true, maxlength:64,
-    'aria-describedby':'care-reason-hint', autocomplete:'off'});
-  const form = mk('form', 'gov-create-form', content, feedback, field('Codice motivo', reason),
-    h('small', {id:'care-reason-hint', text:'Indica il codice amministrativo del motivo. Evita dati clinici o personali.'}));
+  const reason = h('select', {name:'reason_code', id:'care-revoke-reason', required:true, 'aria-describedby':'care-reason-hint'},
+    h('option', {value:'', text:'Seleziona un motivo'}), ...CARE_REVOKE_REASONS.map(([value, text]) => h('option', {value, text})));
+  // An explicit label (not a wrapping one): the accessible name is exactly «Motivo della revoca», without the option text.
+  const form = mk('form', 'gov-create-form', content, feedback,
+    mk('div', 'gov-field', h('label', {for:reason.id, text:'Motivo della revoca'}), reason),
+    h('small', {id:'care-reason-hint', className:'muted', text:'Motivo amministrativo dall’elenco: nessun testo libero viene registrato.'}));
   const save = h('button', {type:'submit', className:cancelFirst?'button button--danger':'button', text:submitLabel});
   const cancel = btn('Annulla', () => modal.close());
   form.append(mk('div', 'gov-export-actions', cancel, save));
   const modal = dialog(title, form, trigger);
-  let pending = false;
+  let pending = false, blocked = false;
   const close = modal.querySelector('.gov-dialog__close');
   modal.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
   modal.addEventListener('close', () => { if (!trigger.isConnected) missingFocus(); }, {once:true});
-  (cancelFirst ? cancel : form.querySelector('input')).focus();
+  (cancelFirst ? cancel : reason).focus();
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (pending || !form.reportValidity()) return;
+    if (pending || blocked || !form.reportValidity()) return;
     const values = Object.fromEntries(new FormData(form));
     pending = true;
     close.disabled = cancel.disabled = true;
@@ -358,11 +490,33 @@ function careCommandDialog({title, content, trigger, submitLabel, cancelFirst = 
     try {
       if (await submit(values)) modal.close();
     } catch (error) {
-      if (modal.open) feedback.replaceChildren(alertBox(careCommandError(error), 'danger'));
+      const outcome = commandOutcome(error);
+      blocked = blocksRetry(outcome);
+      if (modal.open) {
+        const alert = alertBox(careCommandError(error), 'danger');
+        alert.tabIndex = -1;
+        feedback.replaceChildren(alert);
+        alert.focus();
+      }
+      if (outcome === 'conflict' || ((outcome === 'uncertain' || outcome === 'confirmed') && onUncertain)) {
+        // N5 "re-read in progress", then "re-read failed", "reconciled" or "cannot reconcile".
+        const reread = h('p', {role:'status', text:'Aggiornamento dell’elenco in corso…'});
+        if (modal.open) feedback.append(reread);
+        if (outcome === 'conflict') {
+          const refreshed = await onConflict();
+          reread.textContent = refreshed ? 'Elenco aggiornato con lo stato attuale: chiudi e verifica prima di decidere.'
+            : 'Aggiornamento dell’elenco non riuscito: chiudi e ricarica l’elenco prima di decidere.';
+        } else {
+          const result = await onUncertain();
+          reread.textContent = result ? careReconciliation(result.before, result.found)
+            : 'Aggiornamento dell’elenco non riuscito: l’esito resta non confermato. Chiudi e ricarica l’elenco prima di decidere.';
+        }
+      }
     } finally {
       pending = false;
       close.disabled = cancel.disabled = false;
       setBusy(save, false);
+      if (blocked) save.disabled = true;
     }
   });
   return {modal, save, feedback};
@@ -380,6 +534,7 @@ export function governanceCareRelationships({api, store}){
   const detail = detailPanel('Dettaglio relazione', 'Seleziona una relazione assistenziale.');
   const feedback = h('p', {role:'status'});
   let page = 1, items = [], selectedId, requestNumber = 0, hasNext = false, loading = true;
+  const pager = pagerFocus();
   let sites;
   const focusDetail = () => {
     const heading = detail.querySelector('h2');
@@ -408,7 +563,7 @@ export function governanceCareRelationships({api, store}){
       ['shield-check','Stato',statusBadge(row.status)],
     ]));
     if (row.scope_level === 'UNRESOLVED') {
-      detail.append(info('Sede non determinata', 'Lo storico resta consultabile. Una relazione manuale con sede non determinata non concede accesso clinico.'));
+      detail.append(info('Sede non determinata', 'Lo storico resta consultabile. Una relazione manuale con sede non determinata non concede accesso clinico.', true));
     }
     if (canManage && row.scope === 'LONGITUDINAL' && row.source === 'MANUAL' && row.status === 'ACTIVE') {
       detail.append(btn('Revoca relazione', event => revoke(row, event.currentTarget), 'button button--danger'));
@@ -426,7 +581,8 @@ export function governanceCareRelationships({api, store}){
       {label:'Valida fino al',render:row=>careDate(row.valid_until)}, {label:'Stato',render:row=>statusBadge(row.status)},
       {label:'Azioni',render:row=>rowAction('Apri',()=>{show(row);focusDetail();})},
     ], rows), mk('div','gov-list-footer', notice('Ricerca e filtri sulla pagina corrente.'),
-      govPager({page,hasNext,onPrevious:()=>load(page-1),onNext:()=>load(page+1)})));
+      govPager({page,hasNext,onPrevious:pager.go('previous',()=>load(page-1)),onNext:pager.go('next',()=>load(page+1))})));
+    pager.restore(root, page);
     show(rows.find(row => row.public_id === selectedId) ?? rows[0]);
   }
 
@@ -439,7 +595,7 @@ export function governanceCareRelationships({api, store}){
       const [{payload}, locations] = await Promise.all([
         api.governanceCareRelationships(targetPage), sites ? null : careCatalog(api.governanceLocations).catch(() => null),
       ]);
-      if (run !== requestNumber || !node.isConnected) return;
+      if (run !== requestNumber || !node.isConnected) return false;
       if (locations) sites = new Map(locations.map(row => [row.public_id, labelWithCode(row.name,row.code)]));
       page = targetPage;
       items = payload.items;
@@ -452,10 +608,13 @@ export function governanceCareRelationships({api, store}){
       selectedId = preferredId;
       loading = false;
       render();
+      return true;
     } catch (error) {
-      if (run !== requestNumber || !node.isConnected) return;
+      if (run !== requestNumber || !node.isConnected) return false;
       items = [];
+      pager.reset();
       root.replaceChildren(serviceError(error, () => load(targetPage, preferredId)));
+      return false;
     }
   }
 
@@ -466,57 +625,11 @@ export function governanceCareRelationships({api, store}){
     return true;
   }
 
-  function create(trigger) {
-    const patient = h('input',{name:'patient_public_id',required:true,autocomplete:'off',
-      pattern:'[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'});
-    const doctor = select('practitioner_public_id', [['','Seleziona un professionista']]);
-    const site = select('location_public_id', [['','Seleziona una sede']]);
-    // The options are not part of the accessible name of the native selects.
-    doctor.setAttribute('aria-label','Professionista');
-    site.setAttribute('aria-label','Sede');
-    doctor.required = site.required = true;
-    const catalogs = h('div', {role:'status', text:'Caricamento di sedi e professionisti…'});
-    const content = [
-      field('ID pubblico del paziente', patient), catalogs, field('Professionista', doctor), field('Sede', site),
-      field('Valida dal (UTC)', h('input',{type:'datetime-local',name:'valid_from',required:true})),
-      field('Valida fino al (UTC)', h('input',{type:'datetime-local',name:'valid_until',required:true})),
-    ];
-    const {modal,save,feedback:formFeedback} = careCommandDialog({
-      title:'Nuova relazione longitudinale',content,trigger,submitLabel:'Crea relazione',missingFocus:focusDetail,
-      submit:async values => {
-        const from = new Date(`${values.valid_from}Z`);
-        const until = new Date(`${values.valid_until}Z`);
-        if (until <= from || until - from > 365 * 86400000) {
-          formFeedback.replaceChildren(alertBox('Indica un termine successivo all’inizio, entro 365 giorni.', 'danger'));
-          modal.querySelector('[name=valid_until]').focus();
-          return false;
-        }
-        const result = await api.createCareRelationship({...values,valid_from:from.toISOString(),valid_until:until.toISOString()});
-        return afterMutation(result, 1, 'Relazione creata.');
-      },
-    });
-    save.disabled = true;
-    async function loadCatalogs() {
-      catalogs.textContent = 'Caricamento di sedi e professionisti…';
-      try {
-        const [locations, doctors] = await Promise.all([careCatalog(api.governanceLocations),careCatalog(api.governancePractitioners)]);
-        if (!modal.open) return;
-        for (const row of locations.filter(item=>item.status==='ACTIVE')) site.append(h('option',{value:row.public_id,text:labelWithCode(row.name,row.code)}));
-        for (const row of doctors.filter(item=>item.status==='ACTIVE' && item.staff_status==='ACTIVE')) {
-          doctor.append(h('option',{value:row.public_id,text:`${row.display_name} · ${row.employee_code}`}));
-        }
-        save.disabled = site.options.length < 2 || doctor.options.length < 2;
-        catalogs.textContent = save.disabled ? 'Sedi o professionisti attivi non disponibili.' : '';
-      } catch {
-        if (modal.open) catalogs.replaceChildren(alertBox('Impossibile caricare sedi e professionisti.', 'danger'), btn('Riprova',loadCatalogs));
-      }
-    }
-    loadCatalogs();
-  }
-
   function revoke(row, trigger) {
+    const before = {status: row.status, version: row.version};   // the state the command was confirmed against
     careCommandDialog({
-      title:'Revoca relazione',trigger,submitLabel:'Conferma revoca',cancelFirst:true,missingFocus:focusDetail,
+      title:'Revoca relazione',trigger,submitLabel:'Conferma revoca',cancelFirst:true,missingFocus:focusDetail,onConflict:()=>load(page,row.public_id),
+      onUncertain:async()=>(await load(page,row.public_id))?{before,found:items.find(item=>item.public_id===row.public_id)}:null,
       content:[
         h('p',{text:'La revoca termina la relazione e conserva il record nello storico.'}),
         dl([['Paziente',row.patient?.display_name],['Professionista',row.practitioner?.display_name],['Ambito',siteLabel(row)]]),
@@ -525,30 +638,96 @@ export function governanceCareRelationships({api, store}){
     });
   }
 
-  if (canManage) node.querySelector('.page-header .cluster').append(btn('Nuova relazione',event=>create(event.currentTarget),'button'));
+  // C07 DEC-C07-04: creating a relationship from the UI would need the patient's identifier typed by hand (ADR-031 §9 asks
+  // for a guided, minimized search that does not exist yet). The command stays unavailable here, with its reason stated.
+  if (canManage) node.append(info('Nuove relazioni non disponibili da questa pagina',
+    'La creazione richiede una ricerca guidata e minimizzata del paziente, non ancora disponibile. Le relazioni esistenti restano consultabili e revocabili.'));
   for (const control of [search,type,status,practitioner]) control.addEventListener(control===search?'input':'change',render);
   node.append(feedback, mk('div','gov-grid gov-grid--side',mk('div','gov-column',
     card('',mk('div','gov-filter-panel',field('Ricerca',search),mk('div','gov-filter-grid gov-filter-grid--three',
-      field('Tipo',type),field('Stato',status),field('Professionista',practitioner))),root)),detail));
+      field('Tipo',type),field('Stato',status),field('Professionista',practitioner))),root)),detail), pager.announcer);
   queueMicrotask(()=>load());
   return node;
 }
 
 // F43 auxiliary navigation surfaces: each uses existing read-only projections.
-export function governanceOverview({api}){
- const node=main('Panoramica','Quadro sintetico delle risorse organizzative disponibili nel perimetro autorizzato.');
- node.classList.add('gov-manager-page');
- const grid=mk('div','gov-grid gov-overview-grid');node.append(grid);
- const sections=[['Sedi',()=>api.governanceLocations(1)],['Stanze',()=>api.governanceRooms(1)],['Prestazioni',()=>api.governanceServices(1)],['Professionisti',()=>api.governancePractitioners(1)]];
- for(const [title,load] of sections){const value=card(title,loadingState());grid.append(value);load().then(r=>{if(!value.isConnected)return;const count=r.payload?.total;value.replaceChildren(h('h2',{text:title}),h('strong',{className:'gov-overview-count',text:Number.isFinite(count)?String(count):'—'}),notice('Elementi presenti nel perimetro consentito.'));}).catch(e=>value.replaceChildren(h('h2',{text:title}),serviceError(e)));}
- node.append(info('Governance organizzativa','La panoramica non include dati clinici. Per operazioni di gestione usa soltanto le funzionalità esplicitamente autorizzate dal server.'));return node;
+// C07-T8 directional overview: documented aggregates from existing read projections, each scoped by the server
+// (site scope included) and requested only with its capability. Counts only: no patient identifiers are shown.
+const APPOINTMENT_STATUSES=[['BOOKED','Prenotati'],['CHECKED_IN','Accettati'],['FULFILLED','Erogati'],['CANCELLED','Annullati'],['NO_SHOW','Non presentati']];
+let kpiSerial=0;
+function kpiSection({title,glyph,definition,links=[],load}){
+ const id=`gov-kpi-${++kpiSerial}`;let calls=0;
+ const body=mk('div','gov-kpi-body',loadingState(`Caricamento: ${title}…`));
+ const region=h('section',{className:'card gov-card gov-kpi-section','aria-labelledby':id},
+  mk('div','gov-section-heading',mk('span','gov-section-heading__icon',icon(glyph)),mk('div','gov-section-heading__copy',h('h2',{id,text:title}),h('p',{text:definition}))),
+  body,links.length?mk('div','gov-kpi-links',...links.map(([href,label])=>h('a',{className:'button button--quiet',href,'data-route':true,text:label}))):null);
+ // RV-C07-07 F2: only the latest request renders (a slow answer for a site no longer selected is ignored).
+ const run=async()=>{
+  const call=++calls;
+  body.replaceChildren(loadingState(`Caricamento: ${title}…`));
+  try{const entries=await load();if(call!==calls||!region.isConnected)return;
+   body.replaceChildren(h('dl',{className:'gov-kpi-grid'},...entries.map(([label,value])=>mk('div','gov-kpi',h('dt',{className:'gov-kpi__label',text:label}),h('dd',{className:'gov-kpi__value',text:Number.isFinite(value)?String(value):'Non disponibile'})))));
+  }catch(error){if(call===calls&&region.isConnected)body.replaceChildren(serviceError(error,run,{headingLevel:3}));}
+ };
+ region.refresh=run;queueMicrotask(run);return region;
+}
+// EXT-C07-04: a count is shown only when the server sent a non-negative integer; null, "", a missing field, a negative or a
+// fractional value is "Non disponibile", never 0. A total that depends on an unavailable count is unavailable too.
+export const countOf=(value)=>(typeof value==='number'&&Number.isInteger(value)&&value>=0)?value:NaN;
+const sumOf=(values)=>values.every(Number.isFinite)?values.reduce((sum,value)=>sum+value,0):NaN;
+export function governanceOverview({api,store,session}){
+ const node=main('Panoramica','Indicatori di sintesi del perimetro autorizzato. Ogni valore indica la propria definizione e la fonte.');
+ node.classList.add('gov-manager-page','gov-overview');
+ const can=(code)=>Boolean(store?.hasCapability(code));
+ const today=romeDay();
+ const grid=mk('div','gov-grid gov-overview-kpis');
+ // DEC-C07-10: an organization-wide manager may narrow the site-scoped aggregates to one site (the server re-checks the
+ // site and never widens a site-bound manager). Credentials and structure stay organization-level.
+ let site='';const scoped=[];const scope=(region)=>(scoped.push(region),region);
+ const orgWide=session?.workplace&&session.workplace.location_name==null&&can('organization.read')&&(can('appointment.manage')||can('care_relationship.manage'));
+ if(orgWide){
+  const siteSelect=h('select',{name:'overview_site',id:'overview-site'},h('option',{value:'',text:'Tutte le sedi'}));
+  const filterBar=mk('div','gov-overview-filter',field('Sede degli indicatori di sede',siteSelect),h('p',{className:'muted',text:'Il filtro riguarda appuntamenti e relazioni assistenziali; credenziali e struttura restano dell’intera organizzazione.'}));
+  node.append(filterBar);
+  careCatalog(api.governanceLocations).then(rows=>{if(!siteSelect.isConnected)return;siteSelect.append(...rows.map(r=>h('option',{value:r.public_id,text:labelWithCode(r.name,r.code)})));})
+   .catch(()=>{siteSelect.disabled=true;filterBar.append(h('p',{className:'muted',text:'Elenco delle sedi non disponibile: gli indicatori restano dell’intera organizzazione.'}));});
+  siteSelect.addEventListener('change',()=>{site=siteSelect.value;scoped.forEach(region=>region.refresh());});
+ }
+ node.append(grid);
+ if(can('appointment.manage'))grid.append(scope(kpiSection({title:'Appuntamenti di oggi',glyph:'calendar-days',
+  definition:`Appuntamenti del giorno ${date(today)} (calendario Europe/Rome) nel perimetro di sede autorizzato, per stato attuale. Solo totali.`,
+  // DEC-C07-17 / EXT-C07-03: one server-side aggregate (counts only) instead of one list request per status.
+  load:async()=>{const data=await api.governanceAppointmentCounts(today,site);const totals=APPOINTMENT_STATUSES.map(([status])=>countOf(data?.counts?.[status]));
+   return [...APPOINTMENT_STATUSES.map(([,label],i)=>[label,totals[i]]),['Totale',sumOf(totals)]];}})));
+ if(can('staff.read'))grid.append(kpiSection({title:'Credenziali professionali',glyph:'shield-check',
+  definition:'Professionisti dell’organizzazione per stato della credenziale oggi. In vigore: stato valido, verificata e oggi compreso tra inizio e fine (la stessa regola sulle credenziali usata per le prenotazioni). Scaduta: nessuna in vigore e una è terminata. In scadenza: la copertura, rinnovi contigui compresi, termina entro 30 giorni. Ogni professionista è contato una volta.',
+  links:[['/app/manager/practitioners','Apri professionisti']],
+  // C07 final EXT-C07-05: one server aggregate (app/v2/governance/kpis.py, same rule and case table as credentialSummary).
+  load:async()=>{const counts=(await api.governanceCredentialCounts())?.counts;
+   return [['Scadute',countOf(counts?.expired)],['In scadenza entro 30 giorni',countOf(counts?.expiring)],['Non in vigore (revocata, in attesa o futura)',countOf(counts?.not_in_force)],
+    ['Valida ma non verificata (non prenotabile)',countOf(counts?.unverified)],['Senza credenziale registrata',countOf(counts?.without)]];}}));
+ if(can('care_relationship.manage'))grid.append(scope(kpiSection({title:'Relazioni assistenziali',glyph:'arrow-left-right',
+  definition:'Relazioni longitudinali attive che terminano nei prossimi 30 giorni, nel perimetro autorizzato. Solo conteggio: nessun dato dei pazienti è mostrato.',
+  links:[['/app/manager/care-relationships','Apri relazioni assistenziali']],
+  load:async()=>{const data=await api.governanceCareRelationshipCounts(site);return [['Longitudinali in scadenza entro 30 giorni',countOf(data?.longitudinal_expiring)]];}})));
+ // C07 final EXT-C07-05: one server aggregate (GET /governance/structure-counts, organization.read) with one key per list the
+ // manager may read; a label is shown only with the capability of its list (catalog.manage for services, RV01-2).
+ const structure=can('organization.read')?[['Sedi','locations'],['Stanze','rooms'],can('catalog.manage')&&['Prestazioni','services'],
+  can('staff.read')&&['Professionisti','practitioners']].filter(Boolean):[];
+ if(structure.length)grid.append(kpiSection({title:'Struttura',glyph:'building',
+  definition:'Elementi presenti nel perimetro consentito, in qualsiasi stato.',
+  links:[can('organization.read')&&['/app/manager/locations-rooms','Apri sedi e stanze'],can('catalog.manage')&&['/app/manager/services','Apri prestazioni']].filter(Boolean),
+  load:async()=>{const data=await api.governanceStructureCounts();return structure.map(([label,key])=>[label,countOf(data?.[key])]);}}));
+ node.append(info('Indicatori non disponibili','Accessi clinici in corso e altri dati clinici non sono mostrati: la Direzione non ha accesso al dossier clinico e non esiste una proiezione aggregata autorizzata.'));
+ return node;
 }
 export function governanceLocationsRooms(ctx){
  const node=governanceOrganization(ctx);node.querySelector('.page-header h1').textContent='Sedi e stanze';node.querySelector('.page-intro').textContent='Consulta sedi operative, locali e relative destinazioni d’uso.';node.querySelector('.gov-organization-hero')?.remove();return node;
 }
 export function governanceStaff({api}){
- const node=main('Staff','Consulta il personale del poliambulatorio nel perimetro autorizzato.');const search=input('search','Cerca nome o codice…');const root=mk('div','gov-staff-list',loadingState());let page=1,items=[],hasNext=false;
- function render(){const filtered=items.filter(r=>localSearch(`${r.first_name} ${r.last_name} ${r.employee_code}`,search.value));root.replaceChildren(emptyOrTable([{label:'Nome',render:r=>`${r.first_name} ${r.last_name}`},{label:'Codice',key:'employee_code'},{label:'Stato',render:r=>statusBadge(r.status)}],filtered),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}})));}
- async function load(){root.replaceChildren(loadingState());try{const result=await api.listStaff(page,25);items=result.payload.items;hasNext=Boolean(result.payload.links?.next);render();}catch(e){root.replaceChildren(serviceError(e,load));}}
- search.addEventListener('input',render);node.append(card('Personale',field('Ricerca',search),root));queueMicrotask(load);return node;
+ const node=main('Staff','Consulta il personale del poliambulatorio nel perimetro autorizzato.');const search=input('search','Cerca nome o codice…');const root=mk('div','gov-staff-list',loadingState());let page=1,items=[],hasNext=false,run=0;const pager=pagerFocus();
+ function render(){const filtered=items.filter(r=>localSearch(`${r.first_name} ${r.last_name} ${r.employee_code}`,search.value));root.replaceChildren(emptyOrTable([{label:'Nome',render:r=>`${r.first_name} ${r.last_name}`},{label:'Codice',key:'employee_code'},{label:'Stato',render:r=>statusBadge(r.status)}],filtered),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:pager.go('previous',()=>{page--;load()}),onNext:pager.go('next',()=>{page++;load()})})));pager.restore(root,page);}
+ // C07-T9: only the latest request may render (a slow earlier page never replaces a later one).
+ async function load(){const call=++run;root.replaceChildren(loadingState());try{const result=await api.listStaff(page,25);if(call!==run)return;items=result.payload.items;hasNext=Boolean(result.payload.links?.next);render();}catch(e){if(call!==run)return;pager.reset();root.replaceChildren(serviceError(e,load));}}
+ search.addEventListener('input',render);node.append(card('Personale',field('Ricerca',search),root),pager.announcer);queueMicrotask(load);return node;
 }

@@ -165,8 +165,9 @@ Nessuna capability è stata aggiunta né tolta alla matrice. Le restrizioni segu
 | Inviti `POST /admin/staff-accounts` | solo RECEPTION, DOCTOR, NURSE | solo RECEPTION, DOCTOR, NURSE | HEALTH_MANAGER e AUDITOR: SysAdmin (`identity.user.manage`) |
 | Anteprima e disattivazione delle regole di disponibilità (DEC-C07-05) | solo regole della propria sede; regole di organizzazione 403 | intera organizzazione (`organization.manage`) | — |
 | Anteprima d'impatto della disattivazione di professionisti e staff (DEC-C07-06) | 403 `OUT_OF_SCOPE` | consentita (`staff.manage`), soli conteggi | — |
+| Elenco dei professionisti `GET /governance/practitioners` (`staff.read`, R01 F24) | soli professionisti con un legame vivo con la propria sede, proiezione minima senza numeri di iscrizione o credenziale | intera organizzazione, proiezione completa | — |
 | Filtro di sede degli aggregati (DEC-C07-10) | solo la propria sede (altre 404) | qualsiasi sede della propria organizzazione | sottoinsiemi arbitrari: C08 |
-| Aggregati della Panoramica: credenziali (`staff.read`) e struttura (`organization.read`) (C07 chiusura definitiva, EXT-C07-05) | struttura limitata alla propria sede per sedi e stanze; credenziali e altri totali dell'organizzazione, come gli elenchi già leggibili | intera organizzazione | — (soli conteggi, nessun nuovo grant) |
+| Aggregati della Panoramica: credenziali (`staff.read`) e struttura (`organization.read`) (C07 chiusura definitiva, EXT-C07-05) | struttura limitata alla propria sede per sedi, stanze e professionisti; credenziali sui soli professionisti pertinenti alla sede (R01, F24); prestazioni dell'organizzazione | intera organizzazione | — (soli conteggi, nessun nuovo grant) |
 
 Nell'interfaccia il comando «Pubblica questa bozza» è offerto solo a chi ha `privacy.notice.manage` e nessuna sede di lavoro (C07-F60); il rifiuto 403 del servizio per il Health Manager di sede resta la regola.
 

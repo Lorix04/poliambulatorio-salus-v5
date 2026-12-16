@@ -29,8 +29,9 @@ entrano nel probe soltanto nelle fasi 11 e 12.
 sessione, CSRF, capability di gestione esistente e `If-Match`. I resource type
 Core sono `organizations`, `locations`, `rooms`, `specialties`, `services`,
 `patients`, `staff`, `practitioners`; le action sono `activate`, `inactivate`, `archive`,
-`restore` e, soltanto per Patient, `mark-deceased`. L'input contiene il solo
-`reason_code` amministrativo. Successo `200` con public ID, stato e versione;
+`restore` e, soltanto per Patient, `mark-deceased`. L'input contiene il
+`reason_code` amministrativo e, per la disattivazione di professionisti e staff,
+i conteggi confermati (`expected_counts`, [R01](#r01--integrità-di-governance-e-perimetro-di-sede)). Successo `200` con public ID, stato e versione;
 `428/412` per precondition mancante/stale, `409 INVALID_STATE_TRANSITION` per
 transizione non ammessa e masked `404` per risorsa fuori scope. Non esiste una
 route delete/purge Core.
@@ -174,7 +175,7 @@ asincrona.
 | Method/path | Auth/role/permission | Output minimizzato | Confine |
 |---|---|---|---|
 | `GET /api/v2/governance/organization`, `/locations`, `/rooms`, `/services` | Health Manager, permission specifica | master data scoped e paginati | nessun dato clinico |
-| `GET /api/v2/governance/practitioners` | Health Manager `staff.read` | staff, credenziali, ruoli e servizi | organization scoped |
+| `GET /api/v2/governance/practitioners` | Health Manager `staff.read` | staff, credenziali, ruoli e servizi; `archived=true` per i soli archiviati | organizzazione, oppure (R01, F24) soli professionisti pertinenti alla sede con proiezione minima per un Health Manager di sede; l'Auditor mantiene la lettura precedente |
 | `GET /api/v2/governance/privacy-notices` | Health Manager `privacy.notice.manage` | storico versioni e stato | body della sola informativa |
 | `GET /api/v2/governance/care-relationships` | Health Manager `care_relationship.manage` | metadati di relazione | nessun dossier/referto/osservazione |
 | `GET /api/v2/admin/provisioning-options` | identity manager | organizzazioni/sedi consentite con nome e codice amministrativo, ruoli staff | esclude PATIENT e SYSADMIN; nessun grant implicito |
@@ -407,7 +408,7 @@ DTO delle asserzioni (C05.2-final, EXT-C052-01): `clinical_code_public_id`; `his
   - **RV03-05:** `POST` di un template che si sovrappone a un template `ACTIVE` dello stesso professionista e della stessa sede (stesso giorno, orari e periodi intersecanti, stessa prestazione o almeno uno dei due senza prestazione) dà `409 AVAILABILITY_RULE_OVERLAP`. Un template disattivato non blocca.
 - **DEC-C07-06: `GET /admin/lifecycle/{practitioners|staff}/{id}/impact`** (permesso `staff.manage`, soltanto principal dell'intera organizzazione: un principal di sede riceve `403` + `ACCESS_DENIED`; risorsa sconosciuta o di altra organizzazione `404`).
   - Restituisce `{"data":{"resource_type","public_id","status","version","counts":{"future_appointments","open_encounters","active_care_relationships","nurse_assignments","own_participations"}}}` con l'`ETag` atteso dalla transizione (`"practitioner:{id}:{version}"` o `"staff:{id}:{version}"`). Soli conteggi, nessun nome né identificativo di paziente; l'anteprima non scrive nulla.
-  - La transizione `POST /admin/lifecycle/.../inactivate` resta invariata e non modifica appuntamenti, visite, relazioni di cura o assegnazioni (nessuna riassegnazione automatica, DEC-C07-07).
+  - La transizione `POST /admin/lifecycle/.../inactivate` (dal R01 con i conteggi confermati, vedi sotto) non modifica appuntamenti, visite, relazioni di cura o assegnazioni (nessuna riassegnazione automatica, DEC-C07-07).
 - **DEC-C07-10: filtro di sede reale per gli aggregati.** `GET /governance/appointment-counts` e `GET /governance/care-relationship-counts` accettano `location_public_id` (UUID, facoltativo). Il filtro può soltanto restringere: per un principal dell'organizzazione limita il conteggio a quella sede; per un principal di sede la propria sede equivale all'assenza di filtro e ogni altra sede dà `404`; una sede sconosciuta o di un'altra organizzazione dà `404`. Per le relazioni vale la stessa regola di sede di `relationship_scope`. Sottoinsiemi arbitrari di sedi: C08.
 
 ### C07 — chiusura tecnica definitiva (2026-12-14)
@@ -425,3 +426,41 @@ DTO delle asserzioni (C05.2-final, EXT-C052-01): `clinical_code_public_id`; `his
   - `GET /governance/credential-counts` richiede `staff.read` e restituisce `{"data":{"local_date","horizon_days":30,"counts":{"expired","expiring","not_in_force","unverified","without"},"total"}}` sui professionisti dell'organizzazione. «In vigore» è la stessa regola della prenotazione (`credential_is_bookable`: stato `VALID`, verificata, giorno civile compreso tra inizio e fine); le categorie sono quelle già mostrate, verificate contro una tabella di casi condivisa con il frontend. Nessun nome, codice o numero di credenziale.
   - `GET /governance/structure-counts` richiede `organization.read` e restituisce una chiave per ogni elenco che il principal può già leggere: `locations` e `rooms` (`organization.read`, limitati alla sede per un principal di sede), `services` (`catalog.manage`), `practitioners` (`staff.read`).
 - **EXT-C07-08:** `GET /governance/care-relationship-counts` conta solo relazioni già iniziate (`valid_from` ≤ adesso).
+
+## R01 — Integrità di governance e perimetro di sede
+
+Nessuna migrazione, nessun nuovo grant, nessun nuovo tipo di evento di audit.
+
+- **Transizioni di `practitioners` e `staff` (REV-F2).** Il percorso è `ACTIVE → INACTIVE → ARCHIVED`. `archive` da `ACTIVE` è rifiutato con `409 INVALID_STATE_TRANSITION`; `restore` porta a `INACTIVE` e serve poi un `activate` esplicito. Le altre risorse mantengono le proprie transizioni.
+- **Motivi.**
+  - Disattivazione di un Practitioner, e di uno StaffMember collegato a un Practitioner: `LEFT_ORGANIZATION`, `TEMPORARY_SUSPENSION`, `CREATED_IN_ERROR`, `ADMINISTRATIVE_CORRECTION`.
+  - Archiviazione di un Practitioner o di uno StaffMember: `LEFT_ORGANIZATION`, `CREATED_IN_ERROR`, `ADMINISTRATIVE_CORRECTION`.
+  - Fuori elenco: `422 REASON_NOT_ALLOWED`. La disattivazione di uno StaffMember senza Practitioner, l'attivazione e il ripristino mantengono il contratto `^[A-Z0-9_]+$`.
+- **`expected_counts` (EXT-C07-06).** Corpo di `inactivate`:
+
+  ```json
+  {"reason_code": "TEMPORARY_SUSPENSION",
+   "expected_counts": {"future_appointments": 3, "open_encounters": 1, "active_care_relationships": 2,
+                       "nurse_assignments": 1, "own_participations": 0}}
+  ```
+
+  - I cinque valori sono quelli di `GET …/impact`: tutti obbligatori, interi non negativi, senza altre chiavi; altrimenti `422 VALIDATION_ERROR`.
+  - Sono obbligatori per un Practitioner e per uno StaffMember collegato a un Practitioner; facoltativi, ma verificati se presenti, per uno StaffMember non collegato; rifiutati con `422 VALIDATION_ERROR` per ogni altra operazione.
+  - Il server ricalcola i conteggi dopo i lock, con l'orologio corrente. Qualsiasi differenza, in aumento o in diminuzione, dà `409 LIFECYCLE_IMPACT_CHANGED` e non modifica nulla. Lo stesso codice vale se il collegamento a un Practitioner compare mentre la disattivazione dello StaffMember attende i lock; se il collegamento esiste già alla richiesta, valgono subito motivi e conteggi dello StaffMember collegato. Anche il solo passare del tempo può cambiare un conteggio (fine di una visita o di una relazione).
+  - `If-Match` resta obbligatorio. I conteggi non entrano nei log né nell'audit.
+  - **Limiti accettati:** due insiemi diversi di attività con gli stessi cinque conteggi non sono distinguibili; le scritture che soltanto riducono un conteggio (annullamento, chiusura, revoca) non sono serializzate con il lifecycle e possono essere confermate subito dopo il ricalcolo.
+  - Non esiste alcun parametro che forzi o ignori il controllo.
+- **Ordine dei rifiuti:** `403` permesso, `428` `If-Match` assente, `403` perimetro, `422` motivo o conteggi, `404`, `412` versione, `409` stato, `409 LIFECYCLE_IMPACT_CHANGED`. Solo per la disattivazione di uno StaffMember collegato a un Practitioner motivo e conteggi sono verificati dopo il `404`, perché il collegamento è un dato della risorsa; i motivi di archiviazione sono verificati prima per qualsiasi identificativo. Se il collegamento compare durante l'attesa dei lock, il `409 LIFECYCLE_IMPACT_CHANGED` segue il `412`. `403`, `404` e `422` non acquisiscono lock. Un `If-Match` malformato o di un'altra risorsa è `412` prima di questi controlli. La validazione di forma del corpo precede tutto (INT-05).
+- **`POST /care-relationships/longitudinal` (R02-2).** Paziente, professionista, StaffMember, sede e assegnazione DOCTOR sono riverificati nella transazione dopo i lock condivisi con il lifecycle. Se la disattivazione è confermata per prima, la creazione è rifiutata (`409 INVALID_STATE_TRANSITION`, o `404` per paziente o sede); se la creazione è confermata per prima, la disattivazione la trova nei conteggi. Il contratto HTTP è invariato.
+- **`POST /encounters/{id}/participants`.** Practitioner responsabile, il suo StaffMember, lo StaffMember e il ruolo corrente del Nurse sono riverificati sotto lock condivisi e con l'orologio successivo all'attesa; una disattivazione o un cambio di ruolo concorrente dà `404` mascherato, altrimenti la disattivazione conta l'assegnazione. Nessuna regola nuova.
+- **Attesa limitata dei lock (Q05, alternativa B; la politica generale V2 resta in C08 con OT-01).**
+  - Vale per `POST /admin/lifecycle/{risorsa}/{id}/{azione}`, `POST /care-relationships/longitudinal`, `POST /encounters/{id}/participants` e `POST /admin/practitioners`. Le altre scritture, prenotazioni e registrazioni cliniche comprese, attendono come prima: possono quindi attendere anche una di queste quattro, per la somma delle sue attese.
+  - Il limite è 5 secondi per **ogni** lock advisory o di riga atteso nella transazione, controllo di autorizzazione compreso (`lock_timeout` locale alla transazione: nessuna impostazione globale di PostgreSQL, del ruolo o del pool). Superato il limite: rollback, poi `409 LOCK_WAIT_TIMEOUT`; nessuna riga, nessun evento di successo, nessun reinvio automatico. La stessa richiesta, ripetuta esplicitamente dopo il rilascio, segue tutti i controlli.
+  - Non è un limite della richiesta: attese su più lock si sommano e possono superare i 15 secondi dopo i quali il client interrompe la lettura. In quel caso il client mostra un esito non confermato, come per ogni risposta persa. Le letture della sessione e del permesso, in transazioni precedenti, non hanno il limite.
+  - Operation token (ADR-049): dopo `LOCK_WAIT_TIMEOUT` il token resta `NOT_EXECUTED` e riutilizzabile. Se l'attesa riguarda il token o la chiave di idempotenza, chi li tiene può essere la stessa operazione in corso: la risposta è `409 IDEMPOTENCY_REQUEST_IN_PROGRESS`, esito incerto da riconciliare.
+- **`GET /governance/practitioners` per l'Health Manager di sede (F24).** L'Auditor mantiene la lettura precedente (con in più `valid_from` in `roles[]` e `services[]`), esclusi gli archiviati dall'elenco ordinario. F24 riduce i dati letti: non è un confine di autorizzazione per le scritture.
+  - Contiene i professionisti con almeno un legame vivo, in vigore o futuro, con la sede: `PractitionerRole` della sede o dell'intera organizzazione, `PractitionerService` della sede, template di disponibilità non concluso, eccezione `ADD` non passata, assegnazione DOCTOR della sede o dell'intera organizzazione. Legami scaduti, revocati o storici e relazioni di cura non danno appartenenza.
+  - Campi: `public_id`, `display_name`, `employee_code`, `status`, `staff_status`, `credentials[] {status, verified, valid_until}`, `roles[]` e `services[]` vivi della sede o senza sede (con `valid_from`, anche futuro), `membership` (`CURRENT` | `FUTURE`), `membership_from` (primo giorno, solo se `FUTURE`), `also_at_other_sites` (booleano: legame in vigore con un'altra sede, senza indicarla). Nessun numero di iscrizione o di credenziale, nessun ente, nessun identificativo dello staff.
+  - Un principal dell'intera organizzazione mantiene la proiezione completa, con in più `valid_from` in `roles[]` e `services[]`.
+  - Gli archiviati (Practitioner o StaffMember) sono esclusi; `archived=true` elenca soltanto loro, nello stesso perimetro.
+  - `total`, paginazione, `credential-counts` e la chiave `practitioners` di `structure-counts` usano lo stesso perimetro; un professionista con più legami conta una volta.

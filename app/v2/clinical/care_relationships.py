@@ -26,7 +26,9 @@ from app.v2.identity.errors import (
 )
 from app.v2.organization.models import Location, Patient, Practitioner, StaffMember
 from app.v2.identity.models import Role, UserRole
+from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.shared.clock import Clock
+from app.v2.shared.lock_wait import bounded_lock_waits
 
 
 SCOPE_CAPABILITIES = {
@@ -79,6 +81,7 @@ class CareRelationshipService:
     def __init__(self, clock: Clock, audit: AuditWriter) -> None:
         self.clock = clock
         self.audit = audit
+        self.locks = SchedulingLockManager()  # stateless: transaction advisory locks of PostgreSQL
 
     def effective_capabilities(self, db: DbSession, *, patient_id: int, practitioner_id: int, organization_id=None, location_id=None) -> frozenset[str]:
         now = self.clock.now()
@@ -182,47 +185,25 @@ class CareRelationshipService:
             raise ReasonNotAllowedError()                      # backstop: the API already answers 422 VALIDATION_ERROR
         now = self.clock.now()
         self._check_interval(activation, valid_from, valid_until, now)   # early refusal; repeated after the pair lock
-        with db.begin():
-            # DEC-C07-14: only an ACTIVE patient can receive a new manual relationship. A non-ACTIVE patient is answered as
-            # not found: the Health Manager has no patient read and must not learn the patient's status.
-            patient = db.scalar(select(Patient).where(Patient.public_id == patient_public_id, Patient.organization_id == principal.organization_id, Patient.status == "ACTIVE"))
-            practitioner = db.scalar(select(Practitioner).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(Practitioner.public_id == practitioner_public_id, StaffMember.organization_id == principal.organization_id))
-            if patient is None or practitioner is None:
-                raise ResourceNotFoundError()
-            target_assignment = db.scalar(select(UserRole).join(Role, Role.id == UserRole.role_id).join(StaffMember, StaffMember.user_id == UserRole.user_id).where(
-                StaffMember.id == practitioner.staff_member_id, UserRole.organization_id == principal.organization_id,
-                UserRole.is_current.is_(True), UserRole.active.is_(True), Role.code == 'DOCTOR', Role.active.is_(True),
-                or_(UserRole.valid_from.is_(None), UserRole.valid_from <= now),
-                or_(UserRole.valid_until.is_(None), now < UserRole.valid_until),
-            ))
-            site_id = principal.location_id
-            if location_public_id is not None:
-                site = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == principal.organization_id, Location.status == 'ACTIVE'))
-                if site is None or (principal.location_id is not None and site.id != principal.location_id):
-                    raise ResourceNotFoundError()
-                site_id = site.id
-            elif site_id is None and target_assignment is not None:
-                # A new grant may snapshot the target's current, explicit site.
-                # This is grant creation, never historical-data inference.
-                site_id = target_assignment.location_id
-            if site_id is None:
-                raise CareLocationRequiredError()
-            site = db.scalar(select(Location).where(Location.id == site_id, Location.organization_id == principal.organization_id, Location.status == 'ACTIVE'))
-            if site is None:
-                raise ResourceNotFoundError()
-            if target_assignment is not None and target_assignment.location_id is not None and target_assignment.location_id != site_id:
-                raise ResourceNotFoundError()
-            # DEC-C07-03: the recipient is an ACTIVE practitioner whose StaffMember is ACTIVE and who holds a current DOCTOR
-            # assignment coherent with the site (checked above). No non-clinical recipient can receive the grant.
-            staff = db.get(StaffMember, practitioner.staff_member_id)
-            if practitioner.status != "ACTIVE" or staff is None or staff.status != "ACTIVE" or target_assignment is None:
-                raise InvalidStateError()
+        with bounded_lock_waits(db), db.begin():
+            # R01-D (R02-2): the checks run twice. The first run only resolves the identifiers and refuses early; then the
+            # creation takes, shared, the same advisory keys a booking takes and a lifecycle change takes exclusively
+            # (practitioner, patient, site) and runs them again on fresh rows. A deactivation first is seen here; a creation
+            # first is waited for, and counted, by the deactivation.
+            patient, practitioner, site_id, _ = self._recipient(db, principal, patient_public_id, practitioner_public_id, location_public_id, now)
+            self.locks.acquire_shared(db, {("patient", patient.id, "global"), ("practitioner", practitioner.id, "global"), ("location", site_id, "global")})
+            patient, practitioner, confirmed_site, assignment = self._recipient(
+                db, principal, patient_public_id, practitioner_public_id, location_public_id, self.clock.now(), lock=True)
+            if confirmed_site != site_id:
+                raise InvalidStateError()                      # the Doctor's site changed meanwhile: its key is not held
             # DEC-C07-15: serialize every creation for the pair, then refuse an effective overlapping duplicate. A row
             # without a resolved site (location NULL) covers every site, so it cannot be bypassed by naming one.
             db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _longitudinal_lock_key(principal.organization_id, patient.id, practitioner.id)})
             # C07 final closure: the authoritative instant is read AFTER the pair lock (a wait may be long). NOW starts at
             # that instant; a SCHEDULED start that is no longer strictly future is refused, never made immediate.
             now = self.clock.now()
+            if assignment.valid_until is not None and not now < assignment.valid_until:
+                raise InvalidStateError()                      # R01-D: the Doctor assignment ended while waiting
             valid_from = self._check_interval(activation, valid_from, valid_until, now)
             duplicate = db.scalar(select(CareRelationship.id).where(
                 CareRelationship.organization_id == principal.organization_id,
@@ -241,6 +222,47 @@ class CareRelationshipService:
             row = CareRelationship(organization_id=principal.organization_id, location_id=site_id, scope_level='LOCATION', patient_id=patient.id, practitioner_id=practitioner.id, source="MANUAL", scope="LONGITUDINAL", status="ACTIVE", valid_from=valid_from, valid_until=valid_until, reason_code=reason_code, created_by=principal.user_id, version=1, created_at=now, updated_at=now)
             db.add(row); db.flush(); self._audit(db, principal, "CARE_RELATIONSHIP_CREATED", row.public_id, reason_code)
         return row
+
+    def _recipient(self, db, principal, patient_public_id, practitioner_public_id, location_public_id, now, *, lock: bool = False):
+        """Patient, practitioner, site and current DOCTOR assignment of a new manual relationship, all checked in fresh
+        statements; `lock` also keeps the assignment row as read (FOR SHARE) until the end of the transaction."""
+        fresh = {"populate_existing": True}
+        # DEC-C07-14: only an ACTIVE patient can receive a new manual relationship. A non-ACTIVE patient is answered as
+        # not found: the Health Manager has no patient read and must not learn the patient's status.
+        patient = db.scalar(select(Patient).where(Patient.public_id == patient_public_id, Patient.organization_id == principal.organization_id, Patient.status == "ACTIVE").execution_options(**fresh))
+        found = db.execute(select(Practitioner, StaffMember).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(Practitioner.public_id == practitioner_public_id, StaffMember.organization_id == principal.organization_id).execution_options(**fresh)).one_or_none()
+        if patient is None or found is None:
+            raise ResourceNotFoundError()
+        practitioner, staff = found
+        assignment = select(UserRole).join(Role, Role.id == UserRole.role_id).join(StaffMember, StaffMember.user_id == UserRole.user_id).where(
+            StaffMember.id == practitioner.staff_member_id, UserRole.organization_id == principal.organization_id,
+            UserRole.is_current.is_(True), UserRole.active.is_(True), Role.code == 'DOCTOR', Role.active.is_(True),
+            or_(UserRole.valid_from.is_(None), UserRole.valid_from <= now),
+            or_(UserRole.valid_until.is_(None), now < UserRole.valid_until),
+        ).execution_options(**fresh)
+        target_assignment = db.scalar(assignment.with_for_update(read=True, of=UserRole) if lock else assignment)
+        site_id = principal.location_id
+        if location_public_id is not None:
+            site = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == principal.organization_id, Location.status == 'ACTIVE').execution_options(**fresh))
+            if site is None or (principal.location_id is not None and site.id != principal.location_id):
+                raise ResourceNotFoundError()
+            site_id = site.id
+        elif site_id is None and target_assignment is not None:
+            # A new grant may snapshot the target's current, explicit site.
+            # This is grant creation, never historical-data inference.
+            site_id = target_assignment.location_id
+        if site_id is None:
+            raise CareLocationRequiredError()
+        site = db.scalar(select(Location).where(Location.id == site_id, Location.organization_id == principal.organization_id, Location.status == 'ACTIVE').execution_options(**fresh))
+        if site is None:
+            raise ResourceNotFoundError()
+        if target_assignment is not None and target_assignment.location_id is not None and target_assignment.location_id != site_id:
+            raise ResourceNotFoundError()
+        # DEC-C07-03: the recipient is an ACTIVE practitioner whose StaffMember is ACTIVE and who holds a current DOCTOR
+        # assignment coherent with the site (checked above). No non-clinical recipient can receive the grant.
+        if practitioner.status != "ACTIVE" or staff.status != "ACTIVE" or target_assignment is None:
+            raise InvalidStateError()
+        return patient, practitioner, site_id, target_assignment
 
     @staticmethod
     def _check_interval(activation: str, valid_from, valid_until, now):

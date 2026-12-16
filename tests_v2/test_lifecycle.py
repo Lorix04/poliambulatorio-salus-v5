@@ -16,7 +16,7 @@ from app.v2.appointments.models import Appointment, AppointmentHistory
 from app.v2.appointments.service import AppointmentService
 from app.v2.identity.audit import AuditWriter
 from app.v2.identity.delivery import InMemoryIdentityDelivery
-from app.v2.identity.errors import InvalidStateError, ResourceNotFoundError, SlotAlreadyBookedError
+from app.v2.identity.errors import InvalidStateError, LifecycleImpactChangedError, ResourceNotFoundError, SlotAlreadyBookedError
 from app.v2.identity.models import AuditEvent
 from app.v2.lifecycle.service import LifecycleService
 from app.v2.main import create_app
@@ -29,6 +29,10 @@ from tests_v2.identity_support import AUDIT_HMAC_KEY, NOW, PASSWORD
 from tests_v2.scheduling_support import build_scheduling_fixture
 from tests_v2.test_appointments import first_slot
 from tests_v2.identity_support import complete_mfa_for_tests
+
+
+# R01-C: what the operator confirmed on this fixture, which has no activity when the preview is read.
+NO_ACTIVITY = dict.fromkeys(("future_appointments", "open_encounters", "active_care_relationships", "nurse_assignments", "own_participations"), 0)
 
 
 def services():
@@ -154,17 +158,21 @@ def test_deactivation_race_with_booking_has_only_coherent_outcomes(
     def deactivate():
         barrier.wait()
         with identity_database() as db:
-            lifecycle.transition(
-                db,
-                replace(fixture.principal, location_id=None),  # C07 DEC-C07-01 (setup only): org-wide manager
-                resource_type=resource_type,
-                public_id=target_public_id,
-                action="inactivate",
-                expected_version=1,
-                # C07 final closure I7: a practitioner deactivation takes a reason of the closed list
-                reason_code="TEMPORARY_SUSPENSION" if resource_type == "practitioners" else "OPERATIONS_HOLD",
-                request_id=None,
-            )
+            try:
+                lifecycle.transition(
+                    db,
+                    replace(fixture.principal, location_id=None),  # C07 DEC-C07-01 (setup only): org-wide manager
+                    resource_type=resource_type,
+                    public_id=target_public_id,
+                    action="inactivate",
+                    expected_version=1,
+                    # C07 final closure I7: a practitioner deactivation takes a reason of the closed list
+                    reason_code="TEMPORARY_SUSPENSION" if resource_type == "practitioners" else "OPERATIONS_HOLD",
+                    request_id=None,
+                    expected_counts=NO_ACTIVITY if resource_type == "practitioners" else None,
+                )
+            except LifecycleImpactChangedError:
+                return "impact changed"
         return "inactive"
 
     def book():
@@ -192,11 +200,17 @@ def test_deactivation_race_with_booking_has_only_coherent_outcomes(
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = {pool.submit(deactivate), pool.submit(book)}
         values = {future.result() for future in outcomes}
-    assert "inactive" in values
     with identity_database() as db:
         target = db.get(model, getattr(fixture, id_attribute))
-        assert target.status == "INACTIVE"
-        assert db.scalar(select(func.count()).select_from(Appointment)) in {0, 1}
+        booked = db.scalar(select(func.count()).select_from(Appointment))
+    if resource_type == "practitioners":
+        # R01-C: exactly two outcomes. The booking first changes the impact and the deactivation is refused; the deactivation
+        # first refuses the booking. Never an inactive practitioner with a booking the operator did not confirm.
+        assert (values, target.status, booked) in (({"impact changed", "booked"}, "ACTIVE", 1), ({"inactive", "blocked"}, "INACTIVE", 0))
+        return
+    assert "inactive" in values
+    assert target.status == "INACTIVE"
+    assert booked in {0, 1}
 
 
 def test_archive_vs_update_has_one_versioned_winner(identity_database):
@@ -304,6 +318,7 @@ def test_inactive_master_cannot_receive_new_scheduling_references(
             # C07 final closure I7: a practitioner deactivation takes a reason of the closed list
             reason_code="TEMPORARY_SUSPENSION" if resource_type == "practitioners" else "OPERATIONS_HOLD",
             request_id=None,
+            expected_counts=NO_ACTIVITY if resource_type == "practitioners" else None,
         )
     with identity_database() as db, pytest.raises(ResourceNotFoundError):
         if writer == "exception":

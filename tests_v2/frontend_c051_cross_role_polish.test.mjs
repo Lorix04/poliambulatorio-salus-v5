@@ -45,5 +45,8 @@ test("RV-5: a repeated identical message is re-announced after the live region w
   for (const item of queue) item.fn();
   assert.equal(region.textContent, "Referto finalizzato.");
   const source = await read("../frontend/v2/js/doctor-pages.mjs");
-  assert.match(source, /announceStatus\(status, message\)/);
+  // R01-BL-17: the same call, now in the helper that checks the page again; both outcome functions use it, none writes directly.
+  assert.match(source, /const announceFrom = \(page, message\) => announceStatus\(document\.querySelector\("#route-status"\), message,/);
+  for (const name of ["settleAfterWrite", "showOutcomeOnTop"]) assert.match(source.split(`function ${name}(`)[1].split("\n}")[0], /announceFrom\(page, /, name);
+  assert.doesNotMatch(source, /#route-status"\)\??\.textContent\s*=/);
 });

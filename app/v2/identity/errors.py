@@ -214,6 +214,26 @@ class AvailabilityRuleOverlapError(IdentityError):
     status_code = 409
 
 
+class LifecycleImpactChangedError(IdentityError):
+    """R01-C (EXT-C07-06): the activities a deactivation leaves behind are no longer the ones the operator confirmed (more,
+    fewer, or the professional link of the staff member changed). Nothing was changed; read the impact and confirm again."""
+    code = "LIFECYCLE_IMPACT_CHANGED"
+    status_code = 409
+
+
+class LockWaitTimeoutError(IdentityError):
+    """R01 closure Q05: a bounded write waited too long for a lock held by another operation; its transaction was rolled back
+    before this answer (app/v2/shared/lock_wait.py). Nothing was registered; only an explicit new attempt may follow."""
+    code = "LOCK_WAIT_TIMEOUT"
+    status_code = 409
+
+
+class LifecycleCountsError(IdentityError):
+    """R01-C: the confirmed counts are missing where they are required, or sent to an operation that does not check them."""
+    code = "VALIDATION_ERROR"
+    status_code = 422
+
+
 class PrivacyNoticeCurrentChangedError(IdentityError):
     """C07 DEC-C07-16: the notice in force is no longer the one the operator confirmed; re-read and confirm again."""
     code = "PRIVACY_NOTICE_CURRENT_CHANGED"
@@ -269,6 +289,8 @@ PUBLIC_MESSAGES = {
     "VALIDATION_ERROR": "Request validation failed",
     "CARE_RELATIONSHIP_CONFLICT": "An effective care relationship already covers this period",
     "PRIVACY_NOTICE_CURRENT_CHANGED": "The published notice changed; review it and confirm again",
+    "LIFECYCLE_IMPACT_CHANGED": "The affected activities changed; review the impact and confirm again",
+    "LOCK_WAIT_TIMEOUT": "Another operation was using the same data; this request registered nothing, try again",
     "AVAILABILITY_RULE_CONFLICTS_CHANGED": "The affected appointments changed; review the impact and confirm again",
     "AVAILABILITY_RULE_OVERLAP": "The schedule overlaps an active schedule of the same practitioner",
 }

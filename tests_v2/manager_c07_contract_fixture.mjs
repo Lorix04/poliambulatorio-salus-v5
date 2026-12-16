@@ -47,6 +47,9 @@ const APPOINTMENTS = { BOOKED: 4, CHECKED_IN: 1, FULFILLED: 3, CANCELLED: 2, NO_
  * options.appointmentCounts / options.careCounts replace the aggregate bodies verbatim (EXT-C07-04 malformed values);
  * options.locationsTotal replaces the total of the locations list; options.guardRoute mounts through managerPageGuard;
  * options.delays = { method: [ms, ms, ..] } delays the n-th call of a method (RV-C07-07 F2 out-of-order answers);
+ * options.failSequence = { method: [null | "409:CODE" | "network", ..] } rejects the n-th call of a method (R01-C);
+ * options.impactSequence = [counts, ..] answers the n-th impact preview (the last one repeats); options.impactStatus the same for
+ * the status; options.siteRows = the rows of the minimal projection of a site (R01-E).
  * options.appointmentCountsBySite = { "": {..counts}, loc1: {..counts} } answers the appointment aggregate per site. */
 export async function mountManager(view, options = {}) {
   const shells = await import("/js/shells.mjs");
@@ -58,17 +61,19 @@ export async function mountManager(view, options = {}) {
     { kind: "template", public_id: "tp2", status: "INACTIVE", version: 2, location: { public_id: "loc1", name: "Sede Uno" },
       practitioner: { public_id: "pr3", name: "Fabio Fittizio" }, service_name: null, weekday: 1, local_start: "14:00:00", local_end: "18:00:00",
       valid_from: "2026-09-01", valid_until: "2027-12-31" }],
-    notices: options.notices || notices(), practitioners: options.practitioners || practitioners(), care: options.care || careRows(), appointments: { ...APPOINTMENTS, ...(options.appointments || {}) } };
+    notices: options.notices || notices(), practitioners: options.siteRows || options.practitioners || practitioners(), care: options.care || careRows(), appointments: { ...APPOINTMENTS, ...(options.appointments || {}) } };
   window.__state = state;
   const allowedHas = (code) => (options.capabilities || ["organization.read", "catalog.manage", "staff.read"]).includes(code);
   const rec = (name, impl) => (...args) => {
     window.__calls.push([name, ...args]);
     if (options.fail?.[name]) return reject(options.fail[name]);
     if (options.failOnce?.[name]) { const kind = options.failOnce[name]; delete options.failOnce[name]; return reject(kind); }
+    const planned = options.failSequence?.[name]?.[window.__calls.filter((c) => c[0] === name).length - 1];
+    const wait = options.delays?.[name]?.[window.__calls.filter((c) => c[0] === name).length - 1];
+    if (planned) return wait ? new Promise((resolve) => setTimeout(resolve, wait)).then(() => reject(planned)) : reject(planned);
     if (options.failAfter?.[name]) { const [ok, kind] = options.failAfter[name]; if (window.__calls.filter((c) => c[0] === name).length > ok) return reject(kind); }
     // C07 final N5: the server commits the write and the answer is then lost (the state changes, the caller sees the failure).
     if (options.failCommitted?.[name]) return Promise.resolve(impl(...args)).then(() => reject(options.failCommitted[name]));
-    const wait = options.delays?.[name]?.[window.__calls.filter((c) => c[0] === name).length - 1];
     if (wait) return new Promise((resolve) => setTimeout(resolve, wait)).then(() => impl(...args));
     return impl(...args);
   };
@@ -126,8 +131,9 @@ export async function mountManager(view, options = {}) {
       return { payload: { data: { kind, public_id: id, status: row.status, version: row.version, conflicts: options.conflicts ?? 2 } }, headers: new Headers() }; }),
     // C07 DEC-C07-06: practitioner deactivation impact (counts only, ETag) and lifecycle transition.
     lifecycleImpact: rec("lifecycleImpact", async (resource, id) => { const row = state.practitioners.find((r) => r.public_id === id);
-      return { payload: { data: { resource_type: resource, public_id: id, status: row.status, version: row.version || 1,
-        counts: options.impactCounts || { future_appointments: 3, open_encounters: 1, active_care_relationships: 2, nurse_assignments: 1, own_participations: 0 } } },
+      const nth = (values) => values?.[Math.min(window.__calls.filter((c) => c[0] === "lifecycleImpact").length, values.length) - 1];
+      return { payload: { data: { resource_type: resource, public_id: id, status: nth(options.impactStatus) || row.status, version: row.version || 1,
+        counts: nth(options.impactSequence) || options.impactCounts || { future_appointments: 3, open_encounters: 1, active_care_relationships: 2, nurse_assignments: 1, own_participations: 0 } } },
         headers: new Headers({ ETag: `"practitioner:${id}:${row.version || 1}"` }) }; }),
     changeLifecycle: rec("changeLifecycle", async (resource, id, action) => { const row = state.practitioners.find((r) => r.public_id === id);
       Object.assign(row, { status: action === "inactivate" ? "INACTIVE" : row.status, version: (row.version || 1) + 1 });

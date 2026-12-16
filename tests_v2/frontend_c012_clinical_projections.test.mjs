@@ -153,7 +153,7 @@ test("C01.2 final: approved warning text and a new authorized report after an in
   const pages = await read("../frontend/v2/js/doctor-pages.mjs");
   assert.match(pages, /Documento invalidato\. Non deve essere utilizzato per assumere decisioni cliniche\./);
   assert.match(pages, /function doctorInvalidatedReportWithNew/);
-  assert.match(pages, /doctorNewReportDraft\(\{ api, encounter, setLeaveGuard, navigate \}\)/);
+  assert.match(pages, /doctorNewReportDraft\(\{ api, encounter, setLeaveGuard, navigate, onAccessLost \}\)/);
   assert.match(pages, /allergyAlerts\(/);
   assert.match(pages, /missingCurrentValues\(/);
 });

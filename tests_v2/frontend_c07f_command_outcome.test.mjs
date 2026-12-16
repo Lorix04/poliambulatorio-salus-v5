@@ -29,6 +29,13 @@ test("N5 401 is the session state and 429 the rate-limited state (both: nothing 
   assert.equal(commandOutcome(err(429, "RATE_LIMITED")), "rate_limited");
 });
 
+test("R01 Q05: a lock wait given up by the server is neither a conflict nor uncertain, and allows a deliberate retry", async () => {
+  const { blocksRetry } = await import("../frontend/v2/js/manager-logic.mjs");
+  assert.equal(commandOutcome(err(409, "LOCK_WAIT_TIMEOUT")), "busy");
+  assert.equal(blocksRetry("busy"), false);
+  for (const status of [500, 503]) assert.equal(commandOutcome(err(status, "LOCK_WAIT_TIMEOUT")), "uncertain", String(status));   // only the 409 proves the rollback
+});
+
 test("N5 only conflict, uncertain and session block the confirmation; validation, refusal and 429 allow a deliberate retry", async () => {
   const { blocksRetry } = await import("../frontend/v2/js/manager-logic.mjs");
   assert.deepEqual(["validation", "refused", "conflict", "session", "rate_limited", "uncertain"].map(blocksRetry),

@@ -67,6 +67,7 @@ export function expiringLongitudinal(rows, now = Date.now(), horizon = 30) {
 /** C07 final closure N5/F57: the class of a failed Health Manager command (docs/v2/error-catalog.md).
  * - uncertain: no HTTP answer, 408 or 5xx — the write may have been committed;
  * - conflict: 409/412 — nothing changed, the state moved on (re-read before deciding);
+ * - busy: 409 LOCK_WAIT_TIMEOUT (R01 closure Q05) — another operation held the same data, the transaction was rolled back;
  * - session: 401 — refused before any change; the central session handling takes over (no automatic resubmission);
  * - rate_limited: 429 — refused before any change (the contract sends no Retry-After);
  * - validation: 400/422 — refused before any change, the input may be corrected;
@@ -76,6 +77,7 @@ export function commandOutcome(error) {
   // C05.1 EXT-C05-01 / C07 final review F1: a 2xx whose body could not be read means the server committed the write.
   if (error?.bodyUnreadable || (Number.isInteger(status) && status >= 200 && status < 300)) return "confirmed";
   if (!Number.isInteger(status) || status === 408 || status >= 500) return "uncertain";
+  if (status === 409 && error.code === "LOCK_WAIT_TIMEOUT") return "busy";
   if (status === 409 || status === 412) return "conflict";
   if (status === 401) return "session";
   if (status === 429) return "rate_limited";
@@ -92,5 +94,9 @@ export const confirmedText = (what) =>
 
 export const sessionText = (noChange = "nulla è stato modificato") =>
   `Sessione scaduta: la richiesta non è stata eseguita e ${noChange}. Accedi di nuovo e ripeti l’operazione dall’elenco.`;
+/** Never sent again by itself: the user decides. The rollback is certain for THIS request only: whoever held the data may
+ * be an earlier request of the same user, still in progress. */
+export const busyText = (noChange = "questa richiesta non ha modificato nulla") =>
+  `Un’altra operazione stava usando gli stessi dati: ${noChange}. Attendi qualche secondo e riprova.`;
 export const rateLimitedText = (noChange = "nulla è stato modificato") =>
   `Troppe richieste in poco tempo: ${noChange}. Attendi qualche istante prima di riprovare.`;

@@ -532,9 +532,15 @@ def case(p, key):
         p.wait_for_function("()=>window.__calls.filter(c=>c[0]==='governancePractitioners').length>=2")
         expect(status).to_contain_text("Professionista disattivato.")
         sent = calls(p, "changeLifecycle")[0]
-        assert sent[1:] == ["practitioners", "pr1", "inactivate", '"practitioner:pr1:1"', {"reason_code": "LEFT_ORGANIZATION"}], sent
+        # R01-C: the confirmation also carries the five counts shown in the preview, as they were read.
+        assert sent[1:] == ["practitioners", "pr1", "inactivate", '"practitioner:pr1:1"', {"reason_code": "LEFT_ORGANIZATION",
+                            "expected_counts": {"future_appointments": 3, "open_encounters": 1, "active_care_relationships": 2,
+                                                "nurse_assignments": 1, "own_participations": 0}}], sent
         assert calls(p, "lifecycleImpact")[0][1:] == ["practitioners", "pr1"]
         return {}
+    # ------------------------------------------------------------------ R01-C impact changed, R01-E site projection
+    if key.startswith("R01.PRACT_"):
+        return r01_practitioner(p, key)
     # ------------------------------------------------------------------ T11 services
     if key == "C07.SERVICES_SPECIALTY_FAIL":
         mount(p, "services", {"fail": {"listSpecialties": "network"}})
@@ -782,6 +788,212 @@ def case(p, key):
             assert g["wrap"]["role"] == "region" and g["wrap"]["tabindex"] == "0" and g["wrap"]["label"], (width, g)
             assert g["buttonReachable"], (width, g)
         return {"widths": {w: [g["wrap"]["client"], g["wrap"]["scroll"]] for w, g in out.items()}}
+    raise AssertionError(f"unknown case {key}")
+
+
+CHANGED = "409:LIFECYCLE_IMPACT_CHANGED"
+
+
+def five(appointments, encounters, care, nurses, own=0):
+    return {"future_appointments": appointments, "open_encounters": encounters, "active_care_relationships": care,
+            "nurse_assignments": nurses, "own_participations": own}
+
+
+def r01_open(p, options, reason="TEMPORARY_SUSPENSION"):
+    mount(p, "practitioners", {"orgWide": True, **options})
+    expect(p.locator(".gov-detail")).to_contain_text("Daria Dimostrativa")
+    p.get_by_role("button", name="Disattiva professionista").click()
+    d = p.get_by_role("dialog", name="Disattivare Daria Dimostrativa?")
+    d.get_by_label("Motivo").select_option(reason)
+    return d
+
+
+def r01_practitioner(p, key):
+    new_confirm = "Conferma con i nuovi dati"
+    if key == "R01.PRACT_SITE_PROJECTION":
+        # R01-E: the rows of a site carry no registration and no credential number; nothing is shown as missing data.
+        base = {"employee_code": "E", "status": "ACTIVE", "staff_status": "ACTIVE",
+                "services": [{"name": "Visita", "location": "Sede Uno", "status": "ACTIVE", "valid_from": "2020-01-01T00:00:00+00:00", "valid_until": None},
+                             {"name": "Ecografia", "location": "Sede Uno", "status": "ACTIVE", "valid_from": "2031-05-20T08:00:00+00:00", "valid_until": None}],
+                "credentials": [{"status": "VALID", "verified": True, "valid_until": "2030-01-01"}],
+                "roles": [{"code": "SPECIALIST", "specialty": "Cardiologia", "location": "Sede Uno", "status": "ACTIVE", "valid_until": None}]}
+        mount(p, "practitioners", {"siteRows": [
+            {**base, "public_id": "s1", "display_name": "Ada Attuale", "membership": "CURRENT", "membership_from": None, "also_at_other_sites": True},
+            {**base, "public_id": "s2", "display_name": "Furio Futuro", "membership": "FUTURE", "membership_from": "2030-03-15", "also_at_other_sites": False}]})
+        detail = p.locator(".gov-detail")
+        expect(detail).to_contain_text("Ada Attuale")
+        expect(detail).not_to_contain_text("Iscrizione")
+        expect(detail).to_contain_text("Attivo anche in altre sedi")
+        services = detail.locator(".gov-enabled-services li")                        # RV-R01-04 F4: a later start is shown
+        expect(services.nth(0)).to_have_text("Visita")
+        expect(services.nth(1)).to_have_text("Ecografia (dal 20 maggio 2031)")
+        rows = p.locator(".gov-practitioner-list tbody tr")
+        expect(rows.nth(1)).to_contain_text("Dal 15 marzo 2030")
+        expect(rows.nth(0)).not_to_contain_text("Dal ")
+        rows.nth(1).get_by_role("button", name="Apri").click()
+        expect(detail).to_contain_text("In questa sede dal 15 marzo 2030")
+        expect(detail).not_to_contain_text("Attivo anche in altre sedi")
+        assert "undefined" not in p.locator("main").inner_text()
+        return {}
+    if key == "R01.PRACT_STATE_CONFLICT":
+        d = r01_open(p, {"failSequence": {"changeLifecycle": ["409:INVALID_STATE_TRANSITION"]}})
+        d.get_by_role("button", name="Disattiva professionista").click()
+        expect(d.locator(".alert")).to_contain_text("non è più attivo")
+        expect(d.get_by_role("button", name="Disattiva professionista")).to_be_disabled()
+        assert len(calls(p, "lifecycleImpact")) == len(calls(p, "changeLifecycle")) == 1
+        return {}
+    if key == "R01.PRACT_LOCK_TIMEOUT":
+        # R01 closure Q05: a wait given up by the server changed nothing. The text says so, nothing is sent again by itself and an
+        # explicit second click sends the same confirmation (the server compares the counts again).
+        d = r01_open(p, {"failSequence": {"changeLifecycle": ["409:LOCK_WAIT_TIMEOUT"]}})
+        confirm = d.get_by_role("button", name="Disattiva professionista")
+        confirm.click()
+        alert = d.locator(".alert")
+        expect(alert).to_contain_text("Un’altra operazione stava usando gli stessi dati")
+        expect(alert).to_contain_text("questa richiesta non ha modificato nulla")
+        expect(alert).not_to_contain_text("non è più attivo")
+        expect(alert).not_to_contain_text("Esito non confermato")
+        expect(alert).to_be_focused()
+        expect(confirm).to_be_enabled()
+        p.wait_for_timeout(1500)
+        assert len(calls(p, "changeLifecycle")) == 1, "no automatic retry"
+        expect(d.get_by_label("Motivo")).to_have_value("TEMPORARY_SUSPENSION")
+        confirm.click()
+        expect(p.get_by_role("dialog")).to_have_count(0)
+        sent = calls(p, "changeLifecycle")
+        assert len(sent) == 2 and sent[0] == sent[1], sent
+        return {}
+    if key == "R01.PRACT_IMPACT_CHANGED":
+        d = r01_open(p, {"failSequence": {"changeLifecycle": [CHANGED]}, "impactSequence": [five(3, 1, 2, 1), five(4, 1, 1, 1)]})
+        d.get_by_role("button", name="Disattiva professionista").focus()
+        p.keyboard.press("Enter")                                                    # keyboard only
+        alert = d.locator(".alert")
+        expect(alert).to_contain_text("L’impatto è cambiato")
+        expect(alert).to_contain_text("non è stato disattivato")
+        expect(alert).to_contain_text("Appuntamenti futuri: da 3 a 4")               # more
+        expect(alert).to_contain_text("Relazioni di cura attive: da 2 a 1")          # fewer
+        expect(alert).not_to_contain_text("Visite aperte")                           # unchanged: not listed as a difference
+        expect(alert).to_be_focused()
+        items = d.locator(".gov-practitioner-impact li")
+        expect(items.nth(0)).to_have_text("Appuntamenti futuri: 4")
+        expect(items.nth(2)).to_have_text("Relazioni di cura attive: 1")
+        expect(d.get_by_label("Motivo")).to_have_value("TEMPORARY_SUSPENSION")       # the valid reason is kept
+        readable_dialog_body(d)
+        p.wait_for_timeout(400)
+        assert len(calls(p, "changeLifecycle")) == 1                                 # nothing is sent again by itself
+        expect(p.locator(".gov-practitioner-outcome")).to_have_text("")              # never announced as done
+        assert d.get_by_role("button", name="Disattiva professionista").count() == 0
+        button = d.get_by_role("button", name=new_confirm)
+        expect(button).to_be_enabled()
+        for _ in range(6):                                                           # the new confirmation is reachable by keyboard
+            if button.evaluate("b=>b===document.activeElement"):
+                break
+            p.keyboard.press("Tab")
+        expect(button).to_be_focused()
+        p.keyboard.press("Enter")
+        expect(p.locator(".gov-practitioner-outcome")).to_contain_text("Professionista disattivato.")
+        first, second = calls(p, "changeLifecycle")
+        assert first[5] == {"reason_code": "TEMPORARY_SUSPENSION", "expected_counts": five(3, 1, 2, 1)}, first
+        assert second[5] == {"reason_code": "TEMPORARY_SUSPENSION",
+                                                                                "expected_counts": five(4, 1, 1, 1)}, second
+        return {}
+    if key == "R01.PRACT_IMPACT_CHANGED_TWICE":
+        d = r01_open(p, {"failSequence": {"changeLifecycle": [CHANGED, CHANGED]},
+                         "impactSequence": [five(3, 1, 2, 1), five(4, 1, 2, 1), five(4, 0, 2, 0)]})
+        d.get_by_role("button", name="Disattiva professionista").click()
+        expect(d.locator(".alert")).to_contain_text("Appuntamenti futuri: da 3 a 4")
+        d.get_by_role("button", name=new_confirm).click()
+        expect(d.locator(".alert")).to_contain_text("Visite aperte di cui è responsabile: da 1 a 0")
+        expect(d.locator(".alert")).not_to_contain_text("Appuntamenti futuri")       # compared with what was confirmed last
+        assert len(calls(p, "changeLifecycle")) == 2
+        d.get_by_role("button", name=new_confirm).click()
+        expect(p.locator(".gov-practitioner-outcome")).to_contain_text("Professionista disattivato.")
+        assert calls(p, "changeLifecycle")[2][5]["expected_counts"] == five(4, 0, 2, 0)
+        return {}
+    if key == "R01.PRACT_IMPACT_HIDDEN_COUNT":
+        # the fifth count is not a line of the preview; its change is still reported, never as "nothing changed"
+        d = r01_open(p, {"failSequence": {"changeLifecycle": [CHANGED]}, "impactSequence": [five(3, 1, 2, 1), five(3, 1, 2, 1, own=1)]})
+        d.get_by_role("button", name="Disattiva professionista").click()
+        expect(d.locator(".alert")).to_contain_text("Assegnazioni infermieristiche proprie: da 0 a 1")
+        expect(d.locator(".alert")).not_to_contain_text("coincidono")
+        expect(d.get_by_role("button", name=new_confirm)).to_be_enabled()
+        assert len(calls(p, "changeLifecycle")) == 1
+        return {}
+    if key == "R01.PRACT_IMPACT_REREAD_FAIL":
+        d = r01_open(p, {"failSequence": {"changeLifecycle": [CHANGED], "lifecycleImpact": [None, "network", "500", None]},
+                         "impactSequence": [five(3, 1, 2, 1), None, None, five(5, 1, 2, 1)]})
+        d.get_by_role("button", name="Disattiva professionista").click()
+        expect(d.locator(".alert")).to_contain_text("non è stato possibile leggere i nuovi dati")
+        expect(d.locator(".alert")).to_contain_text("non è stato disattivato")
+        expect(d.locator(".alert")).to_be_focused()
+        expect(d.get_by_role("button", name=new_confirm)).to_be_disabled()           # old counts can no longer be confirmed
+        d.get_by_role("button", name="Rileggi l’impatto").click()
+        expect(d.locator(".alert")).to_contain_text("non è stato possibile leggere i nuovi dati")
+        d.get_by_role("button", name="Rileggi l’impatto").click()
+        expect(d.locator(".alert")).to_contain_text("Appuntamenti futuri: da 3 a 5")
+        expect(d.get_by_label("Motivo")).to_have_value("TEMPORARY_SUSPENSION")
+        assert len(calls(p, "changeLifecycle")) == 1
+        d.get_by_role("button", name=new_confirm).click()
+        expect(p.locator(".gov-practitioner-outcome")).to_contain_text("Professionista disattivato.")
+        return {}
+    if key == "R01.PRACT_IMPACT_NOW_INACTIVE":
+        d = r01_open(p, {"failSequence": {"changeLifecycle": [CHANGED]}, "impactStatus": ["ACTIVE", "INACTIVE"]})
+        d.get_by_role("button", name="Disattiva professionista").click()
+        expect(d.locator(".alert")).to_contain_text("non è più attivo")
+        expect(d.get_by_role("button", name=new_confirm)).to_be_disabled()
+        assert d.get_by_role("button", name="Rileggi l’impatto").count() == 0
+        d.get_by_role("button", name="Indietro").click()
+        p.wait_for_function("()=>window.__calls.filter(c=>c[0]==='governancePractitioners').length>=2")   # the list is read again
+        return {}
+    if key == "R01.PRACT_IMPACT_CLOSED_WHILE_READING":
+        d = r01_open(p, {"failSequence": {"changeLifecycle": [CHANGED]}, "delays": {"lifecycleImpact": [0, 500]}})
+        d.get_by_role("button", name="Disattiva professionista").click()
+        p.wait_for_function("()=>window.__calls.filter(c=>c[0]==='lifecycleImpact').length===2")
+        p.keyboard.press("Escape")
+        expect(d).to_have_count(0)
+        p.wait_for_timeout(700)
+        assert len(calls(p, "changeLifecycle")) == 1 and p.get_by_role("dialog").count() == 0
+        # RV-R01-05 F5: the operator closed the dialog before reading it: the outcome is said on the page, never as done
+        outcome = p.locator(".gov-practitioner-outcome")
+        expect(outcome).to_contain_text("non è stato disattivato"); expect(outcome).not_to_contain_text("Professionista disattivato.")
+        return {}
+    if key == "R01.PRACT_IMPACT_UNCHANGED":
+        d = r01_open(p, {"failSequence": {"changeLifecycle": [CHANGED]}, "impactSequence": [five(3, 1, 2, 1), five(3, 1, 2, 1)]})
+        d.get_by_role("button", name="Disattiva professionista").click()
+        expect(d.locator(".alert")).to_contain_text("I dati aggiornati coincidono con quelli già mostrati")
+        expect(d.get_by_role("button", name=new_confirm)).to_be_enabled()
+        assert len(calls(p, "changeLifecycle")) == 1
+        return {}
+    if key == "R01.PRACT_OPEN_VISITS_WARNING":                                   # RV-R01-05 F1: what really happens to open visits
+        d = r01_open(p, {"failSequence": {"changeLifecycle": [CHANGED]}, "impactSequence": [five(3, 1, 2, 1), five(3, 0, 2, 0)]})
+        warning = d.locator(".gov-practitioner-open-visits")
+        for words in ("perdono subito l’accesso", "testo non ancora salvato", "nessun altro può chiudere o riassegnare"):
+            expect(warning).to_contain_text(words)
+        expect(d).not_to_contain_text("vanno gestiti con le rispettive funzioni")
+        d.get_by_role("button", name="Disattiva professionista").click()
+        expect(d.locator(".alert")).to_contain_text("da 1 a 0"); expect(warning).to_be_hidden()      # follows the new counts
+        d.get_by_role("button", name="Indietro").click()
+        return {}
+    if key.startswith("R01.PRACT_ESCAPE_"):                                      # RV-R01-05 F5: the request in flight is never hidden
+        kind, words = {"R01.PRACT_ESCAPE_OK": (None, "Professionista disattivato."), "R01.PRACT_ESCAPE_412": ("412:PRECONDITION_FAILED", "nulla è stato modificato"),
+                       "R01.PRACT_ESCAPE_NETWORK": ("network", "Esito non confermato")}[key]
+        for force in (False, True):
+            d = r01_open(p, {"failSequence": {"changeLifecycle": [kind]}, "delays": {"changeLifecycle": [600], "governancePractitioners": [0, 250, 250]}})
+            d.get_by_role("button", name="Disattiva professionista").click()
+            p.wait_for_function("()=>window.__calls.some(c=>c[0]==='changeLifecycle')")
+            p.keyboard.press("Escape"); expect(d).to_be_visible()
+            if force:                                                            # a browser may close it anyway (second Escape)
+                p.evaluate("()=>document.querySelector('dialog[open]').close()")
+            outcome = p.locator(".gov-practitioner-outcome") if force or kind is None else d.locator(".alert")
+            expect(outcome).to_contain_text(words)
+            if force or kind is None:
+                p.wait_for_function("()=>window.__calls.filter(c=>c[0]==='governancePractitioners').length>=2")
+                p.wait_for_timeout(600)                                          # found in real Chrome on r01-rc1: the closing dialog took the focus
+                expect(outcome).to_be_focused(); expect(outcome).to_be_in_viewport()     # back to a button that the new list removes
+            assert len(calls(p, "changeLifecycle")) == 1
+            if d.count():
+                d.get_by_role("button", name="Indietro").click()
+        return {}
     raise AssertionError(f"unknown case {key}")
 
 

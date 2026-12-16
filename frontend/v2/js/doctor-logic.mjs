@@ -289,6 +289,9 @@ export function assertionFailure(error, kind) {
   // RV-CS CS-C05-01: only the unique-index conflict (RESOURCE_CONFLICT) is a duplicate; a state conflict records nothing.
   if (status === 409 && kind === "allergies" && error.code === "RESOURCE_CONFLICT") return { kind: "duplicate",
     message: "Questa allergia è già registrata come attiva per il paziente: non può essere registrata una seconda volta.", detail: null };
+  // R01 closure Q05: the server gave up waiting for a lock and rolled back; the token is unused, a new attempt is a new operation.
+  if (status === 409 && error?.code === "LOCK_WAIT_TIMEOUT") return { kind: "busy",
+    message: `Un’altra operazione stava usando gli stessi dati: ${kind === "participants" ? "questa richiesta non ha assegnato l’attività" : "la voce non è stata registrata"}.`, detail: "Attendi qualche secondo e riprova." };
   if (status === 409 && error?.code === "IDEMPOTENCY_CONFLICT") return { kind: "conflict",
     message: "I dati sono cambiati rispetto al tentativo precedente: la voce non è stata registrata.", detail: "Ricarica la pagina e verifica prima di registrare di nuovo." };
   if (status === 409) return { kind: "conflict", message: "La voce non è stata registrata: lo stato dell’accesso non consente la registrazione.", detail: "Ricarica la pagina." };

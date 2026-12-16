@@ -6,7 +6,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.authorization.service import Principal
@@ -25,8 +25,22 @@ ResourceType = Literal[
 Action = Literal["activate", "inactivate", "archive", "restore", "mark-deceased"]
 
 
+class ExpectedCounts(BaseModel):
+    """R01-C: the five counts of GET …/impact exactly as the operator confirmed them (all required, integers, not negative)."""
+    model_config = ConfigDict(extra="forbid")
+    future_appointments: StrictInt = Field(ge=0)
+    open_encounters: StrictInt = Field(ge=0)
+    active_care_relationships: StrictInt = Field(ge=0)
+    nurse_assignments: StrictInt = Field(ge=0)
+    own_participations: StrictInt = Field(ge=0)
+
+
 class LifecycleInput(BaseModel):
+    """reason_code: closed lists for the deactivation of a practitioner (and of a StaffMember linked to one) and for the
+    archive of a practitioner or a StaffMember (422 REASON_NOT_ALLOWED). expected_counts: required for those deactivations,
+    checked when sent for a StaffMember without a practitioner, refused (422) for every other operation."""
     reason_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z0-9_]+$")
+    expected_counts: ExpectedCounts | None = None
 
 
 def _permission(resource_type: str) -> str:
@@ -101,6 +115,7 @@ def change_lifecycle(
             request.headers.get("If-Match"), _etag_kind(resource_type), public_id
         ),
         reason_code=payload.reason_code,
+        expected_counts=payload.expected_counts.model_dump() if payload.expected_counts is not None else None,
         request_id=request.headers.get("X-Request-ID"),
     )
     response.headers["ETag"] = strong_etag(

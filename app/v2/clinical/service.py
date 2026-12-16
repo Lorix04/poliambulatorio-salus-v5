@@ -39,6 +39,7 @@ from app.v2.organization.models import (
 )
 from app.v2.shared.clock import Clock
 from app.v2.shared.idempotency import IdempotencyGuard, IdempotencyRequest
+from app.v2.shared.lock_wait import bounded_lock_waits, same_key_in_progress
 
 
 
@@ -617,19 +618,38 @@ class ClinicalRecordService:
     def assign_nurse(self, db: DbSession, principal: Principal, *, encounter_public_id: UUID, staff_public_id: UUID, task_scope: str, request_id: str | None, idempotency: IdempotencyRequest | None = None) -> EncounterParticipant:
         if task_scope not in {"VITAL_SIGNS", "CLINICAL_RECORD"}:
             raise InvalidStateError()
-        with db.begin():
-            stored = self.idempotency.claim(db, principal, idempotency, resource_type="EncounterParticipant")
+        with bounded_lock_waits(db), db.begin():
+            db.connection()                          # begins here: a wait of the authorization guard is not a wait on the key
+            with same_key_in_progress():
+                stored = self.idempotency.claim(db, principal, idempotency, resource_type="EncounterParticipant")
             if stored is not None:
                 return self._replayed(db, principal, EncounterParticipant, stored, encounter_public_id)
             encounter = self.encounters._locked_visible(db, principal, encounter_public_id)
             if principal.active_role_code != "DOCTOR" or not self.encounters._can_manage(db, principal, encounter, allow_nurse=False) or encounter.status not in {"PLANNED", "IN_PROGRESS"}:
                 raise ForbiddenError()
-            staff = db.scalar(select(StaffMember).where(
+            def eligible():   # built at every use: the role window is compared with the current clock
+                return select(StaffMember).where(
+                    StaffMember.public_id == staff_public_id,
+                    StaffMember.organization_id == encounter.organization_id,
+                    StaffMember.status == "ACTIVE",
+                    self._eligible_nurse(encounter),
+                )
+            nurse = db.scalar(eligible())
+            if nurse is None:
+                raise ResourceNotFoundError()
+            # R01-C (Nurse window): same lock order as a Nurse clinical write (encounter, practitioner, staff members by id), then
+            # the current role of the Nurse, then the same checks again in new statements. A deactivation of the responsible
+            # Doctor or of the Nurse, or a change of the Nurse's role, either waits for this assignment or is seen here (masked
+            # 404). No new clinical rule: the checks are the ones above.
+            db.execute(select(Practitioner.id).where(Practitioner.id == encounter.responsible_practitioner_id).with_for_update(read=True)).all()
+            db.execute(select(StaffMember.id).where(or_(
                 StaffMember.public_id == staff_public_id,
-                StaffMember.organization_id == encounter.organization_id,
-                StaffMember.status == "ACTIVE",
-                self._eligible_nurse(encounter),
-            ))
+                StaffMember.id == select(Practitioner.staff_member_id).where(Practitioner.id == encounter.responsible_practitioner_id).scalar_subquery(),
+            )).order_by(StaffMember.id).with_for_update(read=True)).all()
+            db.execute(select(UserRole.id).where(UserRole.user_id == nurse.user_id, UserRole.is_current.is_(True)).with_for_update(read=True)).all()
+            if db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.id == encounter.id).with_only_columns(Encounter.id)) is None:
+                raise ResourceNotFoundError()
+            staff = db.scalar(eligible().execution_options(populate_existing=True))
             if staff is None:
                 raise ResourceNotFoundError()
             now = self.clock.now()

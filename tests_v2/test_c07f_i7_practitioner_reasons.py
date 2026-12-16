@@ -51,8 +51,14 @@ def _changes(factory):
         return db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_code == "RESOURCE_LIFECYCLE_CHANGED"))
 
 
-def _post(client, headers, kind, public_id, action, version, reason):
-    return client.post(f"/api/v2/admin/lifecycle/{kind}/{public_id}/{action}", json={"reason_code": reason},
+def _post(client, headers, kind, public_id, action, version, reason, *, counts=True):
+    body = {"reason_code": reason}
+    if counts and action == "inactivate" and kind in ("practitioners", "staff"):   # R01-C: the counts of the preview
+        preview = client.get(f"/api/v2/admin/lifecycle/{kind}/{public_id}/impact", headers=ORIGIN)
+        assert preview.status_code in (200, 403, 404), preview.text   # a broken preview is not a missing one
+        if preview.status_code == 200:
+            body["expected_counts"] = preview.json()["data"]["counts"]
+    return client.post(f"/api/v2/admin/lifecycle/{kind}/{public_id}/{action}", json=body,
                        headers={**headers, "If-Match": f'"{kind[:-1] if kind != "staff" else "staff"}:{public_id}:{version}"'})
 
 
@@ -87,17 +93,28 @@ def test_the_perimeter_check_comes_first_for_a_site_bound_manager(i7, identity_d
 
 
 def test_other_lifecycle_operations_keep_their_contract(i7, identity_database, runtime_settings):
-    """Reactivation, archive and other resources (staff, services) still accept a pattern-conforming reason."""
+    """Reactivation, a StaffMember who is not a practitioner and the other resources still accept a pattern-conforming reason.
+    R01-B (REV-F2) closed the rest: archive, and the deactivation of the StaffMember of a practitioner, take a listed reason."""
     public_id, version, _status = _practitioner(identity_database, i7)
     with identity_database() as db:
         service = db.scalar(select(HealthcareService).where(HealthcareService.public_id == i7.service_public_id))
         staff = db.scalar(select(StaffMember).join(Practitioner, Practitioner.staff_member_id == StaffMember.id).where(Practitioner.id == i7.practitioner_id))
+        unlinked = StaffMember(organization_id=i7.organization_id, employee_code="I7-PLAIN", first_name="Prova", last_name="Segreteria",
+                               email="i7-plain@example.com", status="ACTIVE", created_at=service.created_at, updated_at=service.updated_at)
+        db.add(unlinked); db.commit()
+        plain_ref = (unlinked.public_id, unlinked.version)
         service_ref, staff_ref = (service.public_id, service.version), (staff.public_id, staff.version)
     with TestClient(identity_app(runtime_settings)) as client:
         headers = _signed(client, ORG_HM)
         off = _post(client, headers, "practitioners", public_id, "inactivate", version, "TEMPORARY_SUSPENSION")
         on = _post(client, headers, "practitioners", public_id, "activate", version + 1, "QA_REACTIVATION")
-        archived = _post(client, headers, "practitioners", public_id, "archive", version + 2, "QA_ARCHIVE")
-        staff_off = _post(client, headers, "staff", staff_ref[0], "inactivate", staff_ref[1], "QA_STAFF")
+        off_again = _post(client, headers, "practitioners", public_id, "inactivate", version + 2, "TEMPORARY_SUSPENSION")
+        free_archive = _post(client, headers, "practitioners", public_id, "archive", version + 3, "QA_ARCHIVE")
+        archived = _post(client, headers, "practitioners", public_id, "archive", version + 3, "ADMINISTRATIVE_CORRECTION")
+        free_staff = _post(client, headers, "staff", staff_ref[0], "inactivate", staff_ref[1], "QA_STAFF")
+        staff_off = _post(client, headers, "staff", staff_ref[0], "inactivate", staff_ref[1], "ADMINISTRATIVE_CORRECTION")
+        plain_off = _post(client, headers, "staff", plain_ref[0], "inactivate", plain_ref[1], "QA_STAFF", counts=False)
         service_off = _post(client, headers, "services", service_ref[0], "inactivate", service_ref[1], "QA_SERVICE")
-    assert [r.status_code for r in (off, on, archived, staff_off, service_off)] == [200] * 5, [r.text for r in (off, on, archived, staff_off, service_off)]
+    accepted = (off, on, off_again, archived, staff_off, plain_off, service_off)
+    assert [r.status_code for r in accepted] == [200] * 7, [r.text for r in accepted]
+    assert [(r.status_code, r.json()["code"]) for r in (free_archive, free_staff)] == [(422, "REASON_NOT_ALLOWED")] * 2

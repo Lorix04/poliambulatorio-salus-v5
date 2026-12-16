@@ -57,6 +57,10 @@ def _denials(factory):
         return db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_code == "ACCESS_DENIED"))
 
 
+# R01-C: the deactivation of a professional carries the confirmed counts; this fixture has no activity.
+NO_ACTIVITY = dict.fromkeys(("future_appointments", "open_encounters", "active_care_relationships", "nurse_assignments", "own_participations"), 0)
+
+
 def _requests(scenario, ids):
     s, i = scenario, ids
     lifecycle = "/api/v2/admin/lifecycle"
@@ -68,8 +72,8 @@ def _requests(scenario, ids):
                                                                 "code": "C07-SRV", "name": "Servizio C07", "duration_minutes": 20}, None),
         "service-status": ("patch", f"/api/v2/admin/services/{s.service_public_id}/status", {"status": "INACTIVE"}, f'"service:{s.service_public_id}:{i["service_version"]}"'),
         "service-lifecycle": ("post", f"{lifecycle}/services/{s.service_public_id}/inactivate", {"reason_code": "QA"}, f'"service:{s.service_public_id}:{i["service_version"]}"'),
-        "staff-lifecycle": ("post", f"{lifecycle}/staff/{i['staff']}/inactivate", {"reason_code": "QA"}, f'"staff:{i["staff"]}:{i["staff_version"]}"'),
-        "practitioner-lifecycle": ("post", f"{lifecycle}/practitioners/{s.practitioner_public_id}/inactivate", {"reason_code": "ADMINISTRATIVE_CORRECTION"},  # I7 closed list
+        "staff-lifecycle": ("post", f"{lifecycle}/staff/{i['staff']}/inactivate", {"reason_code": "ADMINISTRATIVE_CORRECTION", "expected_counts": NO_ACTIVITY}, f'"staff:{i["staff"]}:{i["staff_version"]}"'),
+        "practitioner-lifecycle": ("post", f"{lifecycle}/practitioners/{s.practitioner_public_id}/inactivate", {"reason_code": "ADMINISTRATIVE_CORRECTION", "expected_counts": NO_ACTIVITY},  # I7 closed list
                                    f'"practitioner:{s.practitioner_public_id}:{i["practitioner_version"]}"'),
         "practitioner-create": ("post", "/api/v2/admin/practitioners", {"staff_public_id": str(i["staff"]), "registration_scheme": "OMCEO", "registration_number": "C07-2"}, None),
         "credential-create": ("post", "/api/v2/admin/credentials", {"practitioner_public_id": str(s.practitioner_public_id), "issuer": "OMCEO", "credential_number": "C07-CRED",

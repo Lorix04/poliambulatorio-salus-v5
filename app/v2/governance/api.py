@@ -7,13 +7,14 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.authorization.service import Principal
 from app.v2.clinical.models import CareRelationship
 from app.v2.clinical.care_relationships import relationship_scope
 from app.v2.governance.kpis import credential_counts, structure_counts
+from app.v2.governance.membership import Moment, not_ended, practitioner_scope, site_membership, site_of
 from app.v2.identity.api import _db, authenticated_mutation, authenticated_session
 from app.v2.identity.errors import ResourceNotFoundError
 from app.v2.identity.models import Role
@@ -146,26 +147,56 @@ def services_projection(request: Request, page: int = Query(1, ge=1), page_size:
     return _paged(request, db, statement, lambda result: {"public_id": str(result[0].public_id), "code": result[0].code, "name": result[0].name, "specialty": result[1].name, "duration_minutes": result[0].duration_minutes, "price_amount": str(result[0].price_amount) if result[0].price_amount is not None else None, "price_currency": result[0].price_currency, "status": result[0].status, "version": result[0].version}, page, page_size, (HealthcareService.code, HealthcareService.public_id))
 
 
-def _practitioner_data(db: DbSession, practitioner: Practitioner, staff: StaffMember) -> dict[str, object]:
+def _practitioner_data(db: DbSession, practitioner: Practitioner, staff: StaffMember, *, roles_where=None, services_where=None) -> dict[str, object]:
+    roles_where = roles_where or (PractitionerRole.practitioner_id == practitioner.id,)
+    services_where = services_where or (PractitionerService.practitioner_id == practitioner.id,)
     credentials = db.scalars(select(ProfessionalCredential).where(ProfessionalCredential.practitioner_id == practitioner.id).order_by(ProfessionalCredential.valid_until.desc())).all()
-    roles = db.execute(select(PractitionerRole, Specialty, Location).outerjoin(Specialty, Specialty.id == PractitionerRole.specialty_id).outerjoin(Location, Location.id == PractitionerRole.location_id).where(PractitionerRole.practitioner_id == practitioner.id).order_by(PractitionerRole.created_at.desc())).all()
-    services = db.execute(select(PractitionerService, HealthcareService, Location).join(HealthcareService, HealthcareService.id == PractitionerService.healthcare_service_id).outerjoin(Location, Location.id == PractitionerService.location_id).where(PractitionerService.practitioner_id == practitioner.id).order_by(HealthcareService.name)).all()
+    roles = db.execute(select(PractitionerRole, Specialty, Location).outerjoin(Specialty, Specialty.id == PractitionerRole.specialty_id).outerjoin(Location, Location.id == PractitionerRole.location_id).where(*roles_where).order_by(PractitionerRole.created_at.desc())).all()
+    services = db.execute(select(PractitionerService, HealthcareService, Location).join(HealthcareService, HealthcareService.id == PractitionerService.healthcare_service_id).outerjoin(Location, Location.id == PractitionerService.location_id).where(*services_where).order_by(HealthcareService.name)).all()
     return {
         "public_id": str(practitioner.public_id), "staff_public_id": str(staff.public_id),
         "display_name": f"{staff.first_name} {staff.last_name}", "employee_code": staff.employee_code,
         "status": practitioner.status, "staff_status": staff.status,
         "registration_scheme": practitioner.registration_scheme, "registration_number": practitioner.registration_number,
         "credentials": [{"issuer": item.issuer, "credential_number": item.credential_number, "valid_from": item.valid_from.isoformat(), "valid_until": item.valid_until.isoformat(), "status": item.status, "verified": item.verified_at is not None} for item in credentials],
-        "roles": [{"code": role.code, "specialty": specialty.name if specialty else None, "location": location.name if location else None, "status": role.status, "valid_until": role.valid_until.isoformat() if role.valid_until else None} for role, specialty, location in roles],
-        "services": [{"name": service.name, "location": location.name if location else None, "status": assignment.status, "valid_until": assignment.valid_until.isoformat() if assignment.valid_until else None} for assignment, service, location in services],
+        "roles": [{"code": role.code, "specialty": specialty.name if specialty else None, "location": location.name if location else None, "status": role.status, "valid_from": role.valid_from.isoformat() if role.valid_from else None, "valid_until": role.valid_until.isoformat() if role.valid_until else None} for role, specialty, location in roles],
+        "services": [{"name": service.name, "location": location.name if location else None, "status": assignment.status, "valid_from": assignment.valid_from.isoformat() if assignment.valid_from else None, "valid_until": assignment.valid_until.isoformat() if assignment.valid_until else None} for assignment, service, location in services],
+    }
+
+
+def _moment(request: Request) -> Moment:
+    return Moment.at(request.app.state.clock.now(), request.app.state.settings.organization_timezone)
+
+
+def _site_practitioner_data(db: DbSession, principal: Principal, practitioner: Practitioner, staff: StaffMember, moment: Moment) -> dict[str, object]:
+    """R01-E: the minimum a site-bound Health Manager needs. No registration, credential number, issuer or staff identifier; only
+    live roles and services of the site or without a site; another site is never named."""
+    def pertinent(model):
+        return (model.practitioner_id == practitioner.id, not_ended(model, moment.now),
+                or_(model.location_id == principal.location_id, model.location_id.is_(None)))
+
+    full = _practitioner_data(db, practitioner, staff, roles_where=pertinent(PractitionerRole), services_where=pertinent(PractitionerService))
+    return {
+        **{key: full[key] for key in ("public_id", "display_name", "employee_code", "status", "staff_status", "roles", "services")},
+        "credentials": [{key: item[key] for key in ("status", "verified", "valid_until")} for item in full["credentials"]],
+        **site_membership(db, principal, practitioner.id, moment),
     }
 
 
 @router.get("/governance/practitioners")
-def practitioners_projection(request: Request, page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+def practitioners_projection(request: Request, archived: bool = Query(False), page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
+    """Practitioners of the organization, or (R01-E, F24) those with a live link to the site of a site-bound Health Manager, with
+    the minimal site projection. Archived professionals are left out; `archived=true` lists only them, in the same perimeter."""
     principal = _require(request, db, authenticated, "staff.read")
-    statement = select(Practitioner, StaffMember).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(StaffMember.organization_id == principal.organization_id)
-    return _paged(request, db, statement, lambda result: _practitioner_data(db, result[0], result[1]), page, page_size, (StaffMember.last_name, StaffMember.first_name, Practitioner.public_id))
+    moment = _moment(request)
+    statement = select(Practitioner, StaffMember).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(*practitioner_scope(principal, moment, archived=archived))
+
+    def projection(result):
+        if site_of(principal) is not None:
+            return _site_practitioner_data(db, principal, result[0], result[1], moment)
+        return _practitioner_data(db, result[0], result[1])
+
+    return _paged(request, db, statement, projection, page, page_size, (StaffMember.last_name, StaffMember.first_name, Practitioner.public_id))
 
 
 @router.get("/governance/privacy-notices")
@@ -235,8 +266,7 @@ def credential_counts_projection(request: Request, db: DbSession = Depends(_db),
     """C07 final closure EXT-C07-05: the overview's five credential categories as counts (permission and scope of GET
     /governance/practitioners); no names, codes, registration or credential numbers."""
     principal = _require(request, db, authenticated, "staff.read")
-    return {"data": credential_counts(db, principal, now=request.app.state.clock.now(),
-                                      timezone_name=request.app.state.settings.organization_timezone)}
+    return {"data": credential_counts(db, principal, _moment(request))}
 
 
 @router.get("/governance/structure-counts")
@@ -244,7 +274,7 @@ def structure_counts_projection(request: Request, db: DbSession = Depends(_db), 
     """C07 final closure EXT-C07-05: totals of the structure indicator, one key per list the principal may already read
     (organization.read: locations and rooms; catalog.manage: services; staff.read: practitioners), same scope as the lists."""
     principal = _require(request, db, authenticated, "organization.read")
-    return {"data": structure_counts(db, principal)}
+    return {"data": structure_counts(db, principal, _moment(request))}
 
 
 @router.get("/admin/provisioning-options")

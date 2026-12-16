@@ -121,6 +121,8 @@ stateDiagram-v2
 
 ## Lifecycle ausiliari
 
+Practitioner e StaffMember (R01-B): `ACTIVE→INACTIVE→ARCHIVED`; `INACTIVE→ACTIVE` con attivazione esplicita; il ripristino è `ARCHIVED→INACTIVE`. `ACTIVE→ARCHIVED` non è ammesso (`409 INVALID_STATE_TRANSITION`). La disattivazione richiede un motivo in elenco e i conteggi confermati dall'anteprima ([contratto](api-contracts.md#r01--integrità-di-governance-e-perimetro-di-sede)). Nessuna transizione annulla, riassegna o riattiva appuntamenti, visite, relazioni o assegnazioni.
+
 Invitation e PasswordResetToken: `ISSUED→USED` oppure `ISSUED→EXPIRED/REVOKED`; nessun riuso. Lookup digest e `SELECT ... FOR UPDATE` precedono la transizione condizionale: due redemption concorrenti hanno un solo vincitore. Un recovery reissue revoca il reset `ISSUED` precedente; il bootstrap reissue revoca l'Invitation live e conserva lo stesso User `INVITED`. Token e audit vengono committati prima della delivery. Activation imposta password e User ACTIVE ma non crea Session; reset incrementa credential version, revoca Session e non crea una nuova Session.
 
 PatientAccountLink (FASE 8, non FASE 2): `PENDING→ACTIVE→REVOKED`. `PENDING` può avere `user_id=NULL` e non concede accesso; l'attivazione collega lo User e consuma l'Invitation nella stessa transaction; `ACTIVE→REVOKED` revoca le sessioni pertinenti e conserva il record storico. `REVOKED` non torna `PENDING`: una nuova attivazione per lo stesso Patient crea un nuovo link `PENDING`, protetto dagli indici unique parziali sui link live/attivi.

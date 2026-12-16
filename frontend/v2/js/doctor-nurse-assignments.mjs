@@ -28,7 +28,8 @@ export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
         // C05.2 EXT-C051-02: an IDEMPOTENCY_* 409 is the outcome of this very request (in progress, key reuse), not a changed
         // list: the caller classifies it and keeps the key when the outcome is uncertain.
         // C05.2-final ADR-049: an OPERATION_* 409 (token unknown, expired, cancelled) is also the outcome of this request.
-        if (/^(IDEMPOTENCY|OPERATION)_/.test(String(error?.code || "")) || (error.status !== 409 && error.status !== 412 && error.status !== 404)) throw error;
+        // R01 closure Q05: LOCK_WAIT_TIMEOUT too: nothing was registered and the list has not changed because of it.
+        if (/^(IDEMPOTENCY_|OPERATION_|LOCK_WAIT_TIMEOUT$)/.test(String(error?.code || "")) || (error.status !== 409 && error.status !== 412 && error.status !== 404)) throw error;
         await load();
         feedback.append(alertBox("Le attività sono cambiate. Verifica l’elenco aggiornato.", "warning"));
         title.focus();
@@ -96,7 +97,7 @@ export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
         // C05.1 EXT-C05-01: a 5xx or a lost response may follow a committed assignment; the next submit asks the server.
         const outcome = assertionFailure(error, "participants");
         assignOps.settle(outcome.kind);
-        show(["uncertain", "confirmed", "conflict"].includes(outcome.kind) ? alertBox(outcomeText(outcome), "warning") : serviceError(error));
+        show(["uncertain", "confirmed", "conflict", "busy"].includes(outcome.kind) ? alertBox(outcomeText(outcome), "warning") : serviceError(error));
       } finally {
         assignOps.release(key);
         setBusy(submit, false);

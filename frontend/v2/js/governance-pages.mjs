@@ -323,18 +323,23 @@ export function governancePractitioners({api,store,session}){
  const search=input('search','Cerca professionista…'),specialty=select('specialty',anyOpt),location=select('location',anyOpt),credential=select('credential',[...anyOpt,['VALID','Valida'],['EXPIRED','Scaduta'],['PENDING','In verifica']]);
  const filters=mk('div','gov-filter-panel',field('Ricerca',search),mk('div','gov-filter-grid gov-filter-grid--three',field('Specialità',specialty),field('Sede',location),field('Credenziale',credential)),notice('La sede filtra le assegnazioni nella pagina corrente.'));
  const detail=detailPanel('Dettaglio professionista','Seleziona un professionista per visualizzare abilitazioni e scadenze.');const root=mk('div','gov-practitioner-list',loadingState());let page=1,current=[],hasNext=false,run=0;const pager=pagerFocus();
+ // R01-E: the projection of a site has no registration data and marks the links that start later; absent fields are not shown.
+ const future=r=>r.membership==='FUTURE'&&r.membership_from?date(r.membership_from):null;
  function show(r){
   const c=(r.credentials||[])[0];
   // Keep all existing credential fields, but group them in one visual section
   // instead of adding two extra rows missing from the reference mockup.
   const credential=mk('div','gov-credential-composite',c?statusBadge(c.status):h('span',{text:'Nessuna'}),
     mk('span','gov-credential-meta',h('strong',{text:'Scadenza: '}),date(c?.valid_until)),
-    mk('span','gov-credential-meta',h('strong',{text:'Iscrizione: '}),`${r.registration_scheme||'—'} · ${r.registration_number||'—'}`));
-  const services=(r.services||[]).map(x=>x.name).filter(Boolean);
+    'registration_number' in r?mk('span','gov-credential-meta',h('strong',{text:'Iscrizione: '}),`${r.registration_scheme||'—'} · ${r.registration_number||'—'}`):null);
+  const named=(x,name)=>name&&x.valid_from&&romeDay(new Date(x.valid_from))>romeDay()?`${name} (dal ${date(x.valid_from)})`:name;
+  const services=(r.services||[]).map(x=>named(x,x.name)).filter(Boolean);
   detail.replaceChildren(detailHeading('Dettaglio professionista','user-round'),
-    mk('div','gov-person-header',mk('span','gov-avatar',initials(r.display_name)),mk('div','',h('h3',{text:r.display_name}),statusBadge(r.status),h('p',{className:'gov-person-subtitle',text:'Professionista sanitario'}))),
-    richDetail([['heart-pulse','Specialità',(r.roles||[]).map(v=>v.specialty).filter(Boolean).join(', ')],
-      ['map-pin','Sedi',(r.roles||[]).map(v=>v.location).filter(Boolean).join(', ')],
+    mk('div','gov-person-header',mk('span','gov-avatar',initials(r.display_name)),mk('div','',h('h3',{text:r.display_name}),statusBadge(r.status),h('p',{className:'gov-person-subtitle',text:'Professionista sanitario'}),
+      future(r)?h('p',{className:'gov-person-subtitle',text:`In questa sede dal ${future(r)}`}):null,
+      r.also_at_other_sites?h('p',{className:'gov-person-subtitle',text:'Attivo anche in altre sedi'}):null)),
+    richDetail([['heart-pulse','Specialità',(r.roles||[]).map(v=>named(v,v.specialty)).filter(Boolean).join(', ')],
+      ['map-pin','Sedi',(r.roles||[]).map(v=>named(v,v.location)).filter(Boolean).join(', ')],
       ['file-text','Prestazioni abilitate',services.length?mk('ul','gov-enabled-services',...services.map(name=>h('li',{text:name}))):'Nessuna'],
       ['shield-check','Credenziale professionale',credential]]));
   if(canDeactivate&&r.status==='ACTIVE'){const trigger=h('button',{type:'button',className:'button button--danger',text:'Disattiva professionista'});
@@ -343,7 +348,7 @@ export function governancePractitioners({api,store,session}){
  }
  function fillOpts(items){if(specialty.options.length!==1)return;for(const [selectEl,values] of [[specialty,new Set(items.flatMap(r=>(r.roles||[]).map(x=>x.specialty).filter(Boolean)))],[location,new Set(items.flatMap(r=>(r.roles||[]).map(x=>x.location).filter(Boolean)))]])for(const v of [...values].sort())selectEl.append(h('option',{value:v,text:v}));}
  function render(){const found=current.filter(r=>localSearch(r.display_name,search.value)&&(!specialty.value||(r.roles||[]).some(x=>x.specialty===specialty.value))&&(!location.value||(r.roles||[]).some(x=>x.location===location.value))&&(!credential.value||(r.credentials||[]).some(x=>x.status===credential.value)));
-  root.replaceChildren(h('h2',{text:`Professionisti (${found.length})`}),emptyOrTable([{label:'Professionista',key:'display_name'},{label:'Specialità',render:r=>(r.roles||[]).map(x=>x.specialty).filter(Boolean).join(', ')||'—'},{label:'Sede',render:r=>(r.roles||[]).map(x=>x.location).filter(Boolean).join(', ')||'—'},{label:'Credenziale',render:r=>(r.credentials||[])[0]?statusBadge(r.credentials[0].status):'—'},{label:'Scadenza',render:r=>date((r.credentials||[])[0]?.valid_until)},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>show(r))}],found),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:pager.go('previous',()=>{page--;load()}),onNext:pager.go('next',()=>{page++;load()})})));pager.restore(root,page);}
+  root.replaceChildren(h('h2',{text:`Professionisti (${found.length})`}),emptyOrTable([{label:'Professionista',key:'display_name'},{label:'Specialità',render:r=>(r.roles||[]).map(x=>x.specialty).filter(Boolean).join(', ')||'—'},{label:'Sede',render:r=>(r.roles||[]).map(x=>x.location).filter(Boolean).join(', ')||'—'},{label:'Credenziale',render:r=>(r.credentials||[])[0]?statusBadge(r.credentials[0].status):'—'},{label:'Scadenza',render:r=>date((r.credentials||[])[0]?.valid_until)},{label:'Stato',render:r=>future(r)?mk('span','',statusBadge(r.status),h('span',{className:'muted',text:` Dal ${future(r)}`})):statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>show(r))}],found),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:pager.go('previous',()=>{page--;load()}),onNext:pager.go('next',()=>{page++;load()})})));pager.restore(root,page);}
  const load=async()=>{const call=++run;root.replaceChildren(loadingState());try{const response=await api.governancePractitioners(page);if(call!==run)return;current=response.payload.items;hasNext=Boolean(response.payload.links?.next);fillOpts(current);render();const again=reselect&&current.find(r=>r.public_id===reselect);reselect=null;if(again)show(again);else if(current.length&&!detail.querySelector('.gov-detail__content'))show(current[0]);}catch(e){if(call!==run)return;pager.reset();root.replaceChildren(serviceError(e,load));}};
  [search,specialty,location,credential].forEach(el=>el.addEventListener(el===search?'input':'change',render));
  node.append(outcome,mk('div','gov-grid gov-grid--side',mk('div','gov-column',card('',filters),card('',root)),detail),pager.announcer);queueMicrotask(load);return node;

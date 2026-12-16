@@ -136,7 +136,7 @@ def test_http_impact_returns_counts_and_the_etag_the_transition_accepts(identity
         etag = preview.headers["ETag"]
         assert etag == f'"practitioner:{public_id}:1"'
         done = client.post(f"/api/v2/admin/lifecycle/practitioners/{public_id}/inactivate", headers={**headers, "If-Match": etag},
-                           json={"reason_code": "LEFT_ORGANIZATION"})
+                           json={"reason_code": "LEFT_ORGANIZATION", "expected_counts": data["counts"]})   # R01-C: the counts confirmed
         assert done.status_code == 200, done.text
     assert _untouched(identity_database) == before                                   # nothing else changes
     assert before["participants"]["ACTIVE"] >= 1 and before["relationships"]["ACTIVE"] >= 1

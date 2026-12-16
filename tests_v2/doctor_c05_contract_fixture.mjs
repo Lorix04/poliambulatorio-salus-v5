@@ -29,7 +29,7 @@ export function report(status = "DRAFT", body = "Anamnesi\nRiga uno\nRiga due\nC
   const versions = [{ public_id: "v1", version_no: 1, status: status === "DRAFT" ? "DRAFT" : "FINAL", body, documents: [], provenance: { recorded_at: "2026-11-08T11:00:00Z" } }];
   if (status === "AMENDED") versions.push({ public_id: "v2", version_no: 2, status: "AMENDED", body: body + "\nIntegrazione", documents: [], provenance: { recorded_at: "2026-11-09T09:00:00Z", reason_code: "ADDENDUM" } });
   // C05.1 CS-10: staff list rows carry patient identity, author and current version number.
-  return { public_id: "r1", status, report_type: "VISIT_REPORT", encounter_public_id: "e1", created_at: "2026-11-08T11:00:00Z", versions,
+  return { public_id: "r1", status, version: 2, report_type: "VISIT_REPORT", encounter_public_id: "e1", created_at: "2026-11-08T11:00:00Z", versions,
     patient: { public_id: "p1", first_name: "Gaia", last_name: "QA", date_of_birth: "1984-03-12" },
     author: { display_name: "Dottoressa QA", is_self: true }, version_no: versions.length };
 }
@@ -45,14 +45,16 @@ export function fakeApi(state, overrides = {}) {
     getEncounter: record("getEncounter", () => Promise.resolve({ payload: { data: state.encounter }, headers: etag("encounter", "e1", state.encounter.version) })),
     getDossier: record("getDossier", () => Promise.resolve(state.dossier)),
     listReports: record("listReports", () => Promise.resolve(page(state.reports || (state.report ? [state.report] : [])))),
-    getReport: record("getReport", () => Promise.resolve({ payload: { data: state.report }, headers: etag("report", "r1", 2) })),
+    getReport: record("getReport", () => Promise.resolve({ payload: { data: structuredClone(state.report) }, headers: etag("report", state.report?.public_id || "r1", state.report?.version ?? 2) })),
     // C05.2: options.nurseOptions lists assignable nurses (synthetic).
     listNurseOptions: record("listNurseOptions", page(state.nurseOptions || [])),
     assignNurse: record("assignNurse", {}),
     endNurseAssignment: record("endNurseAssignment", {}),
     // C05.2-final review N3 (documented fixture extension): options.nurseAssignments lists active assignments (synthetic).
     listNurseAssignments: record("listNurseAssignments", () => Promise.resolve(page(state.nurseAssignments || []))),
-    listClinicalCodes: record("listClinicalCodes", page([{ public_id: "c-allergy", category: "ALLERGY", display: "Penicillina" }, { public_id: "c-obs", category: "VITAL", display: "Pressione sistolica" }])),
+    // R01-BL-17 (documented fixture extension): options.moreCodes adds one synthetic code for problems and one for medications.
+    listClinicalCodes: record("listClinicalCodes", page([{ public_id: "c-allergy", category: "ALLERGY", display: "Penicillina" }, { public_id: "c-obs", category: "VITAL", display: "Pressione sistolica" },
+      ...(state.moreCodes ? [{ public_id: "c-problem", category: "PROBLEM", display: "Voce problema QA" }, { public_id: "c-medication", category: "MEDICATION", display: "Voce farmaco QA" }] : [])])),
     createClinicalAssertion: record("createClinicalAssertion", {}),
     // C05.2 §9: options.replayed makes the create answer like an idempotent replay of a record now in `replayed` status.
     createObservation: record("createObservation", () => Promise.resolve(state.replayed ? { payload: { data: { public_id: "o1", status: state.replayed } }, headers: new Headers({ "Idempotency-Replayed": "true" }) } : {})),
@@ -76,7 +78,22 @@ export function fakeApi(state, overrides = {}) {
     enterEncounterInError: record("enterEncounterInError", {}),
     completeEncounter: record("completeEncounter", {}),
     startEncounter: record("startEncounter", {}),
-    changeReport: record("changeReport", {}),
+    // R01-A (documented fixture adaptation): the report commands behave like app/v2/reports/service.py mutate: If-Match
+    // against the current version (412), the version advances by one, the answer carries the new ETag and the summary.
+    changeReport: record("changeReport", (id, action, body, ifMatch) => {
+      const row = state.report;
+      const fail = (status, code) => Promise.reject(Object.assign(new Error(`HTTP ${status}`), { status, code }));
+      if (ifMatch !== `"report:${id}:${row.version ?? 2}"`) return fail(412, "PRECONDITION_FAILED");
+      const versions = structuredClone(row.versions); const last = versions.at(-1); let status = row.status;
+      if (action === "draft" || action === "finalize") {
+        if (row.status !== "DRAFT" || (action === "finalize" && !last.body.trim())) return fail(409, "INVALID_STATE_TRANSITION");
+        if (action === "draft") last.body = body.body; else { last.status = "FINAL"; status = "FINAL"; }
+      } else if (action === "amendments") {
+        versions.push({ ...last, public_id: `v${last.version_no + 1}`, version_no: last.version_no + 1, status: "AMENDED", body: body.body, documents: [] }); status = "AMENDED";
+      } else status = "ENTERED_IN_ERROR";
+      state.report = { ...row, versions, status, version: (row.version ?? 2) + 1 };
+      return Promise.resolve({ payload: { data: { public_id: id, status, version: state.report.version, report_type: row.report_type } }, headers: etag("report", id, state.report.version) });
+    }),
     createReport: record("createReport", { payload: { data: { public_id: "r2" } } }),
     uploadDocument: record("uploadDocument", () => { state.report = { ...state.report, versions: state.report.versions.map((v, i, all) => i === all.length - 1 ? { ...v, documents: [{ public_id: "d1", display_filename: "esame.pdf", byte_size: 2048 }] } : v) }; return Promise.resolve({}); }),
     downloadDocument: record("downloadDocument", new Blob(["%PDF-1.4"], { type: "application/pdf" })),
@@ -99,7 +116,7 @@ export function fakeApi(state, overrides = {}) {
 export async function mountDoctor(view, options = {}) {
   const shells = await import("/js/shells.mjs");
   const pages = await import("/js/doctor-pages.mjs");
-  const state = { encounter: encounter(options.status), dossier: { ...dossier(options), ...(options.allergies ? { allergies: options.allergies } : {}) }, report: options.report ? report(options.report) : null, encounters: options.encounters, reports: options.reports, nurseOptions: options.nurseOptions, nurseAssignments: options.nurseAssignments, replayed: options.replayed, assessLost: options.assessLost, assessStale: options.assessStale, ops: [...(options.pendingOps || [])] };
+  const state = { encounter: encounter(options.status), dossier: { ...dossier(options), ...(options.allergies ? { allergies: options.allergies } : {}) }, report: options.report ? report(options.report) : null, encounters: options.encounters, reports: options.reports, nurseOptions: options.nurseOptions, nurseAssignments: options.nurseAssignments, replayed: options.replayed, assessLost: options.assessLost, assessStale: options.assessStale, moreCodes: options.moreCodes, ops: [...(options.pendingOps || [])] };
   // options.fail = { methodName: "412" | "409" | "network" }: that method rejects like the real api-client would.
   const rejection = (kind) => kind === "network" ? new TypeError("Failed to fetch") : Object.assign(new Error(`HTTP ${kind}`), { status: Number(String(kind).split(":")[0]), code: String(kind).split(":")[1] || "UNKNOWN_ERROR" });
   const overrides = Object.fromEntries(Object.entries(options.fail || {}).map(([name, kind]) => [name, () => Promise.reject(rejection(kind))]));
@@ -121,6 +138,33 @@ export async function mountDoctor(view, options = {}) {
   for (const [name, kind] of Object.entries(options.failOnce || {})) {
     const original = api[name]; let failed = false;
     api[name] = (...args) => (failed ? original(...args) : (failed = true, window.__calls.push([name, ...args]), Promise.reject(rejection(kind))));
+  }
+  // R01-A (documented fixture extension): controls usable after the mount. __hold(name): the next calls wait BEFORE they
+  // reach the fake server. __holdResponse(name): the server answers at once, the answer waits (a late, stale response).
+  // __loseResponse(name): the next call commits, its response is lost. __failNext(name, kind): the next call is refused.
+  // __free(name) ends the hold and lets everything waiting for that name go, in order.
+  const gates = { hold: new Set(), response: new Set(), lose: new Set(), fail: new Map() };
+  window.__hold = (name) => gates.hold.add(name);
+  window.__holdResponse = (name) => gates.response.add(name);
+  window.__loseResponse = (name) => gates.lose.add(name);
+  window.__failNext = (name, kind) => gates.fail.set(name, kind);
+  window.__free = (name) => { gates.hold.delete(name); gates.response.delete(name); window.__release(name); };
+  const wait = (name) => new Promise((resolve) => { (window.__held[name] ||= []).push(resolve); });
+  for (const name of ["getReport", "getEncounter", "getDossier", "changeReport", "createReport", "createObservation", "createClinicalAssertion"]) {
+    const original = api[name];
+    api[name] = async (...args) => {
+      const kind = gates.fail.get(name);
+      if (kind) gates.fail.delete(name);
+      const lost = gates.lose.delete(name);
+      if (gates.hold.has(name)) await wait(name);
+      if (kind) { window.__calls.push([name, ...args]); throw rejection(kind); }   // a held call can also be refused late
+      let result, refused = null;
+      try { result = await original(...args); } catch (error) { refused = error; }
+      if (gates.response.has(name)) await wait(name);
+      if (lost) throw new TypeError("Failed to fetch");
+      if (refused) throw refused;
+      return result;
+    };
   }
   window.__state = state;
   const session = { principal: { public_id: options.principal || "u-doctor-1", display_name: "Dottoressa QA", email: "doc@demo.example.com" }, active_role: { role_code: "DOCTOR", role_display_name: "Medico" }, organization: { name: "Organizzazione demo" }, location: { name: "Sede demo" } };

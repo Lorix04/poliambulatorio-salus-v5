@@ -230,13 +230,14 @@ def case(p, key):
         assert geo["s"] <= geo["c"] + 1 and all(x <= 1 for x in geo["t"]), geo
         return geo
     if key == "C05.DRAFT_SAVE_FOCUS":
-        # C05 browser QA CH-F6: «Salva bozza» rebuilds the page; focus returns to the heading instead of <body>.
+        # C05 browser QA CH-F6: focus never falls on <body> after «Salva bozza». R01-A (approved contract §6, focus and caret
+        # preserved): the editor is no longer rebuilt, so focus stays on the button used instead of moving to the heading.
         size(p, 1440)
         mount(p, "detail", {"report": "DRAFT"})
         p.get_by_label("Testo del referto").fill("Testo sintetico salvato")
         p.get_by_role("button", name="Salva bozza").click()
         p.wait_for_function("()=>window.__calls.some(c=>c[0]==='changeReport')")
-        settled(p, "Bozza salvata.")
+        settled(p, "Bozza salvata.", ".doctor-sticky-actions button:first-of-type")
         return {}
     if key == "C05.OBS_EIE":
         size(p, 1440)
@@ -626,6 +627,33 @@ def case(p, key):
         assert cancelled == ["op-1"], ("the uncertain first token is cancelled before the retry", cancelled)
         order = [x[0] for x in p.evaluate("()=>window.__calls")]
         assert order.index("cancelOperation") < len(order) - 1 - order[::-1].index("issueOperation"), order
+        return {}
+    if key == "R01.NURSE_LOCK_TIMEOUT":
+        # R01 closure Q05: the server gave up waiting for a lock: nothing was registered. Not «Le attività sono cambiate» (the
+        # list is not read again), the choices stay, nothing is sent again by itself; a new click is a new operation.
+        size(p, 1440)
+        mount(p, "summary", {"nurseOptions": [{"staff_public_id": "n1", "display_name": "Infermiere QA"}],
+                             "failOnce": {"assignNurse": "409:LOCK_WAIT_TIMEOUT"}})
+        panel = p.locator("section[aria-labelledby=nurse-assignments-title]")
+        panel.get_by_label("Infermiere").select_option("n1")
+        panel.get_by_label("Tipo di attività").select_option("VITAL_SIGNS")
+        reads = len(calls(p, "listNurseAssignments"))
+        panel.get_by_role("button", name="Assegna attività").click()
+        alert = panel.locator(".alert")
+        expect(alert).to_contain_text("Un’altra operazione stava usando gli stessi dati")
+        expect(alert).to_contain_text("questa richiesta non ha assegnato l’attività")
+        expect(alert).not_to_contain_text("voce")
+        expect(alert).to_be_focused()
+        p.wait_for_timeout(1500)
+        assert len(calls(p, "assignNurse")) == 1, "no automatic retry"
+        assert len(calls(p, "listNurseAssignments")) == reads
+        expect(panel.get_by_label("Infermiere")).to_have_value("n1")
+        expect(panel.get_by_label("Tipo di attività")).to_have_value("VITAL_SIGNS")
+        panel.get_by_role("button", name="Assegna attività").click()
+        expect(panel.get_by_text("Attività assegnata.")).to_be_visible()
+        sent = calls(p, "assignNurse")
+        assert len(sent) == 2 and sent[0][2] == sent[1][2] and sent[0][3] != sent[1][3], sent
+        assert [c[1] for c in calls(p, "cancelOperation")] == ["op-1"], "the unused token is cancelled before the new one"
         return {}
     if key == "C052.EIE_NOTICE":
         # C05.2 CS-C051-11: a whole invalidated encounter is announced by an explicit notice (text + heading, not colour

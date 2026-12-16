@@ -102,7 +102,7 @@ def test_credential_counts_use_the_permission_of_the_practitioners_list(kpi, ide
         reception = _get(client, RECEPTION, "/api/v2/governance/credential-counts")
         site = _get(client, SITE, "/api/v2/governance/credential-counts")
     assert reception.status_code == 403
-    assert site.status_code == 200            # same scope as GET /governance/practitioners (organization; F24 open)
+    assert site.status_code == 200            # same perimeter as GET /governance/practitioners (the site, F24: test_r01_site_projection.py)
 
 
 def test_structure_counts_equal_the_list_totals_without_downloading_the_lists(kpi, identity_database, runtime_settings):

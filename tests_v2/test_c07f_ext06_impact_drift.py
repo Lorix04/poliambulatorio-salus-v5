@@ -1,20 +1,20 @@
-"""C07 final closure, EXT-C07-06 (CHARACTERIZATION, no fix: the corrective contract needs approval, see
-C07F_CONTRACT_PROPOSALS.md §EXT-C07-06).
+"""EXT-C07-06, closed by R01-C. The C07 version of this test pinned the gap; the corrective contract is now approved.
 
-The practitioner deactivation sends reason + If-Match (the practitioner version) but not the counts the operator saw in
-the preview. A booking committed between the preview and the confirmation changes the impact (one more future
-appointment left to Reception) without changing the practitioner's version, so the If-Match still matches and the
-deactivation goes through on a stale preview. This test pins that behaviour deterministically (sequential, no timing).
-Nothing is cancelled or reassigned either way: the booking stays BOOKED.
+A booking committed between the preview and the confirmation changes the impact (one more future appointment left to
+Reception) without changing the practitioner's version, so If-Match alone cannot see it. The confirmation now carries the
+counts of the preview: the stale one is refused and changes nothing, the one made on the new counts goes through. Same
+deterministic sequence as before (no timing). Nothing is cancelled or reassigned either way: the booking stays BOOKED.
 """
 from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
 from sqlalchemy import select
 
 from app.v2.appointments.models import Appointment
 from app.v2.identity.audit import AuditWriter
+from app.v2.identity.errors import LifecycleImpactChangedError
 from app.v2.lifecycle.service import LifecycleService
 from app.v2.organization.models import Practitioner
 from app.v2.scheduling.locks import SchedulingLockManager
@@ -38,9 +38,18 @@ def test_a_booking_between_preview_and_confirmation_changes_the_impact_but_not_t
         again = service.impact(db, manager, resource_type="practitioners", public_id=public_id)
     assert again.counts["future_appointments"] == preview.counts["future_appointments"] + 1
     assert again.version == preview.version                                     # the If-Match the operator holds still matches
+
+    def confirm(counts):
+        with identity_database() as db:
+            return service.transition(db, manager, resource_type="practitioners", public_id=public_id, action="inactivate",
+                                      expected_version=preview.version, reason_code="LEFT_ORGANIZATION", request_id="ext06",
+                                      expected_counts=counts)
+
+    with pytest.raises(LifecycleImpactChangedError):                            # the stale preview is refused (the gap, closed)
+        confirm(preview.counts)
     with identity_database() as db:
-        result = service.transition(db, manager, resource_type="practitioners", public_id=public_id, action="inactivate",
-                                    expected_version=preview.version, reason_code="LEFT_ORGANIZATION", request_id="ext06")
-    assert result.status == "INACTIVE"                                          # accepted on the stale preview (the gap)
+        row = db.get(Practitioner, fixture.practitioner_id)
+        assert (row.status, row.version) == ("ACTIVE", preview.version)
+    assert confirm(again.counts).status == "INACTIVE"
     with identity_database() as db:
         assert db.scalar(select(Appointment.status).where(Appointment.id == booked.id)) == "BOOKED"   # nothing automatic

@@ -246,8 +246,7 @@ def group_clinical(test):
         expect(doctor).to_have_url(test.origin + url)
         doctor.locator('textarea[name="body"]').fill("Versione finale sintetica.")
         test.action(doctor, "/draft", lambda: button(doctor, "Salva bozza").click(), 200, "PATCH")
-        # The page re-reads the report after the save; finalizing before that re-read ends in a (safe) 412.
-        expect(doctor.locator("#route-status")).to_have_text("Bozza salvata.")
+        # R01-A: the finalization right after the save carries the version just saved (before, it ended in a 412).
         # C05 D-C05-04: finalization and completion are confirmed explicitly; D-20: amendment reasons are a closed list.
         button(doctor, "Finalizza referto").click()
         test.action(doctor, "/finalize", lambda: button(

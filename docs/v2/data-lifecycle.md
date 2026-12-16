@@ -21,7 +21,7 @@ Archive/disability preserva riferimenti; hard delete è eccezionale, autorizzato
 
 - Session expiry è server-side: idle Staff 30m/Patient 60m e absolute Staff 8h/Patient 24h. Solo richieste API autenticate e autorizzate per l'endpoint aggiornano activity; health/ready/static/anonime/401/403 e le letture in background con `X-Salus-Background: 1` (ADR-045 D6) non la aggiornano e l'idle non supera mai l'absolute expiry.
 - Session, Invitation e Reset persistono solo digest SHA-256 dei rispettivi raw token CSPRNG; activation/reset consumano il record con lock concorrente e non creano automaticamente una Session.
-- `active` risorsa utilizzabile; `inactive` non usabile per nuovi flussi ma visibile nello storico; `archived` fuori dalle liste ordinarie e immutabile salvo restore autorizzato.
+- `active` risorsa utilizzabile; `inactive` non usabile per nuovi flussi ma visibile nello storico; `archived` fuori dalle liste ordinarie e immutabile salvo restore autorizzato. Per Practitioner e StaffMember si archivia soltanto da `inactive` (R01-B).
 - Patient `deceased` blocca nuovi booking e account portal secondo governance, preservando dossier.
 - Service/Room/Practitioner inattivi impediscono nuovi slot; appointment esistenti richiedono remediation esplicita, non cancellazione automatica.
 - Document archive revoca download ordinario ma preserva bytes finché retention/legal hold lo richiede.
@@ -43,7 +43,9 @@ espliciti con `If-Match`, motivo allowlisted, scope organizzativo e AuditEvent.
 archiviato torna `ACTIVE`. `DECEASED` è terminale nel Core.
 
 Le liste operative omettono gli archiviati, ma i direct-object storici restano
-leggibili ai ruoli già autorizzati. Un Patient non attivo non può aggiornare il
+leggibili ai ruoli già autorizzati. Dal R01 vale anche per l'elenco dei
+professionisti della governance e per i suoi conteggi; gli archiviati si leggono
+con `GET /governance/practitioners?archived=true`. Un Patient non attivo non può aggiornare il
 portale né essere usato per un nuovo booking. I writer lifecycle condividono i
 lock globali deterministici con booking/scheduling per Organization, Location,
 Room, Service, Patient e Practitioner. Una race produce il comando precedente
@@ -54,3 +56,7 @@ non sono modificati o cancellati dalla transizione.
 Non esiste alcun endpoint Core di purge. `Document.legal_hold` e lo stato
 `ARCHIVED` restano la superficie già predisposta per una futura policy
 documentale approvata; FASE 15 non introduce cancellazione dei bytes.
+
+## Effetti della riattivazione (R01, comportamento preesistente)
+
+La disattivazione non chiude relazioni di cura, appuntamenti o assegnazioni infermieristiche. Se il professionista torna `ACTIVE` mentre questi record sono ancora validi (stato e finestra temporale), tornano ad avere effetto senza un ulteriore passaggio. Il R01 non modifica questo comportamento: l'anteprima mostra quanti record restano aperti, che vanno gestiti con le rispettive funzioni. Un eventuale riesame obbligatorio alla riattivazione è una decisione di governance aperta.

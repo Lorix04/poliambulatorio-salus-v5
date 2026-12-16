@@ -5,14 +5,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.appointments.models import Appointment
 from app.v2.authorization.service import Principal
 from app.v2.clinical.models import CareRelationship, Encounter, EncounterParticipant
 from app.v2.identity.audit import AuditWriter
-from app.v2.identity.errors import InvalidStateError, PreconditionFailedError, ReasonNotAllowedError, ResourceNotFoundError
+from app.v2.identity.errors import (
+    InvalidStateError,
+    LifecycleCountsError,
+    LifecycleImpactChangedError,
+    PreconditionFailedError,
+    ReasonNotAllowedError,
+    ResourceNotFoundError,
+)
 from app.v2.organization.models import (
     HealthcareService,
     Location,
@@ -25,14 +32,18 @@ from app.v2.organization.models import (
 )
 from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.shared.clock import Clock
+from app.v2.shared.lock_wait import bounded_lock_waits
 from app.v2.shared.scope_denial import deny_outside_perimeter
 
 
 # C07 final closure, I7 (user approval 2026-12-14): closed list of reasons for the administrative deactivation of a
-# PRACTITIONER only (the list of practitioner-deactivation.mjs). Every other lifecycle operation keeps the shared
-# `^[A-Z0-9_]+$` contract of LifecycleInput. Administrative codes: no clinical or disciplinary detail, no automatic effect.
+# PRACTITIONER (the list of practitioner-deactivation.mjs). Administrative codes: no clinical or disciplinary detail, no
+# automatic effect. R01-B (REV-F2, alternative B): the same list governs the deactivation of a StaffMember linked to a
+# practitioner, and a second list the archive of both, so no path goes around it. Every other lifecycle operation keeps the
+# shared `^[A-Z0-9_]+$` contract of LifecycleInput.
 PRACTITIONER_DEACTIVATION_REASONS = frozenset({"LEFT_ORGANIZATION", "TEMPORARY_SUSPENSION", "CREATED_IN_ERROR",
                                                "ADMINISTRATIVE_CORRECTION"})
+PROFESSIONAL_ARCHIVE_REASONS = frozenset({"LEFT_ORGANIZATION", "CREATED_IN_ERROR", "ADMINISTRATIVE_CORRECTION"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +111,14 @@ class LifecycleService:
         expected_version: int,
         reason_code: str,
         request_id: str | None,
+        expected_counts: dict[str, int] | None = None,
     ) -> LifecycleResult:
+        """One explicit transition. R01-B/C, for practitioners and staff: order of the refusals 403 perimeter, 422 reason or
+        counts, 404, 412 version, 409 state, 409 LIFECYCLE_IMPACT_CHANGED. Only for the deactivation of a linked StaffMember
+        the 422 follows the 404 (the link is data of the resource), and a link that appeared during the wait gives its 409
+        right after the 412. The confirmed counts are compared with the ones recomputed here, after the locks and with the
+        current clock; any difference, up or down, changes nothing. Two different sets of activities with the same five
+        counts cannot be told apart (accepted limit)."""
         model = self.MODELS.get(resource_type)
         if model is None:
             raise ResourceNotFoundError()
@@ -109,22 +127,38 @@ class LifecycleService:
         if resource_type == "specialties" or (principal.location_id is not None and resource_type in ORGANIZATION_LEVEL):
             deny_outside_perimeter(self.audit, db, principal, permission_code=LIFECYCLE_PERMISSIONS[resource_type],
                                    target_type=model.__name__, target_public_id=public_id, request_id=request_id)
-        if resource_type == "practitioners" and action == "inactivate" and reason_code not in PRACTITIONER_DEACTIVATION_REASONS:
-            raise ReasonNotAllowedError()   # I7: after the perimeter check, before any lock or write
-        with db.begin():
+        # After the perimeter check, before any lock or write (I7).
+        if resource_type == "practitioners" and action == "inactivate":
+            self._check_governed_deactivation(reason_code, expected_counts)
+        if resource_type in IMPACT_RESOURCES and action == "archive" and reason_code not in PROFESSIONAL_ARCHIVE_REASONS:
+            raise ReasonNotAllowedError()
+        if expected_counts is not None and not (resource_type in IMPACT_RESOURCES and action == "inactivate"):
+            raise LifecycleCountsError()
+        with bounded_lock_waits(db), db.begin():
             # Scheduling writers acquire advisory resource locks before row
-            # locks. Resolve only immutable identifiers first so lifecycle
-            # writers follow the same order and cannot deadlock booking.
-            row_id = db.scalar(select(model.id).where(model.public_id == public_id))
-            if row_id is None:
+            # locks. Read without locks first, so lifecycle writers follow the
+            # same order and cannot deadlock booking; R01: a resource outside the
+            # organization and a refused reason never take or wait for a lock.
+            found = db.scalar(select(model).where(model.public_id == public_id))
+            if found is None or not self._visible(db, principal, resource_type, found):
                 raise ResourceNotFoundError()
-            self.locks.acquire(db, self._lock_keys(db, resource_type, row_id))
-            row = db.scalar(select(model).where(model.id == row_id).with_for_update())
+            row_id = found.id
+            linked = self._practitioner_of(db, row_id) if resource_type == "staff" else None
+            if linked is not None and action == "inactivate":
+                self._check_governed_deactivation(reason_code, expected_counts)
+            self.locks.acquire(db, self._lock_keys(resource_type, row_id, linked))
+            # populate_existing: the checks read the row as it is after the wait, never a copy loaded before it.
+            row = db.scalar(select(model).where(model.id == row_id).with_for_update().execution_options(populate_existing=True))
             if row is None or not self._visible(db, principal, resource_type, row):
                 raise ResourceNotFoundError()
             if row.version != expected_version:
                 raise PreconditionFailedError()
+            if resource_type == "staff" and action == "inactivate":
+                if linked is None and self._practitioner_of(db, row_id) is not None:
+                    raise LifecycleImpactChangedError()   # became a practitioner meanwhile: its lock key is not held
             target = self._target(resource_type, row.status, action)
+            if expected_counts is not None and self._counts(db, resource_type, row.id, self.clock.now()) != expected_counts:
+                raise LifecycleImpactChangedError()
             row.status = target
             row.version += 1
             row.updated_at = self.clock.now()
@@ -141,6 +175,17 @@ class LifecycleService:
                 metadata={"reason_code": reason_code},
             )
         return LifecycleResult(resource_type, row.public_id, row.status, row.version)
+
+    @staticmethod
+    def _check_governed_deactivation(reason_code: str, expected_counts: dict[str, int] | None) -> None:
+        if reason_code not in PRACTITIONER_DEACTIVATION_REASONS:
+            raise ReasonNotAllowedError()
+        if expected_counts is None:
+            raise LifecycleCountsError()
+
+    @staticmethod
+    def _practitioner_of(db: DbSession, staff_id: int) -> int | None:
+        return db.scalar(select(Practitioner.id).where(Practitioner.staff_member_id == staff_id))
 
     @staticmethod
     def _target(resource_type: str, current: str, action: str) -> str:
@@ -162,6 +207,13 @@ class LifecycleService:
                 ("INACTIVE", "ACTIVE"),
                 ("ACTIVE", "INACTIVE"),
                 ("ACTIVE", "ARCHIVED"),
+                ("INACTIVE", "ARCHIVED"),
+            }
+        elif resource_type in IMPACT_RESOURCES:
+            # R01-B: ACTIVE -> INACTIVE -> ARCHIVED. The archive never skips the deactivation and its confirmed impact.
+            allowed = {
+                ("INACTIVE", "ACTIVE"),
+                ("ACTIVE", "INACTIVE"),
                 ("INACTIVE", "ARCHIVED"),
             }
         else:
@@ -192,35 +244,35 @@ class LifecycleService:
         row = db.scalar(select(model).where(model.public_id == public_id))
         if row is None or not self._visible(db, principal, resource_type, row):
             raise ResourceNotFoundError()
-        now = self.clock.now()
-        if resource_type == "practitioners":
-            practitioner_id, staff_id = row.id, None
-        else:
-            practitioner_id = db.scalar(select(Practitioner.id).where(Practitioner.staff_member_id == row.id))
-            staff_id = row.id
-
-        def count(statement) -> int:
-            return int(db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
-
-        counts = {"future_appointments": 0, "open_encounters": 0, "active_care_relationships": 0, "nurse_assignments": 0,
-                  "own_participations": 0}
-        if practitioner_id is not None:
-            open_encounters = select(Encounter.id).where(Encounter.responsible_practitioner_id == practitioner_id,
-                                                         Encounter.status.in_(("PLANNED", "IN_PROGRESS")))
-            counts["future_appointments"] = count(select(Appointment.id).where(
-                Appointment.practitioner_id == practitioner_id, Appointment.status.in_(("BOOKED", "CHECKED_IN")),
-                Appointment.ends_at > now))
-            counts["open_encounters"] = count(open_encounters)
-            counts["active_care_relationships"] = count(select(CareRelationship.id).where(
-                CareRelationship.practitioner_id == practitioner_id, CareRelationship.status == "ACTIVE",
-                CareRelationship.valid_until.is_(None) | (CareRelationship.valid_until > now)))
-            counts["nurse_assignments"] = count(select(EncounterParticipant.id).where(
-                EncounterParticipant.role_code == "NURSE", EncounterParticipant.status == "ACTIVE",
-                EncounterParticipant.encounter_id.in_(open_encounters)))
-        if staff_id is not None:
-            counts["own_participations"] = count(select(EncounterParticipant.id).where(
-                EncounterParticipant.staff_member_id == staff_id, EncounterParticipant.status == "ACTIVE"))
+        counts = self._counts(db, resource_type, row.id, self.clock.now())
         return LifecycleImpact(resource_type, row.public_id, row.status, row.version, counts)
+
+    @staticmethod
+    def _counts(db: DbSession, resource_type: str, row_id: int, now) -> dict[str, int]:
+        """The five counts of the preview and of the re-check, computed by ONE statement (one snapshot), so the numbers the
+        operator confirms and the numbers compared in the transaction cannot follow two definitions."""
+        if resource_type == "practitioners":
+            practitioner = select(Practitioner.id).where(Practitioner.id == row_id)
+        else:
+            practitioner = select(Practitioner.id).where(Practitioner.staff_member_id == row_id)
+        open_encounters = select(Encounter.id).where(Encounter.responsible_practitioner_id.in_(practitioner),
+                                                     Encounter.status.in_(("PLANNED", "IN_PROGRESS")))
+
+        def count(column, *where):
+            return select(func.count(column)).where(*where).scalar_subquery()
+
+        row = db.execute(select(
+            count(Appointment.id, Appointment.practitioner_id.in_(practitioner), Appointment.status.in_(("BOOKED", "CHECKED_IN")),
+                  Appointment.ends_at > now).label("future_appointments"),
+            count(Encounter.id, Encounter.id.in_(open_encounters)).label("open_encounters"),
+            count(CareRelationship.id, CareRelationship.practitioner_id.in_(practitioner), CareRelationship.status == "ACTIVE",
+                  CareRelationship.valid_until.is_(None) | (CareRelationship.valid_until > now)).label("active_care_relationships"),
+            count(EncounterParticipant.id, EncounterParticipant.role_code == "NURSE", EncounterParticipant.status == "ACTIVE",
+                  EncounterParticipant.encounter_id.in_(open_encounters)).label("nurse_assignments"),
+            (count(EncounterParticipant.id, EncounterParticipant.staff_member_id == row_id, EncounterParticipant.status == "ACTIVE")
+             if resource_type == "staff" else literal(0)).label("own_participations"),
+        )).one()
+        return {key: int(value) for key, value in row._mapping.items()}
 
     @staticmethod
     def _visible(db: DbSession, principal: Principal, resource_type: str, row: object) -> bool:
@@ -250,7 +302,7 @@ class LifecycleService:
         return resource_type == "specialties"
 
     @staticmethod
-    def _lock_keys(db: DbSession, resource_type: str, row_id: int) -> set[tuple[object, ...]]:
+    def _lock_keys(resource_type: str, row_id: int, practitioner_id: int | None = None) -> set[tuple[object, ...]]:
         key_type = {
             "organizations": "organization",
             "locations": "location",
@@ -262,10 +314,6 @@ class LifecycleService:
             "staff": "staff",
         }[resource_type]
         keys = {(key_type, row_id, "global")}
-        if resource_type == "staff":
-            practitioner_id = db.scalar(
-                select(Practitioner.id).where(Practitioner.staff_member_id == row_id)
-            )
-            if practitioner_id is not None:
-                keys.add(("practitioner", practitioner_id, "global"))
+        if practitioner_id is not None:  # a staff member linked to a practitioner stops that practitioner's bookings too
+            keys.add(("practitioner", practitioner_id, "global"))
         return keys

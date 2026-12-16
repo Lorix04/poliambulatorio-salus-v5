@@ -48,7 +48,11 @@ test("MB-15 / MB-14: the nurse panel reads every page, acknowledges only invalid
 test("Review C-F2: the draft view reloads on a stale open, like the final view", async () => {
   const doctor = await read("doctor-pages.mjs");
   const draftView = doctor.slice(doctor.indexOf("function doctorDraftReport"), doctor.indexOf("function doctorInvalidatedReport("));
-  assert.match(draftView, /reportDocumentRows\(api, ?report, ?\{ onSourceInvalidated: reload \}\)/);
+  // R01 (RV-R01-01 F5): the reload goes through closed(), which first offers unsaved text to be copied. Behaviour with and
+  // without unsaved text: browser case SOURCE_INVALIDATED of frontend_r01_report_draft.test.mjs.
+  assert.match(draftView, /const onSourceInvalidated = \(\) => closed\(/);
+  assert.equal(draftView.match(/reportDocumentRows\(api, ?(?:report|fresh), ?\{ onSourceInvalidated \}\)/g)?.length, 2);
+  assert.match(draftView, /await refreshAfterWrite\(reload, message\);/);
 });
 
 test("Review C-F1: the nurse empty state speaks of this access, not of the patient's whole history", async () => {

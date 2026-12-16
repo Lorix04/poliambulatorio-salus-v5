@@ -28,6 +28,7 @@ from app.v2.organization.models import (
 from app.v2.patients.models import PatientAccountLink
 from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.shared.clock import Clock
+from app.v2.shared.lock_wait import bounded_lock_waits
 from app.v2.shared.scope_denial import SiteScopeDenied, audit_site_scope_denial, deny_outside_perimeter, require_site_scope
 
 UNSET = object()  # sentinel: field not supplied in a partial update (BE-02)
@@ -567,8 +568,11 @@ class OrganizationService:
             deny_outside_perimeter(self.audit, db, principal, permission_code="staff.manage", target_type="Practitioner",
                                    target_public_id=staff_public_id, request_id=request_id)
         now = self.clock.now()
-        with db.begin():
-            staff = db.scalar(select(StaffMember).where(StaffMember.public_id == staff_public_id, StaffMember.status == "ACTIVE"))
+        with bounded_lock_waits(db), db.begin():
+            # R01-B: FOR SHARE, so a deactivation of this StaffMember either waits for the new practitioner (and then applies the
+            # rules of a linked StaffMember) or is seen here (404).
+            staff = db.scalar(select(StaffMember).where(StaffMember.public_id == staff_public_id, StaffMember.status == "ACTIVE")
+                              .with_for_update(read=True))
             if staff is None: raise ResourceNotFoundError()
             self._scope(principal, staff.organization_id)
             row = Practitioner(staff_member_id=staff.id, registration_scheme=registration_scheme.strip().upper(), registration_number=registration_number.strip(), status="ACTIVE", created_at=now, updated_at=now)

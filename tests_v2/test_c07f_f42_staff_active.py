@@ -155,8 +155,11 @@ def _lifecycle_deactivate_staff(factory, c):
         staff = db.get(StaffMember, staff_id)
         public_id, version = staff.public_id, staff.version
     with factory() as db:
+        counts = service.impact(db, manager, resource_type="staff", public_id=public_id).counts   # R01-C: as the operator confirms them
+    with factory() as db:
         return service.transition(db, manager, resource_type="staff", public_id=public_id, action="inactivate",
-                                  expected_version=version, reason_code="ADMINISTRATIVE_CORRECTION", request_id="f42-lifecycle")
+                                  expected_version=version, reason_code="ADMINISTRATIVE_CORRECTION", request_id="f42-lifecycle",
+                                  expected_counts=counts)
 
 
 def test_nurse_write_first_holds_the_staff_member_and_the_lifecycle_deactivation_waits(identity_database, monkeypatch):

@@ -1059,6 +1059,46 @@
         "title": "ExceptionInput",
         "type": "object"
       },
+      "ExpectedCounts": {
+        "additionalProperties": false,
+        "description": "R01-C: the five counts of GET …/impact exactly as the operator confirmed them (all required, integers, not negative).",
+        "properties": {
+          "active_care_relationships": {
+            "minimum": 0.0,
+            "title": "Active Care Relationships",
+            "type": "integer"
+          },
+          "future_appointments": {
+            "minimum": 0.0,
+            "title": "Future Appointments",
+            "type": "integer"
+          },
+          "nurse_assignments": {
+            "minimum": 0.0,
+            "title": "Nurse Assignments",
+            "type": "integer"
+          },
+          "open_encounters": {
+            "minimum": 0.0,
+            "title": "Open Encounters",
+            "type": "integer"
+          },
+          "own_participations": {
+            "minimum": 0.0,
+            "title": "Own Participations",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "future_appointments",
+          "open_encounters",
+          "active_care_relationships",
+          "nurse_assignments",
+          "own_participations"
+        ],
+        "title": "ExpectedCounts",
+        "type": "object"
+      },
       "ExportInput": {
         "properties": {
           "active_role_code": {
@@ -1222,7 +1262,18 @@
         "type": "object"
       },
       "LifecycleInput": {
+        "description": "reason_code: closed lists for the deactivation of a practitioner (and of a StaffMember linked to one) and for the\narchive of a practitioner or a StaffMember (422 REASON_NOT_ALLOWED). expected_counts: required for those deactivations,\nchecked when sent for a StaffMember without a practitioner, refused (422) for every other operation.",
         "properties": {
+          "expected_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpectedCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reason_code": {
             "maxLength": 64,
             "minLength": 1,
@@ -16466,8 +16517,19 @@
     },
     "/api/v2/governance/practitioners": {
       "get": {
+        "description": "Practitioners of the organization, or (R01-E, F24) those with a live link to the site of a site-bound Health Manager, with\nthe minimal site projection. Archived professionals are left out; `archived=true` lists only them, in the same perimeter.",
         "operationId": "practitioners_projection_api_v2_governance_practitioners_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Archived",
+              "type": "boolean"
+            }
+          },
           {
             "in": "query",
             "name": "page",

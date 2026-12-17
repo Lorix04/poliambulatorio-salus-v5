@@ -53,6 +53,11 @@ export function serviceError(error, retry, { title: retryableTitle, message: ret
     h("span", { className: "service-error__icon", "aria-hidden": "true" }, icon(denied ? "lock" : unauthenticated ? "shield" : missing ? "file-text" : retryableIcon)),
     h(`h${headingLevel}`, { text: title }), h("p", { text: message }), action);
 }
+/** R01-BL-26 (focusin, app.mjs): a message taller than the window that takes the focus is shown from its beginning; the browser
+ * centres it, which hides the first lines at 400%. */
+export function revealMessage({ target }) {
+  if (target.matches?.('[tabindex="-1"]:is(.alert, [role="alert"], [role="status"])') && target.getBoundingClientRect().height > innerHeight / 2) target.scrollIntoView({ block: "start" });
+}
 export function pageHeader(title, intro, actions = []) { return h("header", { className: "page-header" }, h("div", {}, h("h1", { text: title }), intro ? h("p", { className: "page-intro", text: intro }) : null), h("div", { className: "cluster" }, actions)); }
 export function backLink(href, label = "Indietro") { return h("a", { className: "button button--quiet", href, "data-route": true }, icon("arrow-left"), h("span", { text: label })); }
 export function checkboxField({ id, name, label, checked = false }) { return h("label", { className: "checkbox", for: id }, h("input", { id, name, type: "checkbox", checked: checked || undefined }), h("span", { text: label })); }
@@ -136,6 +141,14 @@ export function closeOverlays() {
   root?.replaceChildren();
 }
 export function mountDialog(dialog, trigger = document.activeElement) {
+  // RV5-3: while a command of the dialog is running Escape does not close it, or its outcome would be shown to nobody.
+  // The caller disables its own «Indietro» for the same time.
+  const running = () => Boolean(dialog.querySelector(':is(.dialog__actions, [data-command-actions]) button[aria-busy="true"]'));
+  dialog.addEventListener("cancel", (event) => { if (running()) event.preventDefault(); });
+  // On the document: the disabled «Conferma» has lost the focus, and a second Escape closes a dialog without asking.
+  const holdEscape = (event) => { if (event.key === "Escape" && running()) event.preventDefault(); };
+  document.addEventListener("keydown", holdEscape, true);
+  dialog.addEventListener("close", () => document.removeEventListener("keydown", holdEscape, true), { once: true });
   dialog.addEventListener("keydown", (event) => {
     if (event.key !== "Tab") return;
     const controls = [...dialog.querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')].filter((node) => node.getClientRects().length);
@@ -161,7 +174,7 @@ export function confirmationDialog({ title, message, confirmLabel = "Conferma", 
   // C07 RV-C07-07 F3 / RV-C07-08 N3: once a caller forbids the retry, no later tick of the acknowledgement re-enables it.
   let blocked = false;
   const confirm = h("button", { className: `button${danger ? " button--danger" : ""}`, type: "button", text: confirmLabel, onClick: async () => {
-    setBusy(confirm, true);
+    setBusy(confirm, true); cancel.disabled = true;
     if (acknowledge) acknowledge.disabled = true;
     try { await onConfirm(); if (dialog.open) dialog.close(); }
     catch (error) {
@@ -175,7 +188,7 @@ export function confirmationDialog({ title, message, confirmLabel = "Conferma", 
       }
     }
     finally {
-      setBusy(confirm, false);
+      setBusy(confirm, false); cancel.disabled = false;
       if (acknowledge) { acknowledge.disabled = false; confirm.disabled = !acknowledge.checked; }
       if (blocked) confirm.disabled = true;
       // C03 a11y A1: disabling the focused confirm moved focus to <body>; after a failure the error takes it (no-op otherwise).

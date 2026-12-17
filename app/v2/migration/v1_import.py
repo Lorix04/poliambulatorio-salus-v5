@@ -31,6 +31,7 @@ from app.v2.organization.models import (
 from app.v2.platform.config import AppEnvironment, Settings
 from app.v2.platform.safety import require_safe_test_database
 from app.v2.privacy.models import ConsentRecord, PrivacyNoticeVersion
+from app.v2.privacy.service import put_in_force
 from app.v2.reports.models import Report, ReportVersion
 
 
@@ -387,9 +388,10 @@ def migrate_v1_copy(
             public_id=_uuid4("target", source_hash, "privacy-notice", 1),
             organization_id=org.id, version_code="V1-LEGACY",
             title="Informativa legacy V1", body="Contenuto non disponibile nella fonte V1.",
-            status="PUBLISHED", created_by=None, created_at=now, published_at=now,
+            status="DRAFT", created_by=None, created_at=now,
         )
         db.add(notice); db.flush()
+        put_in_force(db, notice, now=now, expected_current=None)
         for row in source["pazienti"]:
             legacy_id = int(row["id"])
             if row["consenso_privacy"]:

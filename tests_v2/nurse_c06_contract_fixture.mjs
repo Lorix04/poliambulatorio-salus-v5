@@ -1,6 +1,6 @@
 /** C06 Nurse contracts: the production nurse-pages module rendered inside the real staff shell with controlled
  * synthetic data and the recording fake API of the C05 Doctor contracts (no backend, no database). */
-import { encounter, fakeApi, patient } from "/__doctor__.mjs";
+import { encounter, fakeApi, patient, routed } from "/__doctor__.mjs";
 
 const page = (items) => ({ payload: { items, links: {}, total: items.length } });
 
@@ -74,23 +74,30 @@ export async function mountNurse(view, options = {}) {
     api.getEncounter = rec("getEncounter", (id) => new Promise((resolve) => setTimeout(() => resolve({ payload: { data: list.find((row) => row.public_id === id) },
       headers: new Headers({ ETag: `"encounter:${id}:3"` }) }), (options.delays || {})[id] || 0)));
     api.getDossier = rec("getDossier", (patientId) => Promise.resolve({ ...dossier, patient: { public_id: patientId } }));
+    // C08-F (R01-BL-20): starting an access of the list changes its state, as on the server.
+    api.startEncounter = rec("startEncounter", (id) => { const row = list.find((item) => item.public_id === id); row.status = "IN_PROGRESS"; return Promise.resolve({}); });
   }
+  // C08-F: options.fail = { method: "<status>[:CODE]" | "network" } and options.hold = [method], as in the Doctor fixture.
+  for (const [name, kind] of Object.entries(options.fail || {})) api[name] = rec(name, () => kind === "network" ? Promise.reject(new TypeError("Failed to fetch")) : reject(Number(kind.split(":")[0]), kind.split(":")[1] || "UNKNOWN_ERROR"));
+  window.__held = {}; window.__release = (name) => { (window.__held[name] || []).forEach((resolve) => resolve()); window.__held[name] = []; };
+  for (const name of options.hold || []) { const original = api[name]; api[name] = (...args) => new Promise((resolve) => { (window.__held[name] ||= []).push(resolve); }).then(() => original(...args)); }
   // C06.1 review: options.dossierNoPatient: the dossier carries no patient id (fail closed); options.listError: the summary
   // list used for the homonym check fails on the encounter route.
   if (options.dossierNoPatient) api.getDossier = rec("getDossier", () => Promise.resolve({ ...dossier, patient: {} }));
   if (options.listError) api.listEncounters = rec("listEncounters", () => reject(503, "SERVICE_UNAVAILABLE"));
   if (options.dossierPatientId) api.getDossier = rec("getDossier", () => Promise.resolve({ ...dossier, patient: { public_id: options.dossierPatientId } }));
   api.listClinicalCodes = (...args) => { window.__calls.push(["listClinicalCodes", ...args]); return Promise.resolve(page(options.codes || [])); };
-  window.__state = state;
+  window.__state = state; window.__api = api;
   // C06.1 BQ-06: options.user / options.userRole change the account / role of the session (default: the same Nurse).
   const session = { principal: { public_id: options.user || "u-nurse-1", display_name: "Infermiera QA", email: "nurse@demo.example.com" },
     active_role: { role_code: "NURSE", role_display_name: "Infermiere", user_role_public_id: options.userRole || "ur-nurse-1" }, organization: { name: "Organizzazione demo" }, location: { name: "Sede demo" } };
   const store = { hasCapability: () => true };
-  const content = {
-    encounter: () => pages.nurseEncounterPage({ api, session, id: "e1" }),
-    today: () => pages.nurseTodayPage({ api, session }),
-  }[view]();
   const path = view === "today" ? "/app/nurse/today" : "/app/nurse/encounters/e1";
+  const leave = await routed(path, options.router) || {};
+  const content = {
+    encounter: () => pages.nurseEncounterPage({ ...leave, api, session, id: "e1" }),
+    today: () => pages.nurseTodayPage({ ...leave, api, session }),
+  }[view]();
   let status = document.querySelector("#route-status");
   if (!status) { status = Object.assign(document.createElement("div"), { id: "route-status", className: "sr-only" }); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite"); document.body.prepend(status); }
   status.textContent = "";

@@ -72,6 +72,9 @@ services:
       TRUSTED_ORIGINS: ${SALUS_TRUSTED_ORIGINS:-https://salus.example.invalid}
       TRUSTED_PROXIES: ${SALUS_TRUSTED_PROXIES:?set SALUS_TRUSTED_PROXIES}
       SALUS_TEST_DATABASE: ${SALUS_TEST_DATABASE:-}
+      # OT-01: unset = no limit (docs/v2/operations-plan.md).
+      OPERATION_TOKENS_MAX_OPEN: ${SALUS_OPERATION_TOKENS_MAX_OPEN:-}
+      OPERATION_TOKENS_MAX_PER_HOUR: ${SALUS_OPERATION_TOKENS_MAX_PER_HOUR:-}
     secrets:
       - runtime_database_url
       - audit_hmac_key

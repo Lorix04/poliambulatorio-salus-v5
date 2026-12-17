@@ -27,7 +27,8 @@ class PortalRelinkInput(BaseModel):
 
 
 class PortalInvitationInput(BaseModel):
-    reason_code: str = Field(min_length=1, max_length=64)
+    # C08 RV2-1: a code, never free text: it stays in the audit and is read with the security events of the accounts.
+    reason_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z][A-Z0-9_]*$")
 
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")

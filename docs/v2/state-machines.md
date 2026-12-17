@@ -128,3 +128,10 @@ Invitation e PasswordResetToken: `ISSUED→USED` oppure `ISSUED→EXPIRED/REVOKE
 PatientAccountLink (FASE 8, non FASE 2): `PENDING→ACTIVE→REVOKED`. `PENDING` può avere `user_id=NULL` e non concede accesso; l'attivazione collega lo User e consuma l'Invitation nella stessa transaction; `ACTIVE→REVOKED` revoca le sessioni pertinenti e conserva il record storico. `REVOKED` non torna `PENDING`: una nuova attivazione per lo stesso Patient crea un nuovo link `PENDING`, protetto dagli indici unique parziali sui link live/attivi.
 
 Document: `PENDING_UPLOAD→AVAILABLE→QUARANTINED/ARCHIVED`; solo `AVAILABLE` è scaricabile secondo kind/policy. OutboxEvent: `PENDING→PROCESSING→PROCESSED`, con ritorno a PENDING su lease scaduto e `DEAD_LETTER` dopo soglia; la deduplica impedisce notifiche duplicate.
+
+## C08 — precisazioni
+
+- Practitioner e StaffMember: `ARCHIVED→INACTIVE` e `INACTIVE→ACTIVE` richiedono un motivo in elenco (Q02) e sono due comandi distinti. La riattivazione non riattiva relazioni, appuntamenti o assegnazioni.
+- StaffMember con ruolo corrente NURSE o con un'attività infermieristica attiva: la disattivazione richiede anteprima e conteggi confermati (Q08).
+- User: `LOCKED→ACTIVE` è registrato come `USER_UNLOCKED`, distinto da `USER_REENABLED`. La disabilitazione revoca gli inviti ancora aperti.
+- **Divergenza nota, non modificata:** nel codice `DISABLED` non ha transizioni in uscita, mentre la tabella User prevede `DISABLED→INVITED` e `DISABLED→ACTIVE`. La scelta è una decisione di prodotto aperta.

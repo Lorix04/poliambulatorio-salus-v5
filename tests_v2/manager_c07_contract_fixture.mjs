@@ -63,8 +63,19 @@ export async function mountManager(view, options = {}) {
       valid_from: "2026-09-01", valid_until: "2027-12-31" }],
     notices: options.notices || notices(), practitioners: options.siteRows || options.practitioners || practitioners(), care: options.care || careRows(), appointments: { ...APPOINTMENTS, ...(options.appointments || {}) } };
   window.__state = state;
+  // C08-E: the structure rows are stateful, so that a command and the list read after it agree.
+  Object.assign(state, {
+    locations: [{ public_id: "loc1", name: "Sede Uno", code: "S1", status: "ACTIVE", address: "Via Uno", version: 1 }],
+    rooms: [{ public_id: "r1", name: "Stanza 1", code: "R1", room_type: "GENERAL", status: "ACTIVE", location_name: "Sede Uno" }, { public_id: "r2", name: "Stanza 2", code: "R2", room_type: "GENERAL", status: "ACTIVE", location_name: "Sede Uno" }].map((row) => ({ version: 1, ...row })),
+    services: [{ code: "SV1", name: "Visita dimostrativa", specialty: "Cardiologia", duration_minutes: 30, price_amount: "0.00", price_currency: "EUR", status: "ACTIVE" },
+      { code: "SV2", name: "Controllo dimostrativo", specialty: "Cardiologia", duration_minutes: 20, price_amount: null, price_currency: null, status: "ACTIVE" }].map((row, i) => ({ public_id: `sv${i + 1}`, version: 1, ...row })),
+    staff: options.staff || Array.from({ length: 30 }, (_, i) => ({ first_name: "Persona", last_name: `Demo ${i + 1}`, employee_code: `E${i + 1}`, status: "ACTIVE" })).map((row, i) => ({ public_id: `st${i + 1}`, ...row })),
+  });
   const allowedHas = (code) => (options.capabilities || ["organization.read", "catalog.manage", "staff.read"]).includes(code);
-  const rec = (name, impl) => (...args) => {
+  // options.hold = [method]: the call waits for window.__release(method), as in the Doctor and Nurse fixtures.
+  window.__held = {}; window.__release = (name) => { (window.__held[name] || []).splice(0).forEach((resolve) => resolve()); };
+  const rec = (name, impl) => (options.hold?.includes(name) ? (...args) => new Promise((resolve) => { (window.__held[name] ||= []).push(resolve); }).then(() => answer(name, impl)(...args)) : answer(name, impl));
+  const answer = (name, impl) => (...args) => {
     window.__calls.push([name, ...args]);
     if (options.fail?.[name]) return reject(options.fail[name]);
     if (options.failOnce?.[name]) { const kind = options.failOnce[name]; delete options.failOnce[name]; return reject(kind); }
@@ -80,15 +91,14 @@ export async function mountManager(view, options = {}) {
   const paged = (rows, page, size = 25) => { const start = (page - 1) * size; const items = rows.slice(start, start + size);
     return { payload: { items, links: start + size < rows.length ? { next: `?page=${page + 1}` } : {}, total: rows.length } }; };
   const api = {
-    governanceOrganization: rec("governanceOrganization", async () => ({ name: "Organizzazione demo", code: "ORG", status: "ACTIVE" })),
-    governanceLocations: rec("governanceLocations", async () => wrap([{ public_id: "loc1", name: "Sede Uno", code: "S1", status: "ACTIVE", address: "Via Uno" }],
+    governanceOrganization: rec("governanceOrganization", async () => ({ public_id: "org1", name: "Organizzazione demo", code: "ORG", status: "ACTIVE" })),
+    governanceLocations: rec("governanceLocations", async () => wrap(state.locations.map((row) => ({ ...row })),
       "locationsTotal" in options ? { total: options.locationsTotal } : {})),
-    governanceRooms: rec("governanceRooms", async () => wrap([{ public_id: "r1", name: "Stanza 1", code: "R1", room_type: "GENERAL", status: "ACTIVE", location_name: "Sede Uno" }, { public_id: "r2", name: "Stanza 2", code: "R2", room_type: "GENERAL", status: "ACTIVE", location_name: "Sede Uno" }])),
-    governanceServices: rec("governanceServices", async () => wrap([{ code: "SV1", name: "Visita dimostrativa", specialty: "Cardiologia", duration_minutes: 30, price_amount: "0.00", price_currency: "EUR", status: "ACTIVE" },
-      { code: "SV2", name: "Controllo dimostrativo", specialty: "Cardiologia", duration_minutes: 20, price_amount: null, price_currency: null, status: "ACTIVE" }])),
-    listSpecialties: rec("listSpecialties", async () => wrap([{ name: "Cardiologia" }, { name: "Dermatologia" }])),
-    governancePractitioners: rec("governancePractitioners", async (page = 1) => paged(state.practitioners, page, options.pageSize || 25)),
-    listStaff: rec("listStaff", async (page = 1) => paged(Array.from({ length: 30 }, (_, i) => ({ first_name: "Persona", last_name: `Demo ${i + 1}`, employee_code: `E${i + 1}`, status: "ACTIVE" })), page)),
+    governanceRooms: rec("governanceRooms", async () => wrap(state.rooms.map((row) => ({ ...row })))),
+    governanceServices: rec("governanceServices", async () => wrap(state.services.map((row) => ({ ...row })))),
+    listSpecialties: rec("listSpecialties", async () => wrap([{ public_id: "sp1", name: "Cardiologia" }, { public_id: "sp2", name: "Dermatologia" }])),
+    governancePractitioners: rec("governancePractitioners", async (page = 1, filters = {}) => paged(state.practitioners.filter((row) => (row.status === "ARCHIVED") === Boolean(filters.archived)), page, options.pageSize || 25)),
+    listStaff: rec("listStaff", async (page = 1, size = 25, filters = {}) => paged(state.staff.filter((row) => (row.status === "ARCHIVED") === Boolean(filters.archived)), page)),
     listAppointments: rec("listAppointments", async (values = {}) => ({ payload: { items: [], links: {}, total: state.appointments[values.status] ?? 0 } })),
     // DEC-C07-17: server-side aggregates (counts only), shaped like GET /governance/appointment-counts and /care-relationship-counts.
     governanceAppointmentCounts: rec("governanceAppointmentCounts", async (localDate, site = "") => options.appointmentCountsBySite
@@ -130,14 +140,19 @@ export async function mountManager(view, options = {}) {
       Object.assign(row, { status: kind === "closure" ? "REVOKED" : kind === "block" ? "CANCELLED" : "INACTIVE", version: row.version + 1 });
       return { payload: { data: { kind, public_id: id, status: row.status, version: row.version, conflicts: options.conflicts ?? 2 } }, headers: new Headers() }; }),
     // C07 DEC-C07-06: practitioner deactivation impact (counts only, ETag) and lifecycle transition.
-    lifecycleImpact: rec("lifecycleImpact", async (resource, id) => { const row = state.practitioners.find((r) => r.public_id === id);
+    lifecycleImpact: rec("lifecycleImpact", async (resource, id) => { const row = state[resource].find((r) => r.public_id === id);
       const nth = (values) => values?.[Math.min(window.__calls.filter((c) => c[0] === "lifecycleImpact").length, values.length) - 1];
       return { payload: { data: { resource_type: resource, public_id: id, status: nth(options.impactStatus) || row.status, version: row.version || 1,
         counts: nth(options.impactSequence) || options.impactCounts || { future_appointments: 3, open_encounters: 1, active_care_relationships: 2, nurse_assignments: 1, own_participations: 0 } } },
-        headers: new Headers({ ETag: `"practitioner:${id}:${row.version || 1}"` }) }; }),
-    changeLifecycle: rec("changeLifecycle", async (resource, id, action) => { const row = state.practitioners.find((r) => r.public_id === id);
-      Object.assign(row, { status: action === "inactivate" ? "INACTIVE" : row.status, version: (row.version || 1) + 1 });
+        headers: new Headers({ ETag: `"${resource === "staff" ? "staff" : "practitioner"}:${id}:${row.version || 1}"` }) }; }),
+    changeLifecycle: rec("changeLifecycle", async (resource, id, action) => { const row = state[resource].find((r) => r.public_id === id);
+      Object.assign(row, { status: { inactivate: "INACTIVE", activate: "ACTIVE", archive: "ARCHIVED", restore: "INACTIVE" }[action] || row.status, version: (row.version || 1) + 1 });
       return { payload: { data: { resource_type: resource, public_id: id, status: row.status, version: row.version } }, headers: new Headers() }; }),
+    changeServiceStatus: rec("changeServiceStatus", async (id, etag, status) => { const row = state.services.find((r) => r.public_id === id); Object.assign(row, { status, version: row.version + 1 });
+      return { payload: { data: { public_id: id, status, version: row.version } }, headers: new Headers() }; }),
+    createLocation: rec("createLocation", async (body) => { const row = { public_id: `loc${state.locations.length + 1}`, version: 1, status: "ACTIVE", ...body }; state.locations.push(row); return row; }),
+    createRoom: rec("createRoom", async (body) => { const row = { public_id: `r${state.rooms.length + 1}`, version: 1, status: "ACTIVE", location_name: "Sede Uno", ...body }; state.rooms.push(row); return row; }),
+    createService: rec("createService", async (body) => { const row = { public_id: `sv${state.services.length + 1}`, version: 1, specialty: "Cardiologia", price_currency: "EUR", ...body, status: "DRAFT" }; state.services.push(row); return row; }),
     createCareRelationship: rec("createCareRelationship", async () => ({ public_id: "c9" })),
     revokeCareRelationship: rec("revokeCareRelationship", async (id) => { const row = state.care.find((r) => r.public_id === id);
       if (row) Object.assign(row, { status: "REVOKED", version: row.version + 1 });
@@ -149,7 +164,7 @@ export async function mountManager(view, options = {}) {
   const session = { capabilities: allowed, principal: { public_id: "u-hm-1", display_name: "Direzione QA", email: "hm@demo.example.com" }, active_role: { role_code: "HEALTH_MANAGER", role_display_name: "Direzione sanitaria" },
     workplace: { organization_name: "Organizzazione demo", location_name: options.orgWide ? null : "Sede Uno" } };
   const factory = { overview: pages.governanceOverview, privacy: pages.governancePrivacy, care: pages.governanceCareRelationships, services: pages.governanceServices,
-    practitioners: pages.governancePractitioners, staff: pages.governanceStaff,
+    practitioners: pages.governancePractitioners, staff: pages.governanceStaff, locations: pages.governanceLocationsRooms,
     availability: (await import("/js/governance-availability.mjs")).governanceAvailability }[view];
   const shared = { api, store, session, navigate: (path) => { window.__navigated = path; }, setLeaveGuard: () => {}, signal: new AbortController().signal };
   const content = (options.guardRoute && pages.managerPageGuard(options.guardRoute, store)) || factory(shared);

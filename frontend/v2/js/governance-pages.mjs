@@ -3,8 +3,9 @@
  */
 import { alertBox, confirmationDialog, dataTable, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pageHeader, pagination, serviceError, setBusy, statusBadge } from './components.mjs';
 import { icon } from './icons.mjs';
-import { blocksRetry, commandOutcome, confirmedText, rateLimitedText, romeDay, sessionText } from './manager-logic.mjs';
+import { auditDayBoundary, blocksRetry, busyText, commandOutcome, confirmedText, rateLimitedText, romeDay, sessionText } from './manager-logic.mjs';
 import { deactivatePractitioner } from './practitioner-deactivation.mjs';
+import { changeLifecycleStep, createLocation, createRoom, createService, lifecycleSteps } from './structure-commands.mjs';
 
 const mk = (tag, cls, ...children) => h(tag, { className: cls }, ...children);
 const main = (title, intro) => h('main', { className: 'page-main governance-main', id:'main-content', tabindex:'-1' }, pageHeader(title, intro));
@@ -77,6 +78,17 @@ function richDetail(entries){return mk('dl','gov-detail-facts',...entries.map(([
 
 const dl = (entries) => mk('dl','gov-facts',...entries.flatMap(([k,v])=>[h('dt',{text:k}),h('dd',{},v instanceof Node?v:visible(v))]));
 const summary = (title, entries, lead='') => mk('div','gov-detail__content',lead ? h('h3',{text:lead}):null, dl(entries));
+// C08-E: a command of the structure pages states its outcome once, on the page, with the focus; `steps` are the buttons of a row.
+const orgWide = (session) => Boolean(session?.workplace && session.workplace.location_name == null);
+function commandOutcomeLine(){const node=h('p',{role:'status','aria-atomic':'true',className:'gov-command-outcome',tabIndex:-1});return {node,say:(text)=>{node.textContent=text;node.focus();}};}
+const stepButtons=({api,resource,row,name,onDone,onStatus,small=true,suffix=null})=>lifecycleSteps(row.status).map(({action:step,label})=>{
+  const trigger=h('button',{type:'button',className:`button button--secondary${small?' gov-mini-button':''}`,text:suffix?`${label} ${suffix}`:label,...(suffix?{}:{'aria-label':`${label} ${name}`})});
+  trigger.addEventListener('click',()=>(['staff','practitioners'].includes(resource)&&step==='inactivate')
+    ?deactivatePractitioner({api,resource,row:{...row,display_name:name},trigger,onDone,onStatus})
+    :changeLifecycleStep({api,resource,row,name,action:step,trigger,onDone,onStatus}));
+  return trigger;
+});
+const actionsCell=(...buttons)=>mk('div','gov-row-actions',...buttons.filter(Boolean));
 const notice = (text) => h('p',{className:'gov-scope-note',text});
 const message = (node,text,tone='danger') => {node.querySelector('.gov-inline-feedback')?.remove();const feedback=mk('div','gov-inline-feedback',alertBox(text,tone));node.prepend(feedback);};
 const dialog = (title,children,trigger) => {
@@ -90,22 +102,7 @@ const promisePage = (loader, onRows, {page=1, pageSize=25,hideSinglePageFooter=f
   queueMicrotask(()=>load(current));root.refresh=()=>load(current);return root;
 };
 
-const auditDayOffset = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Europe/Rome',
-  timeZoneName: 'longOffset',
-});
-
-function auditDayBoundary(day, daysLater = 0) {
-  if (!day) return null;
-  // Compute the calendar date in UTC first. Rome's DST transitions do not occur at midnight.
-  const midnight = new Date(day + 'T00:00:00Z');
-  midnight.setUTCDate(midnight.getUTCDate() + daysLater);
-  const offset = auditDayOffset.formatToParts(midnight).find(part => part.type === 'timeZoneName').value;
-  const localMidnight = midnight.toISOString().slice(0, -1) + (offset.slice(3) || 'Z');
-  return new Date(localMidnight).toISOString();
-}
-
-const auditEvents = Object.freeze({PATIENT_READ:'Lettura dati paziente',ACCESS_DENIED:'Accesso negato',LOGIN_SUCCESS:'Accesso riuscito',LOGIN_FAILED:'Accesso fallito',USER_ROLE_ASSIGNED:'Assegnazione ruolo',USER_ROLE_REASSIGNED:'Cambio ruolo',REPORT_DOWNLOADED:'Download documento',REPORT_FINALIZED:'Referto finalizzato',AUDIT_QUERY:'Consultazione registro',AUDIT_EXPORT_CREATED:'Esportazione audit',
+export const auditEvents = Object.freeze({PATIENT_READ:'Lettura dati paziente',ACCESS_DENIED:'Accesso negato',LOGIN_SUCCESS:'Accesso riuscito',LOGIN_FAILED:'Accesso fallito',USER_ROLE_ASSIGNED:'Assegnazione ruolo',USER_ROLE_REASSIGNED:'Cambio ruolo',REPORT_DOWNLOADED:'Download documento',REPORT_FINALIZED:'Referto finalizzato',AUDIT_QUERY:'Consultazione registro',AUDIT_EXPORT_CREATED:'Esportazione audit',
   // C02 / ADR-042 D9: second factor lifecycle and verified alternative login.
   MFA_CHALLENGE_STARTED:'Password verificata, secondo fattore richiesto',MFA_FACTOR_ENROLLED:'Secondo fattore aggiunto',MFA_FACTOR_REVOKED:'Secondo fattore rimosso',MFA_CHALLENGE_SUCCEEDED:'Secondo fattore verificato',
   MFA_CHALLENGE_FAILED:'Secondo fattore non valido',MFA_RECOVERY_CODE_USED:'Codice di recupero usato',MFA_RECOVERY_CODES_REGENERATED:'Codici di recupero rigenerati',
@@ -122,14 +119,14 @@ const auditEvents = Object.freeze({PATIENT_READ:'Lettura dati paziente',ACCESS_D
   REPORT_DRAFT_CREATED:'Bozza di referto creata',REPORT_DRAFT_UPDATED:'Bozza di referto aggiornata',REPORT_AMENDED:'Referto rettificato',
   REPORT_ENTERED_IN_ERROR:'Referto invalidato',REPORT_READ:'Consultazione referto',DOCUMENT_UPLOADED:'Documento caricato',
   DOCUMENT_DOWNLOAD:'Download documento',APPOINTMENT_CANCELLED:'Appuntamento annullato'});
-const roleNames = Object.freeze({DOCTOR:'Medico',NURSE:'Infermiere',PATIENT:'Paziente',RECEPTION:'Reception',AUDITOR:'Auditor',HEALTH_MANAGER:'Health Manager',SYSADMIN:'Amministratore'});
+export const roleNames = Object.freeze({DOCTOR:'Medico',NURSE:'Infermiere',PATIENT:'Paziente',RECEPTION:'Reception',AUDITOR:'Auditor',HEALTH_MANAGER:'Health Manager',SYSADMIN:'Amministratore'});
 const targetNames = Object.freeze({PATIENT:'Paziente',REPORT:'Referto',SESSION:'Sessione',DOCUMENT:'Documento',USER:'Utente',ENCOUNTER:'Accesso clinico',
   // C05.2 C052-AUD-01: resource type only (never clinical content); lookup is case-insensitive (the server stores model names).
   ALLERGY:'Allergia',PROBLEM:'Problema clinico',MEDICATIONSTATEMENT:'Farmaco dichiarato',OBSERVATION:'Parametro clinico',APPOINTMENT:'Appuntamento'});
 const scopeNames = Object.freeze({LONGITUDINAL:'Longitudinale',FOLLOW_UP:'Follow-up'});
 const roomNames = Object.freeze({VISIT:'Visita specialistica',CARDIOLOGY:'Cardiologia',DERMATOLOGY:'Dermatologia'});
-const nameOf = (dict, code) => dict[code] || String(code || '—').replaceAll('_',' ');
-const targetName = (type) => targetNames[String(type || '').toUpperCase()] || nameOf(targetNames, type);
+export const nameOf = (dict, code) => dict[code] || String(code || '—').replaceAll('_',' ');
+export const targetName = (type) => targetNames[String(type || '').toUpperCase()] || nameOf(targetNames, type);
 const allowedMeta=['reason_code','permission_code','session_count','role_code','delivery_channel_kind'];
 function showAuditDetail(row,trigger){dialog('Dettaglio evento di audit',mk('div','gov-detail-modal',
   dl([['Evento',nameOf(auditEvents,row.event_code)],['Data e ora',formatDate(row.occurred_at,{dateStyle:'long',timeStyle:'medium'})],['Esito',statusBadge(row.outcome)],['Ruolo',nameOf(roleNames,row.active_role_code)],['Risorsa',targetName(row.target_type)],['Request ID',row.request_id],['Identificativo evento',row.public_id]]),
@@ -260,32 +257,47 @@ export function auditorRegistry({api}, {exportMode=false}={}){
 }
 export function auditorExports(ctx){return auditorRegistry(ctx,{exportMode:true})}
 
-export function governanceOrganization({api}){
+export function governanceOrganization({api,store,session},{commands=false}={}){
   const node=main('Organizzazione','Dati dell’organizzazione, sedi e stanze nel tuo perimetro.');node.classList.add('gov-organization','gov-manager-page');
   const overview=card('',loadingState());overview.classList.add('gov-organization-hero');
   api.governanceOrganization().then(o=>{if(!overview.isConnected)return;overview.replaceChildren(mk('div','gov-org-hero__identity',mk('span','gov-org-icon',icon('building')),mk('div','gov-org-hero__description',mk('div','gov-org-hero__title',h('h2',{text:o?.name||'Organizzazione'}),statusBadge(o?.status)),h('p',{text:'Struttura sanitaria e organizzativa del poliambulatorio'})),dl([['Codice organizzazione',o?.code],['Stato',statusBadge(o?.status)]])));}).catch(e=>overview.replaceChildren(serviceError(e)));
   // Read-only details open in a dialog: the former unattached panel made “Apri” ineffective.
   const locationDetail = (title, facts, trigger) => dialog(title, richDetail(facts), trigger);
-  const locations=pagedList((page)=>api.governanceLocations(page),['Sede','Indirizzo','Stato','Azioni'],r=>[rowIdentity('building',r.name,(r.code||r.name).slice(0,2).toUpperCase()),r.address,statusBadge(r.status),rowAction('Apri',(e)=>locationDetail('Dettaglio sede', [['building','Sede',r.name],['file-text','Codice',r.code],['map-pin','Indirizzo',r.address],['shield-check','Stato',statusBadge(r.status)]],e.currentTarget))],{hideSinglePageFooter:true});
-  const rooms=pagedList((page)=>api.governanceRooms(page),['Stanza','Tipo','Sede','Stato','Azioni'],r=>[rowIdentity(r.room_type==='CARDIOLOGY'?'heart-pulse':r.room_type==='DERMATOLOGY'?'shield-check':'door-open',r.name),nameOf(roomNames,r.room_type),r.location_name,statusBadge(r.status),rowAction('Apri',(e)=>locationDetail('Dettaglio stanza', [['door-open','Stanza',r.name],['file-text','Codice',r.code],['file-text','Tipo',nameOf(roomNames,r.room_type)],['building','Sede',r.location_name],['users','Capienza',r.capacity],['shield-check','Stato',statusBadge(r.status)]],e.currentTarget))],{hideSinglePageFooter:true});
+  const outcome=commandOutcomeLine();const manage=commands&&Boolean(store?.hasCapability('organization.manage'));const manageSites=manage&&orgWide(session);
+  const reload=()=>{locations.refresh();rooms.refresh();};
+  const steps=(resource,r,allowed)=>allowed?stepButtons({api,resource,row:r,name:r.name,onDone:reload,onStatus:outcome.say}):[];
+  const locations=pagedList((page)=>api.governanceLocations(page),['Sede','Indirizzo','Stato','Azioni'],r=>[rowIdentity('building',r.name,(r.code||r.name).slice(0,2).toUpperCase()),r.address,statusBadge(r.status),actionsCell(rowAction('Apri',(e)=>locationDetail('Dettaglio sede', [['building','Sede',r.name],['file-text','Codice',r.code],['map-pin','Indirizzo',r.address],['shield-check','Stato',statusBadge(r.status)]],e.currentTarget)),...steps('locations',r,manageSites))],{hideSinglePageFooter:true});
+  const rooms=pagedList((page)=>api.governanceRooms(page),['Stanza','Tipo','Sede','Stato','Azioni'],r=>[rowIdentity(r.room_type==='CARDIOLOGY'?'heart-pulse':r.room_type==='DERMATOLOGY'?'shield-check':'door-open',r.name),nameOf(roomNames,r.room_type),r.location_name,statusBadge(r.status),actionsCell(rowAction('Apri',(e)=>locationDetail('Dettaglio stanza', [['door-open','Stanza',r.name],['file-text','Codice',r.code],['file-text','Tipo',nameOf(roomNames,r.room_type)],['building','Sede',r.location_name],['users','Capienza',r.capacity],['shield-check','Stato',statusBadge(r.status)]],e.currentTarget)),...steps('rooms',r,manage))],{hideSinglePageFooter:true});
+  // The data a form needs is read when it is opened; without it nothing can be created and the page says so.
+  const create=(label,read,open)=>{const trigger=h('button',{type:'button',className:'button'},icon('plus'),h('span',{text:label}));
+    trigger.addEventListener('click',async()=>{setBusy(trigger,true);let data;try{data=await read();}catch{data=null;}finally{setBusy(trigger,false);}
+      if(!trigger.isConnected)return;if(!data){outcome.say('Impossibile leggere i dati necessari: nulla è stato creato. Riprova.');return;}
+      open({...data,api,trigger,onDone:reload,onStatus:outcome.say});});return trigger;};
+  if(manage)node.append(mk('div','gov-page-commands',
+    manageSites?create('Nuova sede',async()=>({organization:(await api.governanceOrganization()).public_id}),createLocation):null,
+    create('Nuova stanza',async()=>({locations:(await careCatalog((page)=>api.governanceLocations(page))).filter((row)=>row.status==='ACTIVE'),roomTypes:await roomTypeOptions(api)}),createRoom)),outcome.node);
   node.append(overview,mk('div','gov-grid gov-grid--side',
     card('',sectionHeading('building','Sedi','Elenco delle sedi operative del poliambulatorio nel tuo perimetro autorizzato.'),locations),
     mk('aside','gov-info gov-info--organization',mk('span','gov-info__badge',icon('info')),mk('div','gov-info__copy',
       h('strong',{text:'Governance organizzativa'}),
       h('p',{text:'Questa sezione permette di consultare i dati organizzativi e di configurazione del poliambulatorio, inclusi sedi, stanze, prestazioni e personale.'}),
       h('p',{text:'Non contiene dati clinici dei pazienti.'}),
-      h('p',{text:'Le operazioni di modifica richiedono le autorizzazioni e le API dedicate.'}))),
+      h('p',{text:manage?'Le modifiche vengono registrate. Gli appuntamenti già presenti non vengono annullati né spostati.':'Le operazioni di modifica richiedono le autorizzazioni e le API dedicate.'}))),
     card('',sectionHeading('door-open','Stanze','Elenco delle stanze operative e relativa destinazione d’uso.'),rooms)));
   return node;
 }
+/** Room types: the known ones and those already in use (a service asks for a room of exactly the same type). */
+async function roomTypeOptions(api){const used=(await careCatalog((page)=>api.governanceRooms(page))).map((row)=>row.room_type);return [...new Set([...Object.keys(roomNames),...used])].filter(Boolean).map((code)=>[code,nameOf(roomNames,code)]);}
 // C07-T11: one tariff format for list and detail (a zero amount is a tariff, a missing one is «Non definita»).
 const servicePrice=(r)=>r.price_amount!=null&&r.price_amount!==''?new Intl.NumberFormat('it-IT',{style:'currency',currency:r.price_currency||'EUR'}).format(Number(r.price_amount)):'Non definita';
 // Lists rely on server-side pagination; rows are not filtered across pages.
 function pagedList(load,labels,cells,options){return promisePage(load,(items)=>emptyOrTable(labels.map((label,i)=>({label,render:row=>{const content=cells(row)[i];return content instanceof Node?content:visible(content)}})),items),options);}
-export function governanceServices({api}){
+export function governanceServices({api,store,session}){
+  const outcome=commandOutcomeLine();const manage=Boolean(store?.hasCapability('catalog.manage'))&&orgWide(session);let reselect=null;
   const node=main('Prestazioni','Catalogo dell’organizzazione. Cerca una prestazione per consultarne durata e tariffa.');node.classList.add('gov-services','gov-manager-page');
   const detail=detailPanel('Dettaglio prestazione','Seleziona una prestazione per visualizzarne i dati.');
-  let selectedService=null;function showService(r){selectedService=r.code;detail.replaceChildren(detailHeading('Dettaglio prestazione','file-text'),h('h3',{className:'gov-detail-lead',text:r.name}),statusBadge(r.status),richDetail([['clock','Durata standard',`${r.duration_minutes} minuti`],['file-text','Tariffa corrente',servicePrice(r)],['heart-pulse','Specialità',r.specialty],['file-text','Codice',r.code],['shield-check','Stato',statusBadge(r.status)]]));}
+  let selectedService=null;function showService(r){selectedService=r.code;detail.replaceChildren(detailHeading('Dettaglio prestazione','file-text'),h('h3',{className:'gov-detail-lead',text:r.name}),statusBadge(r.status),richDetail([['clock','Durata standard',`${r.duration_minutes} minuti`],['file-text','Tariffa corrente',servicePrice(r)],['heart-pulse','Specialità',r.specialty],['file-text','Codice',r.code],['shield-check','Stato',statusBadge(r.status)]]),
+    ...(manage?[mk('div','gov-detail-actions',...stepButtons({api,resource:'services',row:r,name:r.name,small:false,onDone:()=>{reselect=r.public_id;load();},onStatus:outcome.say}))]:[]));}
   const results=mk('div','gov-service-results',loadingState());const search=input('search','Cerca prestazione…');const specialty=select('specialty',anyOpt);const status=select('status',[...anyOpt,['ACTIVE','Attive'],['INACTIVE','Inattive']]);
   const filters=mk('div','gov-service-filters',field('Cerca',search),field('Specialità',specialty),field('Stato',status));
   let page=1,current=[],hasNext=false,total=0,serial=0,searchTimer=null;
@@ -302,11 +314,18 @@ export function governanceServices({api}){
   const render=()=>{
     const list=current;
     results.replaceChildren(emptyOrTable([{label:'Prestazione',key:'name'},{label:'Specialità',key:'specialty'},{label:'Durata',render:r=>`${r.duration_minutes} min`},{label:'Tariffa',render:servicePrice},{label:'Stato',render:r=>statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>{showService(r);const heading=detail.querySelector('h2');heading.tabIndex=-1;heading.focus();})}],list),mk('div','gov-list-footer',notice(`${total} ${total === 1 ? "prestazione corrispondente" : "prestazioni corrispondenti"} · ricerca sull’intero perimetro autorizzato.`),govPager({page,hasNext,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}})));
-    if(list.length&&!list.some(r=>r.code===selectedService))showService(list[0]);
+    const again=reselect&&list.find(r=>r.public_id===reselect);reselect=null;
+    if(again)showService(again);else if(list.length&&!list.some(r=>r.code===selectedService))showService(list[0]);
   };
   const newSearch=()=>{page=1;++serial;results.replaceChildren(loadingState());clearTimeout(searchTimer);searchTimer=setTimeout(load,160);};
   search.addEventListener('input',newSearch);
   [specialty,status].forEach(el=>el.addEventListener('change',()=>{page=1;clearTimeout(searchTimer);load();}));
+  if(manage){const trigger=h('button',{type:'button',className:'button'},icon('plus'),h('span',{text:'Nuova prestazione'}));
+    trigger.addEventListener('click',async()=>{setBusy(trigger,true);let data=null;
+      try{const [organization,specialties,roomTypes]=await Promise.all([api.governanceOrganization(),api.listSpecialties(1,100),roomTypeOptions(api)]);data={organization:organization.public_id,specialties:specialties.payload.items,roomTypes};}catch{data=null;}finally{setBusy(trigger,false);}
+      if(!trigger.isConnected)return;if(!data){outcome.say('Impossibile leggere i dati necessari: nulla è stato creato. Riprova.');return;}
+      createService({...data,api,trigger,onDone:()=>load(),onStatus:outcome.say});});
+    node.append(mk('div','gov-page-commands',trigger),outcome.node);}
   node.append(mk('div','gov-grid gov-grid--side',card('Prestazioni',filters,results),card('Specialità',mk('div','gov-specialties',loadingState()),h('p',{className:'muted',text:'Catalogo in sola consultazione.'})),detail));
   // C07-T11: the specialty catalog is read once, for the filter and the side card, and independently of the services list
   // (its failure no longer hides the list; the filter then offers «Tutti» only).
@@ -320,8 +339,9 @@ export function governancePractitioners({api,store,session}){
  // DEC-C07-01/06: deactivation only for an organization-wide manager (the server refuses a site-bound one anyway).
  const canDeactivate=Boolean(store?.hasCapability('staff.manage')&&session?.workplace&&session.workplace.location_name==null);
  const outcome=h('p',{role:'status','aria-atomic':'true',className:'gov-practitioner-outcome',tabIndex:-1});let reselect=null;
+ const listing=select('listing',[['current','Attuali'],['archived','Archiviati']]);
  const search=input('search','Cerca professionista…'),specialty=select('specialty',anyOpt),location=select('location',anyOpt),credential=select('credential',[...anyOpt,['VALID','Valida'],['EXPIRED','Scaduta'],['PENDING','In verifica']]);
- const filters=mk('div','gov-filter-panel',field('Ricerca',search),mk('div','gov-filter-grid gov-filter-grid--three',field('Specialità',specialty),field('Sede',location),field('Credenziale',credential)),notice('La sede filtra le assegnazioni nella pagina corrente.'));
+ const filters=mk('div','gov-filter-panel',field('Ricerca',search),mk('div','gov-filter-grid gov-filter-grid--three',field('Specialità',specialty),field('Sede',location),field('Credenziale',credential),field('Elenco',listing)),notice('La sede filtra le assegnazioni nella pagina corrente.'));
  const detail=detailPanel('Dettaglio professionista','Seleziona un professionista per visualizzare abilitazioni e scadenze.');const root=mk('div','gov-practitioner-list',loadingState());let page=1,current=[],hasNext=false,run=0;const pager=pagerFocus();
  // R01-E: the projection of a site has no registration data and marks the links that start later; absent fields are not shown.
  const future=r=>r.membership==='FUTURE'&&r.membership_from?date(r.membership_from):null;
@@ -345,11 +365,13 @@ export function governancePractitioners({api,store,session}){
   if(canDeactivate&&r.status==='ACTIVE'){const trigger=h('button',{type:'button',className:'button button--danger',text:'Disattiva professionista'});
    trigger.addEventListener('click',()=>deactivatePractitioner({api,row:r,trigger,onDone:()=>{reselect=r.public_id;load();},onStatus:(text)=>{outcome.textContent=text;outcome.focus();}}));
    detail.append(mk('div','gov-detail-actions',trigger));}
+  else if(canDeactivate)detail.append(mk('div','gov-detail-actions',...stepButtons({api,resource:'practitioners',row:r,name:r.display_name,small:false,suffix:'professionista',onDone:()=>{reselect=r.public_id;load();},onStatus:(text)=>{outcome.textContent=text;outcome.focus();}})));
  }
  function fillOpts(items){if(specialty.options.length!==1)return;for(const [selectEl,values] of [[specialty,new Set(items.flatMap(r=>(r.roles||[]).map(x=>x.specialty).filter(Boolean)))],[location,new Set(items.flatMap(r=>(r.roles||[]).map(x=>x.location).filter(Boolean)))]])for(const v of [...values].sort())selectEl.append(h('option',{value:v,text:v}));}
  function render(){const found=current.filter(r=>localSearch(r.display_name,search.value)&&(!specialty.value||(r.roles||[]).some(x=>x.specialty===specialty.value))&&(!location.value||(r.roles||[]).some(x=>x.location===location.value))&&(!credential.value||(r.credentials||[]).some(x=>x.status===credential.value)));
   root.replaceChildren(h('h2',{text:`Professionisti (${found.length})`}),emptyOrTable([{label:'Professionista',key:'display_name'},{label:'Specialità',render:r=>(r.roles||[]).map(x=>x.specialty).filter(Boolean).join(', ')||'—'},{label:'Sede',render:r=>(r.roles||[]).map(x=>x.location).filter(Boolean).join(', ')||'—'},{label:'Credenziale',render:r=>(r.credentials||[])[0]?statusBadge(r.credentials[0].status):'—'},{label:'Scadenza',render:r=>date((r.credentials||[])[0]?.valid_until)},{label:'Stato',render:r=>future(r)?mk('span','',statusBadge(r.status),h('span',{className:'muted',text:` Dal ${future(r)}`})):statusBadge(r.status)},{label:'Azioni',render:r=>rowAction('Apri',()=>show(r))}],found),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:pager.go('previous',()=>{page--;load()}),onNext:pager.go('next',()=>{page++;load()})})));pager.restore(root,page);}
- const load=async()=>{const call=++run;root.replaceChildren(loadingState());try{const response=await api.governancePractitioners(page);if(call!==run)return;current=response.payload.items;hasNext=Boolean(response.payload.links?.next);fillOpts(current);render();const again=reselect&&current.find(r=>r.public_id===reselect);reselect=null;if(again)show(again);else if(current.length&&!detail.querySelector('.gov-detail__content'))show(current[0]);}catch(e){if(call!==run)return;pager.reset();root.replaceChildren(serviceError(e,load));}};
+ const load=async()=>{const call=++run;root.replaceChildren(loadingState());try{const response=await (listing.value==='archived'?api.governancePractitioners(page,{archived:true}):api.governancePractitioners(page));if(call!==run)return;current=response.payload.items;hasNext=Boolean(response.payload.links?.next);fillOpts(current);render();const again=reselect&&current.find(r=>r.public_id===reselect);reselect=null;if(again)show(again);else if(current.length&&!detail.querySelector('.gov-detail__content'))show(current[0]);else if(!current.length)detail.replaceChildren(detailHeading('Dettaglio professionista'),h('p',{className:'muted',text:'Nessun professionista in questo elenco.'}));}catch(e){if(call!==run)return;pager.reset();root.replaceChildren(serviceError(e,load));}};
+ listing.addEventListener('change',()=>{page=1;load();});
  [search,specialty,location,credential].forEach(el=>el.addEventListener(el===search?'input':'change',render));
  node.append(outcome,mk('div','gov-grid gov-grid--side',mk('div','gov-column',card('',filters),card('',root)),detail),pager.announcer);queueMicrotask(load);return node;
 }
@@ -359,6 +381,7 @@ const privacyPublishError = (error) => {
   // C07 final N5: 401 and 429 are refused before any change, so they are never reported as an uncertain outcome.
   if (commandOutcome(error) === 'session') return sessionText('nulla è stato pubblicato');
   if (commandOutcome(error) === 'rate_limited') return rateLimitedText('nulla è stato pubblicato');
+  if (commandOutcome(error) === 'busy') return busyText('nulla è stato pubblicato');
   if (commandOutcome(error) === 'confirmed') return confirmedText('la versione risulta inviata per la pubblicazione');
   if (error?.status === 412) return 'La versione è stata modificata nel frattempo. Torna indietro: l’elenco viene aggiornato, verifica prima di riprovare.';
   // DEC-C07-16: the notice in force changed after the confirmation; nothing was published, no automatic retry.
@@ -369,7 +392,21 @@ const privacyPublishError = (error) => {
   if (error?.status === 404) return 'Versione non disponibile. Torna indietro: l’elenco viene aggiornato.';
   // RV-C07-08 N4: the request was rejected before any change; it is the only failure that may be corrected and resent.
   if (error?.status === 422) return 'Richiesta non valida: nulla è stato pubblicato. Verifica i dati e riprova.';
+  if (commandOutcome(error) !== 'uncertain') return 'Richiesta rifiutata: nulla è stato pubblicato. Torna indietro e verifica l’elenco aggiornato.';   // R02-7
   return 'Esito non confermato: la versione potrebbe essere stata pubblicata. Torna indietro e verifica l’elenco aggiornato prima di riprovare.';
+};
+/** R02-8: the creation of a draft changes nothing patients see; what is certain is said, and an uncertain creation is checked in
+ * the list before another one (the server refuses a second draft with the same code anyway). */
+const privacyDraftError = (error) => {
+  const outcome = commandOutcome(error); const nothing = 'nulla è stato creato';
+  if (outcome === 'session') return sessionText(nothing);
+  if (outcome === 'rate_limited') return rateLimitedText(nothing);
+  if (outcome === 'busy') return busyText(nothing);
+  if (outcome === 'confirmed') return confirmedText('la bozza risulta creata');
+  if (outcome === 'uncertain') return 'Esito non confermato: la bozza potrebbe essere stata creata. Chiudi e verifica l’elenco aggiornato prima di riprovare.';
+  if (outcome === 'conflict') return 'Codice versione già in uso o stato cambiato. Nulla è stato creato: usa un altro codice.';
+  if (error?.status === 403) return 'Operazione non autorizzata. Nulla è stato creato.';
+  return 'Dati non accettati. Nulla è stato creato: controlla codice, titolo e testo.';
 };
 export function governancePrivacy({api, store, session}){
  const node=main('Privacy','Gestisci le versioni dell’informativa privacy pubblicata ai pazienti.');node.classList.add('gov-privacy');
@@ -379,6 +416,7 @@ export function governancePrivacy({api, store, session}){
  const canPublish=canManage&&Boolean(session?.workplace)&&session.workplace.location_name==null;
  const list=mk('div','gov-privacy-list',loadingState()),current=detailPanel('Informativa attuale','Seleziona una versione.');let page=1,items=[],hasNext=false,selectedPrivacyId=null,run=0;const pager=pagerFocus();
  const feedback=h('p',{className:'gov-privacy-feedback',role:'status',tabIndex:-1});
+ const tell=(text)=>{feedback.textContent=text;feedback.focus();};
  const search=input('search','Cerca versione…');
  // EXT-C07-01 / DEC-C07-16: the version in force is asked to the server (never inferred from the page shown) and is the
  // one the confirmation names and sends; if it cannot be determined nothing is opened and nothing is sent.
@@ -388,21 +426,21 @@ export function governancePrivacy({api, store, session}){
   try{inForce=await api.getCurrentPrivacyNotice();}
   catch{feedback.textContent='Impossibile verificare quale informativa è in vigore: nulla è stato inviato. Riprova.';if(trigger.isConnected)setBusy(trigger,false);feedback.focus();return;}
   if(trigger.isConnected)setBusy(trigger,false);
-  const published=inForce&&inForce.public_id?inForce:null;let failed=false;
+  const published=inForce&&inForce.public_id?inForce:null;let failed=false,done=null;
   const d=confirmationDialog({title:`Pubblicare la versione ${row.version_code}?`,
    message:'La versione pubblicata diventa l’informativa mostrata ai pazienti. Le versioni precedenti restano conservate nello storico.',
    confirmLabel:'Pubblica versione',
    contextRows:[['Versione da pubblicare',`${row.version_code} · ${row.title||'—'}`],['Versione in vigore che verrà ritirata',published?`${published.version_code} · ${published.title||'—'}`:'Nessuna versione pubblicata']],
    errorMessage:(error)=>{failed=true;return privacyPublishError(error);},
    // RV-C07-07 F3: after 409/412 or an uncertain outcome the list is re-read on close; only a 422 may be corrected here.
-   retryAfter:(error)=>error?.status===422||commandOutcome(error)==='rate_limited',
+   retryAfter:(error)=>error?.status===422||['rate_limited','busy'].includes(commandOutcome(error)),
    onConfirm:async()=>{
     const result=await api.publishPrivacyNotice(row.public_id,`"privacy-notice:${row.public_id}:${row.version}"`,published?published.public_id:null);
     const data=result?.payload?.data||result?.data||result;
-    feedback.textContent=data?.status==='PUBLISHED'?`Versione ${data.version_code||row.version_code} pubblicata.`:'Richiesta completata: verifica lo stato nell’elenco aggiornato.';
-    await load(data?.public_id||row.public_id);
+    done={id:data?.public_id||row.public_id,text:data?.status==='PUBLISHED'?`Versione ${data.version_code||row.version_code} pubblicata.`:'Richiesta completata: verifica lo stato nell’elenco aggiornato.'};
    }});
-  d.addEventListener('close',()=>{if(failed)load(row.public_id);if(!trigger.isConnected)queueMicrotask(()=>{if(feedback.isConnected)feedback.focus();});},{once:true});
+  // R01-BL-06: the dialog closes on the outcome; only then it is said (the page was inert) and the list is read again.
+  d.addEventListener('close',()=>{if(done){tell(done.text);load(done.id);return;}if(failed)load(row.public_id);if(!trigger.isConnected)queueMicrotask(()=>{if(feedback.isConnected)feedback.focus();});},{once:true});
  }
  // RV-C07-08 N2: the panel is named by the heading it shows, so a draft is never announced as the notice in force.
  const titleDetail=(title)=>{current.setAttribute('aria-label',title);return detailHeading(title,'file-text');};
@@ -412,7 +450,15 @@ export function governancePrivacy({api, store, session}){
  // EXT-C07-01: a detail is never left showing a version the last read did not return (page change, failed re-read).
  function clearDetail(text){selectedPrivacyId=null;current.replaceChildren(titleDetail('Dettaglio informativa'),h('p',{className:'muted',text}));}
  async function load(preferredId){const call=++run;list.replaceChildren(loadingState());try{const response=await api.governancePrivacyNotices(page);if(call!==run)return;items=response.payload.items;hasNext=Boolean(response.payload.links?.next);render();const chosen=items.find(x=>x.public_id===preferredId)||items.find(x=>x.status==='PUBLISHED');if(chosen)show(chosen);else clearDetail('Seleziona una versione di questa pagina.');}catch(e){if(call!==run)return;pager.reset();clearDetail('Dettaglio non disponibile: l’elenco non è stato aggiornato.');list.replaceChildren(serviceError(e,()=>load(preferredId)));}}
- function createDraft(e){const trigger=e.currentTarget;const form=h('form',{className:'gov-create-form'},field('Codice versione',h('input',{name:'version_code',required:true,pattern:'[A-Za-z0-9._-]+',maxlength:'64'})),field('Titolo',h('input',{name:'title',required:true})),field('Testo dell’informativa',h('textarea',{name:'body',required:true,rows:'8'})));const save=h('button',{type:'submit',className:'button',text:'Crea bozza'});const content=mk('div','',form);const d=dialog('Nuova bozza informativa',content,trigger);form.append(mk('div','gov-export-actions',btn('Annulla',()=>d.close()),save));form.onsubmit=async(ev)=>{ev.preventDefault();if(!form.reportValidity())return;setBusy(save,true);try{await api.createPrivacyNotice(Object.fromEntries(new FormData(form)));d.close();page=1;await load()}catch{message(content,'Creazione non riuscita. Verifica dati e permessi.')}finally{setBusy(save,false)}};}
+ function createDraft(e){const trigger=e.currentTarget;const form=h('form',{className:'gov-create-form'},field('Codice versione',h('input',{name:'version_code',required:true,pattern:'[A-Za-z0-9._-]+',maxlength:'64'})),field('Titolo',h('input',{name:'title',required:true})),field('Testo dell’informativa',h('textarea',{name:'body',required:true,rows:'8'})));const save=h('button',{type:'submit',className:'button',text:'Crea bozza'});const content=mk('div','',form);const d=dialog('Nuova bozza informativa',content,trigger);
+  const slot=mk('div','gov-inline-feedback');const cancel=btn('Annulla',()=>d.close());const actions=mk('div','gov-export-actions',cancel,save);actions.dataset.commandActions='';form.append(slot,actions);
+  const close=d.querySelector('.gov-dialog__close');let sending=false,blocked=false,created=null;
+  const finish=()=>{if(created){tell(`Bozza ${created} creata: pubblicala quando è pronta.`);page=1;load();}else if(blocked)load();};
+  d.addEventListener('close',()=>{if(!sending||created)finish();},{once:true});
+  form.onsubmit=async(ev)=>{ev.preventDefault();if(sending||blocked||!form.reportValidity())return;const values=Object.fromEntries(new FormData(form));sending=true;close.disabled=cancel.disabled=true;setBusy(save,true);slot.replaceChildren();
+   try{await api.createPrivacyNotice(values);created=values.version_code;if(d.open)d.close();else finish();}
+   catch(error){blocked=blocksRetry(commandOutcome(error))&&error?.status!==409;if(!d.open){tell(privacyDraftError(error));finish();return;}const alert=alertBox(privacyDraftError(error),'danger');alert.tabIndex=-1;slot.replaceChildren(alert);alert.focus();}
+   finally{sending=false;close.disabled=cancel.disabled=false;setBusy(save,false);save.disabled=blocked;}};}
  if(canManage)node.querySelector('.page-header .cluster').append(btn('＋ Nuova versione',createDraft,'button'));
  node.append(feedback,mk('div','gov-grid gov-grid--side',card('Informative privacy',field('Ricerca',search),list),current),pager.announcer);search.addEventListener('input',render);queueMicrotask(()=>load());return node;
 }
@@ -467,7 +513,7 @@ function careReconciliation(before, found) {
   return 'Impossibile stabilire l’esito dall’elenco aggiornato: chiudi e verifica la relazione prima di decidere.';
 }
 
-function careCommandDialog({title, content, trigger, submitLabel, cancelFirst = false, missingFocus, submit, onConflict = () => {}, onUncertain = null}) {
+function careCommandDialog({title, content, trigger, submitLabel, cancelFirst = false, missingFocus, submit, onDone = () => {}, onConflict = () => {}, onUncertain = null}) {
   const feedback = mk('div', 'gov-inline-feedback');
   const reason = h('select', {name:'reason_code', id:'care-revoke-reason', required:true, 'aria-describedby':'care-reason-hint'},
     h('option', {value:'', text:'Seleziona un motivo'}), ...CARE_REVOKE_REASONS.map(([value, text]) => h('option', {value, text})));
@@ -477,12 +523,14 @@ function careCommandDialog({title, content, trigger, submitLabel, cancelFirst = 
     h('small', {id:'care-reason-hint', className:'muted', text:'Motivo amministrativo dall’elenco: nessun testo libero viene registrato.'}));
   const save = h('button', {type:'submit', className:cancelFirst?'button button--danger':'button', text:submitLabel});
   const cancel = btn('Annulla', () => modal.close());
-  form.append(mk('div', 'gov-export-actions', cancel, save));
+  const actions = mk('div', 'gov-export-actions', cancel, save);
+  actions.dataset.commandActions = '';   // a running command holds the dialog (mountDialog)
+  form.append(actions);
   const modal = dialog(title, form, trigger);
-  let pending = false, blocked = false;
+  let pending = false, blocked = false, done = null;
   const close = modal.querySelector('.gov-dialog__close');
-  modal.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
-  modal.addEventListener('close', () => { if (!trigger.isConnected) missingFocus(); }, {once:true});
+  // R01-BL-06: the dialog closes on the outcome; only then it is said (the page was inert) and the list is read again.
+  modal.addEventListener('close', () => { if (done) onDone(done.result); else if (!trigger.isConnected) missingFocus(); }, {once:true});
   (cancelFirst ? cancel : reason).focus();
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -493,7 +541,8 @@ function careCommandDialog({title, content, trigger, submitLabel, cancelFirst = 
     setBusy(save, true);
     feedback.replaceChildren();
     try {
-      if (await submit(values)) modal.close();
+      done = {result: await submit(values)};
+      if (modal.open) modal.close(); else onDone(done.result);
     } catch (error) {
       const outcome = commandOutcome(error);
       blocked = blocksRetry(outcome);
@@ -514,6 +563,7 @@ function careCommandDialog({title, content, trigger, submitLabel, cancelFirst = 
         } else {
           const result = await onUncertain();
           reread.textContent = result ? careReconciliation(result.before, result.found)
+            : outcome === 'confirmed' ? 'Aggiornamento dell’elenco non riuscito: la revoca è stata accettata dal server, ma l’elenco mostrato non è aggiornato. Chiudi e ricarica l’elenco.'   // R02-7
             : 'Aggiornamento dell’elenco non riuscito: l’esito resta non confermato. Chiudi e ricarica l’elenco prima di decidere.';
         }
       }
@@ -537,7 +587,7 @@ export function governanceCareRelationships({api, store}){
   const practitioner = select('practitioner', anyOpt);
   const root = mk('div', 'gov-relationship-list', loadingState());
   const detail = detailPanel('Dettaglio relazione', 'Seleziona una relazione assistenziale.');
-  const feedback = h('p', {role:'status'});
+  const feedback = h('p', {role:'status', tabIndex:-1});
   let page = 1, items = [], selectedId, requestNumber = 0, hasNext = false, loading = true;
   const pager = pagerFocus();
   let sites;
@@ -623,11 +673,10 @@ export function governanceCareRelationships({api, store}){
     }
   }
 
-  async function afterMutation(result, targetPage, text) {
+  function afterMutation(result, targetPage, text) {
     search.value = type.value = status.value = practitioner.value = '';
-    feedback.textContent = text;
-    await load(targetPage, result.public_id);
-    return true;
+    feedback.textContent = text; feedback.focus();
+    load(targetPage, result.public_id);
   }
 
   function revoke(row, trigger) {
@@ -639,7 +688,8 @@ export function governanceCareRelationships({api, store}){
         h('p',{text:'La revoca termina la relazione e conserva il record nello storico.'}),
         dl([['Paziente',row.patient?.display_name],['Professionista',row.practitioner?.display_name],['Ambito',siteLabel(row)]]),
       ],
-      submit:async ({reason_code})=>afterMutation(await api.revokeCareRelationship(row.public_id,reason_code,row.version),page,'Relazione revocata.'),
+      submit:({reason_code})=>api.revokeCareRelationship(row.public_id,reason_code,row.version),
+      onDone:(result)=>afterMutation(result,page,'Relazione revocata.'),
     });
   }
 
@@ -727,12 +777,13 @@ export function governanceOverview({api,store,session}){
  return node;
 }
 export function governanceLocationsRooms(ctx){
- const node=governanceOrganization(ctx);node.querySelector('.page-header h1').textContent='Sedi e stanze';node.querySelector('.page-intro').textContent='Consulta sedi operative, locali e relative destinazioni d’uso.';node.querySelector('.gov-organization-hero')?.remove();return node;
+ const node=governanceOrganization(ctx,{commands:true});node.querySelector('.page-header h1').textContent='Sedi e stanze';node.querySelector('.page-intro').textContent='Consulta e gestisci sedi operative, locali e relative destinazioni d’uso.';node.querySelector('.gov-organization-hero')?.remove();return node;
 }
-export function governanceStaff({api}){
- const node=main('Staff','Consulta il personale del poliambulatorio nel perimetro autorizzato.');const search=input('search','Cerca nome o codice…');const root=mk('div','gov-staff-list',loadingState());let page=1,items=[],hasNext=false,run=0;const pager=pagerFocus();
- function render(){const filtered=items.filter(r=>localSearch(`${r.first_name} ${r.last_name} ${r.employee_code}`,search.value));root.replaceChildren(emptyOrTable([{label:'Nome',render:r=>`${r.first_name} ${r.last_name}`},{label:'Codice',key:'employee_code'},{label:'Stato',render:r=>statusBadge(r.status)}],filtered),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:pager.go('previous',()=>{page--;load()}),onNext:pager.go('next',()=>{page++;load()})})));pager.restore(root,page);}
+export function governanceStaff({api,store,session}){
+ const outcome=commandOutcomeLine();const manage=Boolean(store?.hasCapability('staff.manage'))&&orgWide(session);
+ const node=main('Staff','Consulta il personale del poliambulatorio nel perimetro autorizzato.');const search=input('search','Cerca nome o codice…');const listing=select('listing',[['current','Attuali'],['archived','Archiviati']]);const root=mk('div','gov-staff-list',loadingState());let page=1,items=[],hasNext=false,run=0;const pager=pagerFocus();
+ function render(){const filtered=items.filter(r=>localSearch(`${r.first_name} ${r.last_name} ${r.employee_code}`,search.value));root.replaceChildren(emptyOrTable([{label:'Nome',render:r=>`${r.first_name} ${r.last_name}`},{label:'Codice',key:'employee_code'},{label:'Stato',render:r=>statusBadge(r.status)},...(manage?[{label:'Azioni',render:r=>actionsCell(...stepButtons({api,resource:'staff',row:r,name:`${r.first_name} ${r.last_name}`,onDone:load,onStatus:outcome.say}))}]:[])],filtered),mk('div','gov-list-footer',notice('Ricerca sulla pagina corrente.'),govPager({page,hasNext,onPrevious:pager.go('previous',()=>{page--;load()}),onNext:pager.go('next',()=>{page++;load()})})));pager.restore(root,page);}
  // C07-T9: only the latest request may render (a slow earlier page never replaces a later one).
- async function load(){const call=++run;root.replaceChildren(loadingState());try{const result=await api.listStaff(page,25);if(call!==run)return;items=result.payload.items;hasNext=Boolean(result.payload.links?.next);render();}catch(e){if(call!==run)return;pager.reset();root.replaceChildren(serviceError(e,load));}}
- search.addEventListener('input',render);node.append(card('Personale',field('Ricerca',search),root),pager.announcer);queueMicrotask(load);return node;
+ async function load(){const call=++run;root.replaceChildren(loadingState());try{const result=await (listing.value==='archived'?api.listStaff(page,25,{archived:true}):api.listStaff(page,25));if(call!==run)return;items=result.payload.items;hasNext=Boolean(result.payload.links?.next);render();}catch(e){if(call!==run)return;pager.reset();root.replaceChildren(serviceError(e,load));}}
+ search.addEventListener('input',render);listing.addEventListener('change',()=>{page=1;load();});if(manage)node.append(outcome.node);node.append(card('Personale',manage?field('Elenco',listing):null,field('Ricerca',search),root),pager.announcer);queueMicrotask(load);return node;
 }

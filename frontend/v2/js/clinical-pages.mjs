@@ -43,10 +43,10 @@ function assertionForm(api, encounter, kind, reload) {
   return form;
 }
 
-export function clinicalEncounter({ api, session, id, section = "summary", setLeaveGuard, navigate, signal }) {
+export function clinicalEncounter({ api, session, id, section = "summary", setLeaveGuard, holdLeave, navigate, signal }) {
   const role = session.active_role.role_code;
-  if (role === "DOCTOR") return doctorEncounterPage({ api, session, id, section, setLeaveGuard, navigate, signal });
-  if (role === "NURSE") return nurseEncounterPage({ api, session, id, section });
+  if (role === "DOCTOR") return doctorEncounterPage({ api, session, id, section, setLeaveGuard, holdLeave, navigate, signal });
+  if (role === "NURSE") return nurseEncounterPage({ api, session, id, section, setLeaveGuard, holdLeave });
   const node = main("Accesso clinico", "Il contesto paziente proviene da una singola proiezione autorizzata.");
   const body = loadingState("Caricamento contesto clinico…");
   node.append(body);

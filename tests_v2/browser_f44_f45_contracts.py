@@ -48,6 +48,8 @@ C031_STUB=r"""const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Rome'}
 def server(mutant):
  class Handler(SimpleHTTPRequestHandler):
   def __init__(self,*args,**kw):super().__init__(*args,directory=str(FRONT),**kw)
+  # R01-BL-09: one connection per file exhausted the loopback ports of the machine (ERR_NO_BUFFER_SPACE); reuse them.
+  protocol_version='HTTP/1.1'
   def log_message(self,*args):pass
   def do_GET(self):
    name=urlsplit(self.path).path.lstrip('/');body=None;mime='text/html'
@@ -170,7 +172,8 @@ def case(p,key):
   expect(p.get_by_role('navigation',name='Paginazione utenti')).to_be_visible();expect(p.get_by_role('button',name='Precedente',exact=True)).to_be_disabled();expect(p.get_by_role('button',name='Successiva',exact=True)).to_be_enabled();expect(p.locator('[aria-current=page]').filter(has_text='1')).to_have_count(1)
   wrapper=p.locator('.table-wrap');wrapper.focus();expect(wrapper).to_be_focused();assert p.locator('table').evaluate('e=>e.tagName')=='TABLE'
  elif key=='F45.1':
-  mount(p,'detail');trigger=p.get_by_role('button',name='Sospendi account',exact=True);trigger.click();dialog=p.get_by_role('dialog');expect(dialog).to_be_visible();cancel=dialog.get_by_role('button',name='Indietro',exact=True);expect(cancel).to_be_focused()
+  # C08: the reason is chosen before the confirmation opens; everything asserted on the dialog is unchanged.
+  mount(p,'detail');p.get_by_label('Motivo della modifica').select_option('ADMIN_REQUEST');trigger=p.get_by_role('button',name='Sospendi account',exact=True);trigger.click();dialog=p.get_by_role('dialog');expect(dialog).to_be_visible();cancel=dialog.get_by_role('button',name='Indietro',exact=True);expect(cancel).to_be_focused()
   for _ in range(6):p.keyboard.press('Tab');assert p.evaluate('!!document.activeElement.closest("dialog")')
   p.keyboard.press('Shift+Tab');assert p.evaluate('!!document.activeElement.closest("dialog")');p.keyboard.press('Escape');expect(dialog).to_have_count(0);expect(trigger).to_be_focused();assert not p.evaluate('contract.calls')
   trigger.click();dialog=p.get_by_role('dialog');dialog.get_by_role('button',name='Indietro',exact=True).click();expect(trigger).to_be_focused();assert not p.evaluate('contract.calls')

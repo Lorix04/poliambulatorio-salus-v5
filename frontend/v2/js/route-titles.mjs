@@ -53,6 +53,7 @@ export const ROUTE_TITLES = Object.freeze({
   "manager-care-relationships": "Relazioni assistenziali",
   "manager-availability": "Disponibilità professionisti",
   // Sysadmin
+  "administration-overview": "Panoramica",
   "administration-users": "Utenti",
   "administration-user-new": "Nuovo account",
   "administration-user": "Dettaglio account",

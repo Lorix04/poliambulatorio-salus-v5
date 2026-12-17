@@ -1262,7 +1262,7 @@
         "type": "object"
       },
       "LifecycleInput": {
-        "description": "reason_code: closed lists for the deactivation of a practitioner (and of a StaffMember linked to one) and for the\narchive of a practitioner or a StaffMember (422 REASON_NOT_ALLOWED). expected_counts: required for those deactivations,\nchecked when sent for a StaffMember without a practitioner, refused (422) for every other operation.",
+        "description": "reason_code: closed lists for the deactivation of a practitioner (and of a StaffMember linked to one, or of a Nurse) and\nfor the archive, restore and activation of a practitioner or a StaffMember (422 REASON_NOT_ALLOWED). expected_counts:\nrequired for those deactivations, checked when sent for any other StaffMember, refused (422) for every other operation.",
         "properties": {
           "expected_counts": {
             "anyOf": [
@@ -2020,6 +2020,7 @@
           "reason_code": {
             "maxLength": 64,
             "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*$",
             "title": "Reason Code",
             "type": "string"
           }
@@ -2597,6 +2598,7 @@
         "type": "object"
       },
       "StaffAccountInput": {
+        "additionalProperties": false,
         "properties": {
           "email": {
             "maxLength": 320,
@@ -2876,6 +2878,7 @@
         "type": "object"
       },
       "UserRoleRequest": {
+        "additionalProperties": false,
         "properties": {
           "location_public_id": {
             "anyOf": [
@@ -2935,10 +2938,12 @@
         "type": "object"
       },
       "UserStatusRequest": {
+        "additionalProperties": false,
         "properties": {
           "reason_code": {
             "maxLength": 64,
             "minLength": 1,
+            "pattern": "^[A-Z][A-Z0-9_]*$",
             "title": "Reason Code",
             "type": "string"
           },
@@ -22500,6 +22505,16 @@
       "get": {
         "operationId": "list_staff_api_v2_staff_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Archived",
+              "type": "boolean"
+            }
+          },
           {
             "in": "query",
             "name": "page",

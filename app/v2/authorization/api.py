@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, StrictBool, field_validator
 from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.authorization.service import AuthorizationService, FieldPolicy, Principal
@@ -15,14 +18,16 @@ from app.v2.identity.api import _db, authenticated_mutation, authenticated_sessi
 from app.v2.identity.errors import (
     ForbiddenError,
     InvalidStateError,
+    LockWaitTimeoutError,
     PreconditionFailedError,
     ReauthenticationRequiredError,
     ResourceNotFoundError,
 )
-from app.v2.identity.models import PasswordResetToken, Role, Session, User, UserRole
+from app.v2.identity.models import Invitation, PasswordResetToken, Role, Session, User, UserRole
 from app.v2.identity.service import AuthenticatedSession, STAFF_ROLE_CODES, _current_role_statement
 from app.v2.organization.models import Location, Organization, StaffMember
 from app.v2.shared.http import require_if_match, strong_etag
+from app.v2.shared.lock_wait import nothing_registered
 from app.v2.shared.pagination import page_response
 
 
@@ -30,8 +35,10 @@ router = APIRouter(prefix="/api/v2/admin", tags=["Authorization V2"])
 
 
 class UserStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     status: str
-    reason_code: str = Field(min_length=1, max_length=64)
+    # C08: a code, like the role reassignment: the value is kept in the audit, where free text would be personal data.
+    reason_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z][A-Z0-9_]*$")
 
 
 class MfaResetRequest(BaseModel):
@@ -54,6 +61,7 @@ class MfaResetRequest(BaseModel):
 
 
 class UserRoleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     role_code: str = Field(min_length=1, max_length=64)
     organization_public_id: UUID | None = None
     location_public_id: UUID | None = None
@@ -72,6 +80,15 @@ def _request_id(request: Request) -> str | None:
 def _live_sessions(user_id, now):
     return select(Session).where(Session.user_id == user_id, Session.revoked_at.is_(None),
         Session.idle_expires_at > now, Session.absolute_expires_at > now)
+
+
+def _invitation_state(db: DbSession, user_id: int, now) -> dict[str, str] | None:
+    """C08: the latest staff invitation, so that the administrator sees an expired one; never its secret nor its issuer."""
+    row = db.execute(select(Invitation.status, Invitation.expires_at).where(Invitation.user_id == user_id, Invitation.purpose == "STAFF_ACCOUNT")
+                     .order_by(Invitation.created_at.desc(), Invitation.id.desc()).limit(1)).first()
+    if row is None:
+        return None
+    return {"status": "EXPIRED" if row.status == "ISSUED" and row.expires_at <= now else row.status, "expires_at": row.expires_at.isoformat()}
 
 
 def _user_data(user: User, db: DbSession | None = None, include_administration: bool = False, now=None) -> dict[str, object]:
@@ -121,6 +138,10 @@ def _user_data(user: User, db: DbSession | None = None, include_administration: 
     return data
 
 
+class _UnknownTarget(ResourceNotFoundError):
+    """Unknown account or account outside the administrator's scope: the same answer and the same audit record."""
+
+
 def _require_target_scope(db: DbSession, principal: Principal, user_id: int) -> None:
     """Keep scoped identity administrators inside their active assignment."""
 
@@ -134,7 +155,48 @@ def _require_target_scope(db: DbSession, principal: Principal, user_id: int) -> 
     if principal.location_id is not None:
         statement = statement.where(UserRole.location_id == principal.location_id)
     if db.scalar(statement.limit(1)) is None:
-        raise ResourceNotFoundError()
+        raise _UnknownTarget()
+
+
+class _SelfTarget(ForbiddenError):
+    """An administrator never acts on the own account through the administrative path."""
+
+
+class _OutsideScope(ForbiddenError):
+    """The requested assignment is outside the administrator's own scope."""
+
+
+@contextmanager
+def _administering(request: Request, db: DbSession, authenticated: AuthenticatedSession, target: UUID, permission_code: str,
+                   *, self_reason: str = "SELF_TARGET") -> Iterator[None]:
+    """``with _administering(...), db.begin():`` around one command on another account (the transaction is the inner block).
+
+    A refusal decided on the target is audited as ACCESS_DENIED (C08; audit-policy.md). Two administrators acting on each
+    other hold their own account (authorization guard) and wait for the other's: PostgreSQL ends one transaction with a
+    deadlock, entirely rolled back, so its answer is the same «nothing was registered» as an exhausted wait."""
+    try:
+        yield
+    except _SelfTarget:
+        _audit_refused_command(request, db, authenticated, target, self_reason, permission_code)
+        raise
+    except (_UnknownTarget, _OutsideScope):
+        _audit_refused_command(request, db, authenticated, target, "OUT_OF_SCOPE", permission_code)
+        raise
+    except OperationalError as error:
+        if getattr(error.orig, "sqlstate", None) == "40P01" and nothing_registered(db):
+            raise LockWaitTimeoutError() from error
+        raise
+
+
+def _target_account(db: DbSession, principal: Principal, user_public_id: UUID) -> User:
+    """The account to change, locked: never the own one, never one outside the administrator's scope."""
+    user = db.scalar(select(User).where(User.public_id == user_public_id).with_for_update())
+    if user is None:
+        raise _UnknownTarget()
+    if user.id == principal.user_id:
+        raise _SelfTarget()
+    _require_target_scope(db, principal, user.id)
+    return user
 
 
 @router.get("/users")
@@ -205,7 +267,11 @@ def get_user(
         raise ResourceNotFoundError()
     _require_target_scope(db, principal, user.id)
     response.headers["ETag"] = strong_etag("user", user.public_id, user.version)
-    return {"data": FieldPolicy.project(_user_data(user, db, principal.has("identity.user.manage"), request.app.state.clock.now()), FieldPolicy.user_fields(principal))}
+    manage, now = principal.has("identity.user.manage"), request.app.state.clock.now()
+    data = FieldPolicy.project(_user_data(user, db, manage, now), FieldPolicy.user_fields(principal))
+    if manage:
+        data["invitation"] = _invitation_state(db, user.id, now)
+    return {"data": data}
 
 
 @router.get("/users/{user_public_id}/sessions")
@@ -289,13 +355,8 @@ def change_user_status(
         "SUSPENDED": {"ACTIVE", "DISABLED"},
         "INVITED": {"DISABLED"},
     }
-    with db.begin():
-        user = db.scalar(select(User).where(User.public_id == user_public_id).with_for_update())
-        if user is None:
-            raise ResourceNotFoundError()
-        if user.id == principal.user_id:
-            raise ForbiddenError()
-        _require_target_scope(db, principal, user.id)
+    with _administering(request, db, authenticated, user_public_id, "identity.user.manage"), db.begin():
+        user = _target_account(db, principal, user_public_id)
         expected_version = require_if_match(
             request.headers.get("If-Match"), "user", user_public_id
         )
@@ -308,6 +369,7 @@ def change_user_status(
         )
         if payload.status == "ACTIVE" and len(current_roles) != 1:
             raise InvalidStateError()
+        unlocked = user.status == "LOCKED" and payload.status == "ACTIVE"
         user.status = payload.status
         user.version += 1
         user.updated_at = request.app.state.clock.now()
@@ -323,6 +385,12 @@ def change_user_status(
                 .where(PasswordResetToken.user_id == user.id, PasswordResetToken.status == "ISSUED")
                 .values(status="REVOKED", revoked_at=user.updated_at)
             )
+            if payload.status == "DISABLED":  # C08: no invitation stays open for an account that cannot use it
+                db.execute(
+                    update(Invitation)
+                    .where(Invitation.user_id == user.id, Invitation.status == "ISSUED")
+                    .values(status="REVOKED", revoked_at=user.updated_at)
+                )
             if sessions:  # F8: the revocation itself is audited, like the other revocation paths
                 request.app.state.identity_service.audit.append(
                     db, event_code="SESSION_REVOKED", outcome="SUCCESS",
@@ -335,7 +403,7 @@ def change_user_status(
             "LOCKED": "USER_LOCKED",
             "SUSPENDED": "USER_SUSPENDED",
             "DISABLED": "USER_DISABLED",
-            "ACTIVE": "USER_REENABLED",
+            "ACTIVE": "USER_UNLOCKED" if unlocked else "USER_REENABLED",  # state-machines.md, User
         }[payload.status]
         request.app.state.identity_service.audit.append(
             db,
@@ -365,14 +433,11 @@ def assign_role(
     principal = _authorization(request).require(
         db, authenticated, "identity.user_role.manage", request_id=_request_id(request)
     )
-    with db.begin():
-        user = db.scalar(select(User).where(User.public_id == user_public_id).with_for_update())
+    with _administering(request, db, authenticated, user_public_id, "identity.user_role.manage"), db.begin():
+        user = _target_account(db, principal, user_public_id)
         role = db.scalar(select(Role).where(Role.code == payload.role_code, Role.active.is_(True)))
-        if user is None or role is None:
+        if role is None:
             raise ResourceNotFoundError()
-        if user.id == principal.user_id:
-            raise ForbiddenError()
-        _require_target_scope(db, principal, user.id)
         if role.code not in STAFF_ROLE_CODES:
             raise InvalidStateError()
         organization_id = None
@@ -389,7 +454,7 @@ def assign_role(
             raise ResourceNotFoundError()
         organization_id = organization.id
         if principal.organization_id is not None and principal.organization_id != organization_id:
-            raise ForbiddenError()
+            raise _OutsideScope()
         if payload.location_public_id is not None:
             location = db.scalar(
                 select(Location).where(
@@ -402,7 +467,7 @@ def assign_role(
                 raise ResourceNotFoundError()
             location_id = location.id
         if principal.location_id is not None and principal.location_id != location_id:
-            raise ForbiddenError()
+            raise _OutsideScope()
         expected = require_if_match(request.headers.get("If-Match"), "user", user_public_id)
         if user.version != expected:
             raise PreconditionFailedError()
@@ -465,13 +530,8 @@ def revoke_user_sessions(
     principal = _authorization(request).require(
         db, authenticated, "identity.session.manage", request_id=_request_id(request)
     )
-    with db.begin():
-        user = db.scalar(select(User).where(User.public_id == user_public_id).with_for_update())
-        if user is None:
-            raise ResourceNotFoundError()
-        if user.id == principal.user_id:
-            raise ForbiddenError()
-        _require_target_scope(db, principal, user.id)
+    with _administering(request, db, authenticated, user_public_id, "identity.session.manage"), db.begin():
+        user = _target_account(db, principal, user_public_id)
         sessions = db.scalars(
             select(Session)
             .where(Session.user_id == user.id, Session.revoked_at.is_(None))
@@ -491,8 +551,8 @@ def revoke_user_sessions(
     return response
 
 
-def _audit_refused_reset(request: Request, db: DbSession, authenticated: AuthenticatedSession, target: UUID,
-                         reason_code: str) -> None:
+def _audit_refused_command(request: Request, db: DbSession, authenticated: AuthenticatedSession, target: UUID,
+                           reason_code: str, permission_code: str = "identity.user.manage") -> None:
     """C02.1 (security review C021-SR-05; audit-policy.md: a refused privileged action is ACCESS_DENIED). Written in its
     own transaction because the refusal rolls the request's transaction back. Only the requested identifier is stored,
     and an unknown target gives the same record as one outside the administrator's scope (no existence oracle)."""
@@ -502,7 +562,7 @@ def _audit_refused_reset(request: Request, db: DbSession, authenticated: Authent
             actor_user_id=authenticated.user.id, actor_session_id=authenticated.session.id,
             active_role_code=authenticated.role.code, target_type="User", target_public_id=target,
             request_id=_request_id(request),
-            metadata={"permission_code": "identity.user.manage", "reason_code": reason_code},
+            metadata={"permission_code": permission_code, "reason_code": reason_code},
         )
 
 
@@ -524,37 +584,23 @@ def reset_user_mfa(
     try:
         request.app.state.mfa_service.require_recent_authentication(authenticated.session)
     except ReauthenticationRequiredError:
-        _audit_refused_reset(request, db, authenticated, user_public_id, "REAUTHENTICATION_REQUIRED")
+        _audit_refused_command(request, db, authenticated, user_public_id, "REAUTHENTICATION_REQUIRED")
         raise
-    refusal: str | None = None
-    try:
-        with db.begin():
-            user = db.scalar(select(User).where(User.public_id == user_public_id).with_for_update())
-            if user is None:
-                refusal = "OUT_OF_SCOPE"
-                raise ResourceNotFoundError()
-            if user.id == principal.user_id:
-                refusal = "SELF_RESET"
-                raise ForbiddenError()  # no self-service bypass of the second factor through the administrative path
-            refusal = "OUT_OF_SCOPE"
-            _require_target_scope(db, principal, user.id)
-            refusal = None
-            target_role = db.scalar(select(Role.code).join(UserRole, UserRole.role_id == Role.id)
-                                    .where(UserRole.user_id == user.id, UserRole.is_current.is_(True)))
-            session_count = request.app.state.mfa_service.reset_user_factors(db, user=user)
-            metadata = {"reason_code": payload.reason_code, "session_count": session_count}
-            if target_role is not None:  # C02.1: a reset of a privileged account (e.g. another SYSADMIN) is distinct
-                metadata["role_code"] = target_role
-            request.app.state.identity_service.audit.append(
-                db, event_code="MFA_FACTORS_RESET", outcome="SUCCESS",
-                actor_user_id=authenticated.user.id, actor_session_id=authenticated.session.id,
-                active_role_code=authenticated.role.code, target_type="User",
-                target_public_id=user.public_id, request_id=_request_id(request),
-                metadata=metadata,
-            )
-    except (ResourceNotFoundError, ForbiddenError):
-        if refusal is not None:  # only the refusals decided above; the transaction is already rolled back
-            _audit_refused_reset(request, db, authenticated, user_public_id, refusal)
-        raise
+    with _administering(request, db, authenticated, user_public_id, "identity.user.manage", self_reason="SELF_RESET"), db.begin():
+        # no self-service bypass of the second factor through the administrative path (the own account is refused)
+        user = _target_account(db, principal, user_public_id)
+        target_role = db.scalar(select(Role.code).join(UserRole, UserRole.role_id == Role.id)
+                                .where(UserRole.user_id == user.id, UserRole.is_current.is_(True)))
+        session_count = request.app.state.mfa_service.reset_user_factors(db, user=user)
+        metadata = {"reason_code": payload.reason_code, "session_count": session_count}
+        if target_role is not None:  # C02.1: a reset of a privileged account (e.g. another SYSADMIN) is distinct
+            metadata["role_code"] = target_role
+        request.app.state.identity_service.audit.append(
+            db, event_code="MFA_FACTORS_RESET", outcome="SUCCESS",
+            actor_user_id=authenticated.user.id, actor_session_id=authenticated.session.id,
+            active_role_code=authenticated.role.code, target_type="User",
+            target_public_id=user.public_id, request_id=_request_id(request),
+            metadata=metadata,
+        )
     response.status_code = 204
     return response

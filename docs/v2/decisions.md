@@ -1,5 +1,14 @@
 # Registro delle decisioni
 
+## C08 — 2026-12-16 (SysAdmin, governance amministrativa, integrità operativa)
+
+Decisioni approvate e applicate; nessuna migrazione, nessun nuovo grant RBAC. I contratti sono nei documenti indicati.
+
+- **Perimetro dell'HM di sede (Q03, Q04).** Vede e modifica solo il personale e i professionisti pertinenti alla sede; il primo legame professionista–sede spetta all'HM di organizzazione (`permission-matrix.md`).
+- **Motivi e anteprima (Q02, Q08).** Liste chiuse per archiviare, ripristinare e riattivare; il ripristino riporta a INACTIVE e la riattivazione è un passo separato; anteprima obbligatoria anche per disattivare un Nurse (`state-machines.md`).
+- **Attese sui lock (Q05).** Ogni scrittura autenticata V2 attende ogni lock al massimo 5 secondi, fino alla prima scrittura che conferma; `LOCK_WAIT_TIMEOUT` solo con rollback certo (`error-catalog.md`).
+- **Conservazione dei token (OT-01, ADR-049).** Comando operativo `app.v2.operations.retention`, simulazione predefinita (`operations-plan.md`). I limiti di emissione per utente esistono ma senza configurazione sono disattivati (soglie per la sola QA: C08.1).
+
 ## C05.2-final — 2026-12-12 (chiusura tecnica Doctor)
 
 [ADR-049](adr/ADR-049-server-operation-tokens-and-reconciliation.md), [ADR-048](adr/ADR-048-clinical-assertion-lifecycle-and-controlled-catalogs.md) rev. 5:
@@ -187,3 +196,11 @@ Una decisione Accepted non si modifica in-place: un nuovo ADR deve indicare `Sup
 ## Errata dell'audit Architecture Freeze
 
 La revisione pre-implementazione del 2026-08-23 ha corretto ambiguità e contraddizioni interne prima che esistesse codice V2. Gli ADR pertinenti sono stati chiariti in-place su richiesta della revisione perché non viene sostituita un'implementazione o una decisione rilasciata: support matrix/readiness, User/Session, CareRelationship, ResourceOccupancy/lock, masking 403/404, Report/Document, Audit/Outbox, pricing, import, performance, UAT e CI ora hanno una sola regola normativa. Il gate finale del 2026-08-24 ha inoltre congelato record storici PatientAccountLink, configurazione FASE 1 tramite ADR-019 e stato Document `PENDING_UPLOAD`. Modifiche successive tornano alla normale regola `Supersedes`.
+
+## C08.1 — 2026-12-17 (chiusura tecnica)
+
+- **C08-Q10.** Disattivare, archiviare, riattivare o ripristinare una sede spetta all'HM di organizzazione (`permission-matrix.md`).
+- **C08-Q11.** Prima di perdere valori digitati e non inviati il Nurse riceve una domanda: quando lascia l’attività o la pagina, quando esce, e quando rilegge le rilevazioni dopo un esito non confermato. Non è coperto ciò che viene scritto nei pochi istanti in cui quella rilettura è già in corso. «Annulla» li azzera subito: è il suo scopo. Un’uscita obbligata (sessione scaduta o revocata) non chiede nulla. Nessuna bozza è conservata: il recupero automatico resta sospeso (C06.1).
+- **C08-Q12, EXT-C08-01.** Ordine dei lock: account (`users`), assegnazione di ruolo, sessioni; nel portale il paziente è l'unico punto che ordina le scritture sul profilo, e nessuna lettura condivisa viene poi innalzata a esclusiva.
+- **OT-01.** Soglie iniziali solo per la QA: 50 token utilizzabili e 300 emissioni l'ora per utente. Esecuzione giornaliera predisposta, non pianificata (`operations-plan.md`).
+- **EXT-C08-03, rinviata a C09.** Le pagine dell'Auditor e del SysAdmin mostrano poche colonne degli eventi, ma l'API restituisce anche identificativi, metadati e versione dello schema: ciò che la pagina nasconde non è protetto. Il contratto dell'Auditor non è stato modificato.

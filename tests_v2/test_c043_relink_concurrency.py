@@ -176,11 +176,10 @@ def test_an_invitation_whose_link_turned_active_never_deadlocks_with_the_patient
             resume_invite.wait(10)
         return answer
 
-    def paused_active_link(self, db, principal, *, lock=False):
-        link = original_active_link(self, db, principal, lock=lock)
-        if lock:
-            holding.set()
-            resume_update.wait(10)
+    def paused_active_link(self, db, principal):         # installed after the only read: the next call is the update
+        link = original_active_link(self, db, principal)
+        holding.set()
+        resume_update.wait(10)
         return link
 
     results = {}

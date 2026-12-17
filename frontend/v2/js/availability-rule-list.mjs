@@ -1,6 +1,6 @@
 import { alertBox, dataTable, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pagination, serviceError,
   setBusy, statusBadge } from "./components.mjs";
-import { blocksRetry, commandOutcome, confirmedText, rateLimitedText, sessionText } from "./manager-logic.mjs";
+import { blocksRetry, busyText, commandOutcome, confirmedText, rateLimitedText, sessionText } from "./manager-logic.mjs";
 
 const TYPES = [
   ["template", "Template ricorrenti"], ["exception", "Eccezioni"],
@@ -45,6 +45,7 @@ export function deactivationError(error) {
   // C07 final N5: 401 and 429 are refused before any change, so they are never reported as an uncertain outcome.
   if (commandOutcome(error) === "session") return sessionText();
   if (commandOutcome(error) === "rate_limited") return rateLimitedText();
+  if (commandOutcome(error) === "busy") return busyText();
   if (commandOutcome(error) === "confirmed") return confirmedText("la disattivazione della regola risulta inviata");
   if (error?.status === 409 && error.code === "AVAILABILITY_RULE_CONFLICTS_CHANGED") return "Gli appuntamenti interessati sono cambiati dopo l’anteprima: nulla è stato modificato. Chiudi e riapri l’anteprima prima di decidere.";
   if (error?.status === 412) return "La regola è stata modificata nel frattempo: nulla è stato modificato. Chiudi e riapri l’anteprima.";

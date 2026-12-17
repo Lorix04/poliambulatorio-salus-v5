@@ -1,5 +1,7 @@
 // C04: pure rules of the Patient portal pages (no DOM), covered by tests_v2/frontend_c04_patient_*.test.mjs.
 
+import { busyText, commandOutcome } from "./manager-logic.mjs";
+
 const ROME_TZ = "Europe/Rome";
 const hourPart = new Intl.DateTimeFormat("en-GB", { timeZone: ROME_TZ, hour: "2-digit", hourCycle: "h23" });
 
@@ -32,6 +34,7 @@ export function uniquePatientSlots(slots) {
 export function patientBookingOutcome(error) {
   if (error?.code === "SLOT_ALREADY_BOOKED") return { kind: "slot-taken", text: "Questo orario non è più disponibile: ti mostriamo le disponibilità aggiornate." };
   if (error?.code === "IDEMPOTENCY_REQUEST_IN_PROGRESS") return { kind: "in-progress", text: "La prenotazione è ancora in elaborazione. Attendi qualche secondo e premi di nuovo «Conferma prenotazione»: non verrà duplicata." };
+  if (commandOutcome(error) === "busy") return { kind: "in-progress", text: busyText("la prenotazione non è stata registrata") };
   if (TRANSPORT_ABORTS.has(error?.name) || error instanceof TypeError || Number(error?.status) >= 500) {
     return { kind: "unknown", text: "Non abbiamo ricevuto la conferma. Premi di nuovo «Conferma prenotazione»: la prenotazione non verrà duplicata." };
   }
@@ -85,6 +88,7 @@ export function profileChanges(row, values) {
 /** Text for a failed contacts save (412/409 are handled as stale data by the page). */
 export function profileSaveFailure(error) {
   if (TRANSPORT_ABORTS.has(error?.name) || error instanceof TypeError) return "Salvataggio non riuscito. Verifica la connessione e riprova.";
+  if (commandOutcome(error) === "busy") return busyText("i recapiti non sono stati salvati");
   if (Number(error?.status) === 422) return "Salvataggio non riuscito. Controlla i dati inseriti e riprova.";
   if ([403, 404].includes(Number(error?.status))) return "Il profilo non è modificabile dal portale. Contatta la segreteria del centro.";
   return "Salvataggio non riuscito. Riprova tra qualche istante.";

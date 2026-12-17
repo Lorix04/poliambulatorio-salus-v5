@@ -112,6 +112,21 @@ export function fakeApi(state, overrides = {}) {
   return api;
 }
 
+/** C08-F (documented fixture extension), options.router: the page under test lives in the PRODUCTION router, entered from
+ * another page (so «back» has where to go); any other route replaces the whole page, as app.mjs does. */
+export async function routed(path, enabled) {
+  window.__router?.destroy(); window.__router = null;
+  if (!enabled) return null;
+  const { createRouter } = await import("/js/router.mjs");
+  let mine = null, live = null;
+  history.replaceState({}, "", "/app/doctor/today");
+  const other = () => { const next = Object.assign(document.createElement("main"), { id: "main-content", tabIndex: -1 }); next.append(Object.assign(document.createElement("h1"), { textContent: "Altra pagina" }));
+    document.querySelector("#app").replaceChildren(next); const region = document.querySelector("#route-status"); if (region) region.textContent = "Pagina Altra pagina"; };
+  window.__router = createRouter({ onRoute: (_route, context) => { live = context; if (mine) other(); } });
+  await window.__router.start(); await window.__router.navigate(path); mine = live;
+  return { setLeaveGuard: mine.setLeaveGuard, holdLeave: mine.holdLeave, confirmLeave: window.__router.confirmLeave, navigate: (...args) => window.__router.navigate(...args), signal: mine.signal };
+}
+
 /** Mount a Doctor route inside the real staff shell. */
 export async function mountDoctor(view, options = {}) {
   const shells = await import("/js/shells.mjs");
@@ -170,7 +185,8 @@ export async function mountDoctor(view, options = {}) {
   const session = { principal: { public_id: options.principal || "u-doctor-1", display_name: "Dottoressa QA", email: "doc@demo.example.com" }, active_role: { role_code: "DOCTOR", role_display_name: "Medico" }, organization: { name: "Organizzazione demo" }, location: { name: "Sede demo" } };
   const store = { hasCapability: () => true };
   const navigate = (path) => { window.__navigated = path; };
-  const shared = { api, session, navigate, setLeaveGuard: () => {}, signal: new AbortController().signal };
+  const path = { today: "/app/doctor/today", accesses: "/app/doctor/accesses" }[view] || "/app/doctor/encounters/e1";
+  const shared = { api, session, navigate, setLeaveGuard: () => {}, signal: new AbortController().signal, ...(await routed(path, options.router)) };
   const content = {
     today: () => pages.doctorTodayPage({ api }),
     accesses: () => pages.doctorAccessesPage({ api }),
@@ -181,7 +197,6 @@ export async function mountDoctor(view, options = {}) {
     detail: () => pages.doctorReportDetailPage({ ...shared, id: "r1" }),
     amend: () => pages.doctorReportDetailPage({ ...shared, id: "r1", amendment: true }),
   }[view]();
-  const path = { today: "/app/doctor/today", accesses: "/app/doctor/accesses" }[view] || "/app/doctor/encounters/e1";
   // C05 review RV-1: the live region of index.html, so announcements are asserted (empty at every mount).
   let status = document.querySelector("#route-status");
   if (!status) { status = Object.assign(document.createElement("div"), { id: "route-status", className: "sr-only" }); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite"); status.setAttribute("aria-atomic", "true"); document.body.prepend(status); }

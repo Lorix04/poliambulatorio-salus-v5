@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from app.v2.appointments.models import Appointment, ResourceOccupancy
 from app.v2.authorization.service import Principal
+from app.v2.governance.membership import Moment, require_pertinent
 from app.v2.identity.audit import AuditWriter
 from app.v2.identity.errors import (
     AvailabilityRuleConflictsChangedError,
@@ -44,7 +45,7 @@ from app.v2.scheduling.models import (
     ScheduleBlock,
 )
 from app.v2.scheduling.time import valid_local_instants
-from app.v2.shared.scope_denial import SiteScopeDenied, audit_site_scope_denial, deny_outside_perimeter
+from app.v2.shared.scope_denial import SiteScopeDenied, audit_site_scope_denial, audited_denials, deny_outside_perimeter
 from app.v2.shared.clock import Clock
 
 
@@ -100,8 +101,11 @@ class SchedulingService:
         clock: Clock,
         audit_writer: AuditWriter,
         lock_manager: SchedulingLockManager | None = None,
+        *,
+        organization_timezone: str = "Europe/Rome",
     ) -> None:
         self.clock = clock
+        self.organization_timezone = organization_timezone
         self.audit = audit_writer
         self.locks = lock_manager or SchedulingLockManager()
 
@@ -423,7 +427,11 @@ class SchedulingService:
     ) -> AvailabilityTemplate:
         organization_id = self._scope(principal)
         now = self.clock.now()
-        with db.begin():
+        with audited_denials(self.audit, db, principal, permission_code="organization.manage", target_type="AvailabilityTemplate",
+                             target_public_id=practitioner_public_id, request_id=request_id), db.begin():
+            # C08 Q03: availability never gives a site its first link with a practitioner, and a removal acts only on a
+            # practitioner of the site.
+            require_pertinent(db, principal, practitioner_public_id, self._moment())
             practitioner = self._practitioner_in_scope(db, practitioner_public_id, organization_id)
             location = self._location_in_scope(db, location_public_id, organization_id, principal)
             service = None
@@ -439,6 +447,7 @@ class SchedulingService:
             if service:
                 keys.add(("service", service.id, "global"))
             self.locks.acquire(db, keys)
+            require_pertinent(db, principal, practitioner_public_id, self._moment(), hold=True)
             self._require_active_masters(
                 db,
                 organization_id=organization_id,
@@ -497,7 +506,11 @@ class SchedulingService:
     ) -> AvailabilityException:
         organization_id = self._scope(principal)
         now = self.clock.now()
-        with db.begin():
+        with audited_denials(self.audit, db, principal, permission_code="organization.manage", target_type="AvailabilityException",
+                             target_public_id=practitioner_public_id, request_id=request_id), db.begin():
+            # C08 Q03: availability never gives a site its first link with a practitioner, and a removal acts only on a
+            # practitioner of the site.
+            require_pertinent(db, principal, practitioner_public_id, self._moment())
             practitioner = self._practitioner_in_scope(db, practitioner_public_id, organization_id)
             location = self._location_in_scope(db, location_public_id, organization_id, principal)
             service = None
@@ -515,6 +528,7 @@ class SchedulingService:
             if service:
                 keys.add(("service", service.id, "global"))
             self.locks.acquire(db, keys)
+            require_pertinent(db, principal, practitioner_public_id, self._moment(), hold=True)
             self._require_active_masters(
                 db,
                 organization_id=organization_id,
@@ -787,7 +801,8 @@ class SchedulingService:
             # The same exclusive scheduling locks the rule writers take; booking takes them shared, so a booking either
             # waits for this deactivation or is seen by the recount below.
             self.locks.acquire(db, self._rule_lock_keys(db, kind, unlocked, principal.organization_id, timezone_name))
-            row = db.scalar(select(model).where(model.id == row_id).with_for_update())
+            # populate_existing (C08 RV3-6): the row as it is after the wait, not the copy loaded above.
+            row = db.scalar(select(model).where(model.id == row_id).with_for_update().execution_options(populate_existing=True))
             if row.version != expected_version:
                 raise PreconditionFailedError()
             if row.status != "ACTIVE":
@@ -803,6 +818,9 @@ class SchedulingService:
             self._audit(db, principal, event_code, target_type, row.public_id, request_id,
                         metadata={"reason_code": reason_code})
             return RuleImpact(kind, row.public_id, row.status, row.version, conflicts)
+
+    def _moment(self) -> Moment:
+        return Moment.at(self.clock.now(), self.organization_timezone)
 
     def _deny_site_scope(self, db, principal, target_type, target_public_id, request_id) -> None:
         audit_site_scope_denial(self.audit, db, principal, permission_code="organization.manage", target_type=target_type,
@@ -849,24 +867,25 @@ class SchedulingService:
         service_id=None,
         room_id=None,
     ) -> None:
-        organization = db.get(Organization, organization_id)
+        # C08-F01: read after the wait for the locks, never from the copies loaded before it.
+        organization = db.get(Organization, organization_id, populate_existing=True)
         if organization is None or organization.status != "ACTIVE":
             raise ResourceNotFoundError()
         if location_id is not None:
-            location = db.get(Location, location_id)
+            location = db.get(Location, location_id, populate_existing=True)
             if location is None or location.status != "ACTIVE":
                 raise ResourceNotFoundError()
         if service_id is not None:
-            service = db.get(HealthcareService, service_id)
+            service = db.get(HealthcareService, service_id, populate_existing=True)
             if service is None or service.status != "ACTIVE":
                 raise ResourceNotFoundError()
         if room_id is not None:
-            room = db.get(Room, room_id)
+            room = db.get(Room, room_id, populate_existing=True)
             if room is None or room.status != "ACTIVE":
                 raise ResourceNotFoundError()
         if practitioner_id is not None:
-            practitioner = db.get(Practitioner, practitioner_id)
-            staff = db.get(StaffMember, practitioner.staff_member_id) if practitioner else None
+            practitioner = db.get(Practitioner, practitioner_id, populate_existing=True)
+            staff = db.get(StaffMember, practitioner.staff_member_id, populate_existing=True) if practitioner else None
             if (
                 practitioner is None
                 or practitioner.status != "ACTIVE"

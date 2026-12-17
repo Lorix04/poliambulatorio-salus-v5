@@ -85,14 +85,14 @@ def test_full_path_inactivate_archive_restore_activate(i7, admin, identity_datab
     counts, etag = admin.preview(kind, public_id)
     off = admin.send(kind, public_id, "inactivate", etag, expected_counts=counts)
     archived = admin.send(kind, public_id, "archive", off.headers.get("ETag"), "ADMINISTRATIVE_CORRECTION")
-    direct = admin.send(kind, public_id, "activate", archived.headers.get("ETag"), "QA")
-    restored = admin.send(kind, public_id, "restore", archived.headers.get("ETag"), "QA")
-    active = admin.send(kind, public_id, "activate", restored.headers.get("ETag"), "QA")
+    direct = admin.send(kind, public_id, "activate", archived.headers.get("ETag"), "RETURN_TO_SERVICE")     # C08 Q02: closed lists
+    restored = admin.send(kind, public_id, "restore", archived.headers.get("ETag"), "ARCHIVED_IN_ERROR")
+    active = admin.send(kind, public_id, "activate", restored.headers.get("ETag"), "RETURN_TO_SERVICE")
     assert [r.status_code for r in (off, archived, direct, restored, active)] == [200, 200, 409, 200, 200]
     assert [r.json()["data"]["status"] for r in (off, archived, restored, active)] == ["INACTIVE", "ARCHIVED", "INACTIVE", "ACTIVE"]
     with identity_database() as db:
         metadata = db.scalars(select(AuditEvent.metadata_json).where(AuditEvent.event_code == "RESOURCE_LIFECYCLE_CHANGED").order_by(AuditEvent.id)).all()
-    assert metadata == [{"reason_code": r} for r in (LEAVE, "ADMINISTRATIVE_CORRECTION", "QA", "QA")]   # no client counts in the audit
+    assert metadata == [{"reason_code": r} for r in (LEAVE, "ADMINISTRATIVE_CORRECTION", "ARCHIVED_IN_ERROR", "RETURN_TO_SERVICE")]   # no client counts in the audit
 
 
 @pytest.mark.parametrize("kind", KINDS)

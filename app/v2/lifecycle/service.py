@@ -5,12 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import func, literal, select
+from sqlalchemy import exists, func, literal, or_, select
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.appointments.models import Appointment
 from app.v2.authorization.service import Principal
 from app.v2.clinical.models import CareRelationship, Encounter, EncounterParticipant
+from app.v2.governance.membership import hold_role_assignment
 from app.v2.identity.audit import AuditWriter
 from app.v2.identity.errors import (
     InvalidStateError,
@@ -20,6 +21,7 @@ from app.v2.identity.errors import (
     ReasonNotAllowedError,
     ResourceNotFoundError,
 )
+from app.v2.identity.models import Role, UserRole
 from app.v2.organization.models import (
     HealthcareService,
     Location,
@@ -39,11 +41,16 @@ from app.v2.shared.scope_denial import deny_outside_perimeter
 # C07 final closure, I7 (user approval 2026-12-14): closed list of reasons for the administrative deactivation of a
 # PRACTITIONER (the list of practitioner-deactivation.mjs). Administrative codes: no clinical or disciplinary detail, no
 # automatic effect. R01-B (REV-F2, alternative B): the same list governs the deactivation of a StaffMember linked to a
-# practitioner, and a second list the archive of both, so no path goes around it. Every other lifecycle operation keeps the
-# shared `^[A-Z0-9_]+$` contract of LifecycleInput.
+# practitioner, and a second list the archive of both, so no path goes around it. C08 Q02: two more lists for the way back,
+# restore (ARCHIVED -> INACTIVE) and activate (INACTIVE -> ACTIVE). Every other lifecycle operation keeps the shared
+# `^[A-Z0-9_]+$` contract of LifecycleInput.
 PRACTITIONER_DEACTIVATION_REASONS = frozenset({"LEFT_ORGANIZATION", "TEMPORARY_SUSPENSION", "CREATED_IN_ERROR",
                                                "ADMINISTRATIVE_CORRECTION"})
-PROFESSIONAL_ARCHIVE_REASONS = frozenset({"LEFT_ORGANIZATION", "CREATED_IN_ERROR", "ADMINISTRATIVE_CORRECTION"})
+PROFESSIONAL_REASONS = {
+    "archive": frozenset({"LEFT_ORGANIZATION", "CREATED_IN_ERROR", "ADMINISTRATIVE_CORRECTION"}),
+    "restore": frozenset({"ARCHIVED_IN_ERROR", "RETURN_TO_ORGANIZATION", "ADMINISTRATIVE_CORRECTION"}),
+    "activate": frozenset({"RETURN_TO_SERVICE", "SUSPENSION_ENDED", "ADMINISTRATIVE_CORRECTION"}),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,8 +75,9 @@ class LifecycleImpact:
 IMPACT_RESOURCES = frozenset({"practitioners", "staff"})
 
 
-# C07 DEC-C07-01: resources whose lifecycle has effects beyond a single site.
-ORGANIZATION_LEVEL = frozenset({"organizations", "services", "staff", "practitioners"})
+# C07 DEC-C07-01: resources whose lifecycle has effects beyond a single site. C08.1 (C08-Q10): the sites themselves too; a
+# site-bound manager keeps the rooms of the own site.
+ORGANIZATION_LEVEL = frozenset({"organizations", "locations", "services", "staff", "practitioners"})
 LIFECYCLE_PERMISSIONS = {"organizations": "organization.manage", "locations": "organization.manage", "rooms": "organization.manage",
                          "specialties": "catalog.manage", "services": "catalog.manage", "staff": "staff.manage",
                          "practitioners": "staff.manage", "patients": "patient.update"}
@@ -114,8 +122,8 @@ class LifecycleService:
         expected_counts: dict[str, int] | None = None,
     ) -> LifecycleResult:
         """One explicit transition. R01-B/C, for practitioners and staff: order of the refusals 403 perimeter, 422 reason or
-        counts, 404, 412 version, 409 state, 409 LIFECYCLE_IMPACT_CHANGED. Only for the deactivation of a linked StaffMember
-        the 422 follows the 404 (the link is data of the resource), and a link that appeared during the wait gives its 409
+        counts, 404, 412 version, 409 state, 409 LIFECYCLE_IMPACT_CHANGED. Only for the deactivation of a StaffMember linked to
+        a practitioner or of a Nurse (C08 Q08) the 422 follows the 404 (it depends on data of the resource), and a link or role that appeared during the wait gives its 409
         right after the 412. The confirmed counts are compared with the ones recomputed here, after the locks and with the
         current clock; any difference, up or down, changes nothing. Two different sets of activities with the same five
         counts cannot be told apart (accepted limit)."""
@@ -130,7 +138,7 @@ class LifecycleService:
         # After the perimeter check, before any lock or write (I7).
         if resource_type == "practitioners" and action == "inactivate":
             self._check_governed_deactivation(reason_code, expected_counts)
-        if resource_type in IMPACT_RESOURCES and action == "archive" and reason_code not in PROFESSIONAL_ARCHIVE_REASONS:
+        if resource_type in IMPACT_RESOURCES and action in PROFESSIONAL_REASONS and reason_code not in PROFESSIONAL_REASONS[action]:
             raise ReasonNotAllowedError()
         if expected_counts is not None and not (resource_type in IMPACT_RESOURCES and action == "inactivate"):
             raise LifecycleCountsError()
@@ -144,7 +152,8 @@ class LifecycleService:
                 raise ResourceNotFoundError()
             row_id = found.id
             linked = self._practitioner_of(db, row_id) if resource_type == "staff" else None
-            if linked is not None and action == "inactivate":
+            governed = resource_type == "staff" and action == "inactivate" and (linked is not None or self._is_nurse(db, row_id))
+            if governed:
                 self._check_governed_deactivation(reason_code, expected_counts)
             self.locks.acquire(db, self._lock_keys(resource_type, row_id, linked))
             # populate_existing: the checks read the row as it is after the wait, never a copy loaded before it.
@@ -156,6 +165,10 @@ class LifecycleService:
             if resource_type == "staff" and action == "inactivate":
                 if linked is None and self._practitioner_of(db, row_id) is not None:
                     raise LifecycleImpactChangedError()   # became a practitioner meanwhile: its lock key is not held
+                # C08 RV3-3: held, so every change of role waits for this deactivation or its result is seen here.
+                hold_role_assignment(db, row.user_id)
+                if not governed and self._is_nurse(db, row_id):
+                    raise LifecycleImpactChangedError()   # became a Nurse meanwhile: no impact was confirmed
             target = self._target(resource_type, row.status, action)
             if expected_counts is not None and self._counts(db, resource_type, row.id, self.clock.now()) != expected_counts:
                 raise LifecycleImpactChangedError()
@@ -186,6 +199,16 @@ class LifecycleService:
     @staticmethod
     def _practitioner_of(db: DbSession, staff_id: int) -> int | None:
         return db.scalar(select(Practitioner.id).where(Practitioner.staff_member_id == staff_id))
+
+    @staticmethod
+    def _is_nurse(db: DbSession, staff_id: int) -> bool:
+        """C08 Q08: the account has the NURSE assignment as its current one, whatever the state of the account, or a Nurse
+        participation is still active after a change of role."""
+        role = exists(select(UserRole.id).join(Role, Role.id == UserRole.role_id).join(StaffMember, StaffMember.user_id == UserRole.user_id)
+                      .where(StaffMember.id == staff_id, UserRole.is_current.is_(True), Role.code == "NURSE"))
+        activity = exists(select(EncounterParticipant.id).where(EncounterParticipant.staff_member_id == staff_id,
+                                                                EncounterParticipant.role_code == "NURSE", EncounterParticipant.status == "ACTIVE"))
+        return bool(db.scalar(select(or_(role, activity))))
 
     @staticmethod
     def _target(resource_type: str, current: str, action: str) -> str:
@@ -281,13 +304,7 @@ class LifecycleService:
         if resource_type == "organizations":
             return row.id == principal.organization_id
         if resource_type in {"locations", "services", "patients", "staff"}:
-            if row.organization_id != principal.organization_id:
-                return False
-            return not (
-                resource_type == "locations"
-                and principal.location_id is not None
-                and row.id != principal.location_id
-            )
+            return row.organization_id == principal.organization_id
         if resource_type == "rooms":
             location = db.get(Location, row.location_id)
             return bool(

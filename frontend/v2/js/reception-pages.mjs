@@ -4,6 +4,7 @@ import {
   pageHeader, serviceError, setBusy, staleDataAlert, statusBadge, validationSummary,
 } from "./components.mjs";
 import { consentView, closureState, contactSaveFailure, daySummary, dayTotalDetail, greeting, homonymMatches, isVisitDay, patientChoiceFacts, portalAccessView, portalConflictNotice, portalFailure, receptionStatusCode, romeDay, welcomeQueue, workplaceFacts } from "./reception-logic.mjs";
+import { busyText, commandOutcome, isConflict } from "./manager-logic.mjs";
 
 const ROME_TZ = "Europe/Rome";
 const appointmentTime = (value) => new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit", timeZone: ROME_TZ }).format(new Date(value));
@@ -288,9 +289,9 @@ export function receptionPatientNew({ reception, navigate }) {
       navigate(`/app/reception/patients/${row.public_id}`, { replace: true });
     }
     catch (error) {
-      if (error.status === 409) showFiscalCodeError();
+      if (isConflict(error)) showFiscalCodeError();
       // Round-4 review S4: focus the prepended error, as the contact save does (J-BUG-01); the old one was cleared on submit.
-      else { const failure = h("div", { className: "reception-create-error", tabindex: "-1" }, alertBox("Non è stato possibile creare il paziente. Verifica la connessione e riprova.", "danger")); form.prepend(failure); failure.focus(); }
+      else { const failure = h("div", { className: "reception-create-error", tabindex: "-1" }, alertBox(commandOutcome(error) === "busy" ? busyText("il paziente non è stato registrato") : "Non è stato possibile creare il paziente. Verifica la connessione e riprova.", "danger")); form.prepend(failure); failure.focus(); }
     }
     finally { setBusy(submit, false); }
   };
@@ -366,7 +367,7 @@ export function receptionPatientDetail({ id, reception, portal, api, store }) {
           await load();
         } catch (error) {
           // 404/409: the patient or the link changed meanwhile; show the current state with the explanation.
-          if (error.status === 404 || error.status === 409) { report("Invito non inviato", error.status === 409 ? (view) => portalConflictNotice("invite", view) : portalFailure(error, "invite"), "danger"); await load(); }
+          if (commandOutcome(error) !== "busy" && (error.status === 404 || error.status === 409)) { report("Invito non inviato", error.status === 409 ? (view) => portalConflictNotice("invite", view) : portalFailure(error, "invite"), "danger"); await load(); }
           else portalCard.append(h("div", { className: "reception-portal-error" }, alertBox(portalFailure(error, "invite"), "danger")));
         }
         finally { if (button.isConnected) setBusy(button, false); }
@@ -383,6 +384,7 @@ export function receptionPatientDetail({ id, reception, portal, api, store }) {
           try { result = await portal.relink(id, "IDENTITY_VERIFIED_AT_DESK"); }
           catch (error) {
             // 404/409: the patient or the link changed meanwhile; close, show the current state with the explanation.
+            if (commandOutcome(error) === "busy") throw error;   // Q05: nothing changed, the dialog says so and stays
             if (error.status === 404 || error.status === 409) { report("Ricollegamento non avviato", error.status === 409 ? (view) => portalConflictNotice("relink", view) : portalFailure(error, "relink"), "danger"); await load(); return; }
             throw error;
           }
@@ -399,6 +401,7 @@ export function receptionPatientDetail({ id, reception, portal, api, store }) {
           try { await portal.revoke(id, "PATIENT_REQUESTED"); }
           catch (error) {
             // C04.2 L36 row 4: 404/409, the access changed meanwhile; close, show the current state with the explanation.
+            if (commandOutcome(error) === "busy") throw error;   // Q05: nothing changed, the dialog says so and stays
             if (error.status === 404 || error.status === 409) { report("Revoca non eseguita", portalFailure(error, "revoke"), "danger"); await load(); return; }
             throw error;
           }

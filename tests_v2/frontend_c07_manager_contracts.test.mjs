@@ -81,6 +81,8 @@ const CASES = [
   ["C07F.CARE_UNCERTAIN_REREAD_FAIL", "C07 final N5: an uncertain outcome followed by a failed re-read is stated"],
   ["C07F.CARE_REREAD_PENDING", "C07 final N5: the re-read in progress is announced"],
   ["C07F.CARE_COMMITTED_UNREADABLE", "C07 final N5: a committed revocation with an unreadable answer is never reported as refused; re-read reconciles"],
+  ["C07F.RULE_COMMITTED_UNREADABLE", "R02-11: a committed rule deactivation with an unreadable answer blocks the retry"],
+  ["C07F.PRACTITIONER_COMMITTED_UNREADABLE", "R02-11: a committed practitioner deactivation with an unreadable answer blocks the retry"],
   ["C07F.DEACTIVATE_COMMITTED_UNREADABLE", "C07 final N5: committed rule and practitioner deactivations with an unreadable answer block the retry"],
   ["C07F.PRIV_COMMITTED_UNREADABLE", "C07 final N5: a committed publication with an unreadable answer is never reported as nothing published"],
   ["C07F.PRIV_401", "C07 final N5: publication refused for an expired session says nothing was published"],

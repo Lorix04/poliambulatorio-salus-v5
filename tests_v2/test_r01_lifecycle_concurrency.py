@@ -65,7 +65,7 @@ class Governance:
         with self.factory() as db:
             return self.service.impact(db, self.manager, resource_type=kind, public_id=public_id or self.row(kind).public_id).counts
 
-    def command(self, kind, action="inactivate", counts=None, reason="LEFT_ORGANIZATION"):
+    def command(self, kind, action="inactivate", counts=None, reason="ADMINISTRATIVE_CORRECTION"):   # in every closed list (C08 Q02)
         row = self.row(kind)
 
         def run():
@@ -286,13 +286,15 @@ def test_nurse_assignment_first_is_counted_by_the_waiting_deactivation(identity_
 
 
 def test_a_nurse_deactivated_first_is_not_assigned(identity_database, monkeypatch):
-    """The Nurse's own StaffMember (no practitioner): free reason as before; the assignment re-checks it under its lock."""
+    """The Nurse's own StaffMember (no practitioner): since C08 Q08 with a listed reason and the confirmed counts; the assignment
+    re-checks it under its lock."""
     g, _clinical, encounter, nurse, assign = _nurse_context(identity_database)
+    counts = g.counts("staff", nurse.public_id)
 
     def deactivate():
         with identity_database() as db:
             return g.service.transition(db, g.manager, resource_type="staff", public_id=nurse.public_id, action="inactivate",
-                                        expected_version=nurse.version, reason_code="QA", request_id=None)
+                                        expected_version=nurse.version, reason_code="LEFT_ORGANIZATION", request_id=None, expected_counts=counts)
     reached, go, pid = _pause_after(g.service.audit, "append", monkeypatch)
     _first, error = _race(identity_database, deactivate, assign, reached, go, pid)
     assert isinstance(error, ResourceNotFoundError), error
@@ -355,7 +357,7 @@ def test_a_nurse_assigned_first_is_counted_among_the_own_activities(identity_dat
     def deactivate():
         with identity_database() as db:
             return g.service.transition(db, g.manager, resource_type="staff", public_id=nurse.public_id, action="inactivate",
-                                        expected_version=nurse.version, reason_code="QA", request_id=None, expected_counts=stale)
+                                        expected_version=nurse.version, reason_code="LEFT_ORGANIZATION", request_id=None, expected_counts=stale)
     reached, go, pid = _pause_after(clinical, "_audit", monkeypatch)
     _first, error = _race(identity_database, assign, deactivate, reached, go, pid)
     assert getattr(error, "code", None) == "LIFECYCLE_IMPACT_CHANGED", error
@@ -404,6 +406,7 @@ def test_the_practitioner_created_first_makes_the_waiting_deactivation_a_conflic
     g, _clinical, _encounter, nurse, _assign = _nurse_context(identity_database)
     clock = FrozenClock(NOW)
     organization = OrganizationService(clock, AuditWriter(clock, audit_ip_hmac_key=AUDIT_HMAC_KEY), SchedulingLockManager())
+    counts = g.counts("staff", nurse.public_id)      # a Nurse: C08 Q08
 
     def provision():
         with identity_database() as db:
@@ -413,7 +416,7 @@ def test_the_practitioner_created_first_makes_the_waiting_deactivation_a_conflic
     def deactivate():
         with identity_database() as db:
             return g.service.transition(db, g.manager, resource_type="staff", public_id=nurse.public_id, action="inactivate",
-                                        expected_version=nurse.version + int(stale), reason_code="QA", request_id=None)
+                                        expected_version=nurse.version + int(stale), reason_code="LEFT_ORGANIZATION", request_id=None, expected_counts=counts)
     reached, go, pid = _pause_after(organization, "_audit", monkeypatch)
     _first, error = _race(identity_database, provision, deactivate, reached, go, pid)
     assert getattr(error, "code", None) == ("PRECONDITION_FAILED" if stale else "LIFECYCLE_IMPACT_CHANGED"), error
@@ -426,11 +429,12 @@ def test_a_staff_member_deactivated_first_does_not_become_a_practitioner(identit
     g, _clinical, _encounter, nurse, _assign = _nurse_context(identity_database)
     clock = FrozenClock(NOW)
     organization = OrganizationService(clock, AuditWriter(clock, audit_ip_hmac_key=AUDIT_HMAC_KEY), SchedulingLockManager())
+    counts = g.counts("staff", nurse.public_id)      # a Nurse: C08 Q08
 
     def deactivate():
         with identity_database() as db:
             return g.service.transition(db, g.manager, resource_type="staff", public_id=nurse.public_id, action="inactivate",
-                                        expected_version=nurse.version, reason_code="QA", request_id=None)
+                                        expected_version=nurse.version, reason_code="LEFT_ORGANIZATION", request_id=None, expected_counts=counts)
 
     def provision():
         with identity_database() as db:

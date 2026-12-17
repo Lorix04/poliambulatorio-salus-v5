@@ -24,6 +24,7 @@ from app.v2.clinical.models import (
     Observation,
     Problem,
 )
+from app.v2.governance.membership import hold_role_assignment
 from app.v2.identity.audit import AuditWriter
 from app.v2.identity.errors import ForbiddenError, InvalidStateError, PreconditionFailedError, ReasonNotAllowedError, ResourceNotFoundError
 from app.v2.identity.models import Role, UserRole
@@ -39,7 +40,7 @@ from app.v2.organization.models import (
 )
 from app.v2.shared.clock import Clock
 from app.v2.shared.idempotency import IdempotencyGuard, IdempotencyRequest
-from app.v2.shared.lock_wait import bounded_lock_waits, same_key_in_progress
+from app.v2.shared.lock_wait import bounded_lock_waits
 
 
 
@@ -619,9 +620,7 @@ class ClinicalRecordService:
         if task_scope not in {"VITAL_SIGNS", "CLINICAL_RECORD"}:
             raise InvalidStateError()
         with bounded_lock_waits(db), db.begin():
-            db.connection()                          # begins here: a wait of the authorization guard is not a wait on the key
-            with same_key_in_progress():
-                stored = self.idempotency.claim(db, principal, idempotency, resource_type="EncounterParticipant")
+            stored = self.idempotency.claim(db, principal, idempotency, resource_type="EncounterParticipant")
             if stored is not None:
                 return self._replayed(db, principal, EncounterParticipant, stored, encounter_public_id)
             encounter = self.encounters._locked_visible(db, principal, encounter_public_id)
@@ -646,7 +645,7 @@ class ClinicalRecordService:
                 StaffMember.public_id == staff_public_id,
                 StaffMember.id == select(Practitioner.staff_member_id).where(Practitioner.id == encounter.responsible_practitioner_id).scalar_subquery(),
             )).order_by(StaffMember.id).with_for_update(read=True)).all()
-            db.execute(select(UserRole.id).where(UserRole.user_id == nurse.user_id, UserRole.is_current.is_(True)).with_for_update(read=True)).all()
+            hold_role_assignment(db, nurse.user_id)
             if db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.id == encounter.id).with_only_columns(Encounter.id)) is None:
                 raise ResourceNotFoundError()
             staff = db.scalar(eligible().execution_options(populate_existing=True))

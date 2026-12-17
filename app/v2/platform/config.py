@@ -118,6 +118,18 @@ class Settings(RuntimeDatabaseSettings):
     # C02 / ADR-042 D1: optional explicit WebAuthn RP ID; when unset it is derived from TRUSTED_ORIGINS.
     webauthn_rp_id: str | None = Field(default=None, validation_alias="WEBAUTHN_RP_ID")
 
+    # C08 OT-01 (ADR-049): optional limits on the operation tokens of one user. Unset = no limit: the thresholds are a product
+    # decision (C08-Q1), never a default chosen by the code.
+    operation_tokens_max_open: int | None = Field(default=None, ge=1, validation_alias="OPERATION_TOKENS_MAX_OPEN")
+    operation_tokens_max_per_hour: int | None = Field(default=None, ge=1, validation_alias="OPERATION_TOKENS_MAX_PER_HOUR")
+
+    @field_validator("operation_tokens_max_open", "operation_tokens_max_per_hour", mode="before")
+    @classmethod
+    def normalize_empty_limit(cls, value: object) -> object:
+        """Compose emits an empty optional variable; treat it as absent."""
+
+        return None if value == "" else value
+
     @field_validator("mfa_encryption_key", mode="before")
     @classmethod
     def validate_mfa_key(cls, value: object) -> SecretStr | None:

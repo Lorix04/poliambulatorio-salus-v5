@@ -812,15 +812,15 @@ class IdentityService:
     ) -> None:
         validate_password(new_password)
         with db.begin():
-            invitation = db.scalar(
-                select(Invitation)
-                .where(Invitation.token_hash == digest_secret(raw_token))
-                .with_for_update()
-            )
+            # C08 RV2-4: the account before its invitation, like the administrative commands that withdraw both (no deadlock).
+            found = db.execute(select(Invitation.id, Invitation.user_id).where(Invitation.token_hash == digest_secret(raw_token))).one_or_none()
+            if found is None:
+                raise InvalidTokenError()
+            user = db.get(User, found.user_id, with_for_update=True)
+            invitation = db.get(Invitation, found.id, with_for_update=True, populate_existing=True)
             now = self.clock.now()
             if invitation is None or invitation.status != "ISSUED" or invitation.expires_at <= now:
                 raise InvalidTokenError()
-            user = db.get(User, invitation.user_id, with_for_update=True)
             if user is None or user.status != "INVITED" or user.password_hash is not None:
                 raise InvalidStateError()
             if len(self._roles(db, user.id, now)) != 1:
@@ -907,8 +907,9 @@ class IdentityService:
             if self._recovery_over_budget(db, lookup=normalized.lookup_key, client_host=client_host,
                                           request_id=request_id):
                 return False
+            # C08 RV2-3: locked, so a suspension in progress is seen and its revocation of the open tokens misses none.
             user = db.scalar(
-                select(User).where(User.normalized_email == normalized.lookup_key)
+                select(User).where(User.normalized_email == normalized.lookup_key).with_for_update()
             )
             # ADR-042 D7 (F5): only an ACTIVE account can recover its password; an administrator decides the others.
             if user is not None and user.status == "ACTIVE":

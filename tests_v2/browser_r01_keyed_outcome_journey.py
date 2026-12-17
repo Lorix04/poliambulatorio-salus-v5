@@ -67,6 +67,9 @@ def journey(test):
     def open_other():
         doctor.evaluate("""path=>{const a=document.createElement('a');a.href=path;a.setAttribute('data-route','');a.textContent='altro';
           document.querySelector('#main-content').append(a);a.click()}""", "/app/doctor/encounters/" + other["public_id"])
+        # C08 BL-19: a write not concluded asks first; the person chooses to leave, and everything below is proved as before.
+        question = doctor.locator("dialog.state-dialog--unsaved"); expect(question).to_contain_text("Registrazione in corso")
+        button(question, "Lascia pagina").click()
         expect(main.locator("h1").first).to_be_visible(); expect(main).to_contain_text(other["patient"]["display_name"])
 
     def clean(when, message):

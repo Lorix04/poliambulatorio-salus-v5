@@ -42,6 +42,45 @@ PATIENT_VISIBLE_ACCESS_EVENTS = frozenset(
 )
 
 
+def publication_key(organization_id: int) -> int:
+    payload = f"privacy.notice.publish\x1f{organization_id}".encode()
+    unsigned = int.from_bytes(sha256(payload).digest()[:8], "big")
+    return unsigned - (1 << 64) if unsigned >= (1 << 63) else unsigned
+
+
+def lock_publication(db, organization_id: int) -> None:
+    """C07 DEC-C07-16: every publication of an organization serializes on one transaction advisory lock, so the
+    notice in force is compared under the lock, also for the first publication (no PUBLISHED row to lock yet)."""
+    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": publication_key(organization_id)})
+
+
+def put_in_force(db, row: PrivacyNoticeVersion, *, now, expected_current: UUID | None) -> None:
+    """The only way a DRAFT becomes the notice in force, inside the transaction of the caller: the API and, since C08 (N9), the
+    demo generator and the V1 importer. The notice in force must be the one the caller expects (None = none published):
+    otherwise nothing changes. Authorization, version check and audit belong to the caller."""
+    lock_publication(db, row.organization_id)
+    existing = list(db.scalars(
+        select(PrivacyNoticeVersion)
+        .where(PrivacyNoticeVersion.organization_id == row.organization_id, PrivacyNoticeVersion.status == "PUBLISHED")
+        .with_for_update()
+    ))
+    # DEC-C07-16: the operator confirmed against a specific notice in force. If it changed since, re-read and confirm again.
+    # No last-writer-wins.
+    if {item.public_id for item in existing} != ({expected_current} if expected_current is not None else set()):
+        raise PrivacyNoticeCurrentChangedError()
+    for previous in existing:
+        previous.status = "RETIRED"
+        previous.retired_at = now
+        previous.version += 1
+    # RV-C07-07 F1: the unique index on PUBLISHED is not deferrable and one flush orders UPDATEs by primary key,
+    # so an older draft (lower id) would be written PUBLISHED before the notice in force is RETIRED.
+    db.flush()
+    row.status = "PUBLISHED"
+    row.published_at = now
+    row.version += 1
+    db.flush()
+
+
 class PrivacyService:
     def __init__(self, clock, audit):
         self.clock = clock
@@ -84,14 +123,6 @@ class PrivacyService:
             self._audit(db, principal, "PRIVACY_NOTICE_CREATED", "PrivacyNoticeVersion", row.public_id, request_id)
         return row
 
-    @staticmethod
-    def _lock_publication(db, organization_id) -> None:
-        """C07 DEC-C07-16: every publication of an organization serializes on one transaction advisory lock, so the
-        notice in force is compared under the lock, also for the first publication (no PUBLISHED row to lock yet)."""
-        payload = f"privacy.notice.publish\x1f{organization_id}".encode()
-        unsigned = int.from_bytes(sha256(payload).digest()[:8], "big")
-        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": unsigned - (1 << 64) if unsigned >= (1 << 63) else unsigned})
-
     def publish_notice(self, db, principal, *, public_id, if_match, expected_current_public_id: UUID | None, request_id=None):
         if not principal.has("privacy.notice.manage") or principal.organization_id is None:
             raise ForbiddenError()
@@ -102,15 +133,7 @@ class PrivacyService:
             raise SiteScopeDenied()
         try:
             with db.begin():
-                self._lock_publication(db, principal.organization_id)
-                existing = list(db.scalars(
-                    select(PrivacyNoticeVersion)
-                    .where(
-                        PrivacyNoticeVersion.organization_id == principal.organization_id,
-                        PrivacyNoticeVersion.status == "PUBLISHED",
-                    )
-                    .with_for_update()
-                ))
+                lock_publication(db, principal.organization_id)
                 row = db.scalar(
                     select(PrivacyNoticeVersion).where(
                         PrivacyNoticeVersion.public_id == public_id,
@@ -124,23 +147,7 @@ class PrivacyService:
                     raise PreconditionFailedError()
                 if row.status != "DRAFT":
                     raise InvalidStateError()
-                # DEC-C07-16: the operator confirmed against a specific notice in force (None = none published). If the
-                # notice in force changed since, nothing is changed: re-read and confirm again. No last-writer-wins.
-                in_force = {item.public_id for item in existing}
-                if in_force != ({expected_current_public_id} if expected_current_public_id is not None else set()):
-                    raise PrivacyNoticeCurrentChangedError()
-                now = self.clock.now()
-                for previous in existing:
-                    previous.status = "RETIRED"
-                    previous.retired_at = now
-                    previous.version += 1
-                # RV-C07-07 F1: the unique index on PUBLISHED is not deferrable and one flush orders UPDATEs by primary key,
-                # so an older draft (lower id) would be written PUBLISHED before the notice in force is RETIRED.
-                db.flush()
-                row.status = "PUBLISHED"
-                row.published_at = now
-                row.version += 1
-                db.flush()
+                put_in_force(db, row, now=self.clock.now(), expected_current=expected_current_public_id)
                 self._audit(db, principal, "PRIVACY_NOTICE_PUBLISHED", "PrivacyNoticeVersion", row.public_id, request_id)
         except IntegrityError as error:
             # Backstop: the partial unique index refused a second PUBLISHED notice. Mapped here, for this constraint only;

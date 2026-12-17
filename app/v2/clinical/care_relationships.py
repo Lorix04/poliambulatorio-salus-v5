@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session as DbSession
 from app.v2.appointments.models import Appointment
 from app.v2.authorization.service import Principal
 from app.v2.clinical.models import CareRelationship, Encounter
+from app.v2.governance.membership import Moment, linked_to_site
 from app.v2.identity.audit import AuditWriter
 from app.v2.identity.errors import (
     ForbiddenError,
@@ -78,8 +79,9 @@ def relationship_scope(organization_id, location_id=None):
 
 
 class CareRelationshipService:
-    def __init__(self, clock: Clock, audit: AuditWriter) -> None:
+    def __init__(self, clock: Clock, audit: AuditWriter, organization_timezone: str = "Europe/Rome") -> None:
         self.clock = clock
+        self.organization_timezone = organization_timezone
         self.audit = audit
         self.locks = SchedulingLockManager()  # stateless: transaction advisory locks of PostgreSQL
 
@@ -261,6 +263,8 @@ class CareRelationshipService:
         # DEC-C07-03: the recipient is an ACTIVE practitioner whose StaffMember is ACTIVE and who holds a current DOCTOR
         # assignment coherent with the site (checked above). No non-clinical recipient can receive the grant.
         if practitioner.status != "ACTIVE" or staff.status != "ACTIVE" or target_assignment is None:
+            if not linked_to_site(db, principal, practitioner.id, Moment.at(now, self.organization_timezone)):
+                raise ResourceNotFoundError()                  # R01-BL-04: for a site manager, the same answer as an unknown one
             raise InvalidStateError()
         return patient, practitioner, site_id, target_assignment
 

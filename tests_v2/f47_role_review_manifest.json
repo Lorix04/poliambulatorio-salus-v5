@@ -329,6 +329,7 @@
       "login_path": "/administration/login",
       "landing_path": "/administration/users",
       "allowed_route_patterns": [
+        "/administration/overview",
         "/administration/users",
         "/administration/users/new",
         "/administration/users/:id",
@@ -344,7 +345,7 @@
         {
           "id": "SYSADMIN-01",
           "title": "Login, landing e Administration workspace",
-          "procedure": "Accedi da /administration/login con account sintetico SYSADMIN. Verifica Utenti, Ruoli, Sessioni e Sicurezza.",
+          "procedure": "Accedi da /administration/login con account sintetico SYSADMIN. Verifica Panoramica, Utenti, Ruoli, Sessioni e Sicurezza.",
           "expected": "Solo superfici Identity/security; nessuna navigazione clinica o Health Manager.",
           "evidence": ["sysadmin/01-landing-desktop.png", "sysadmin/01-landing-mobile.png"]
         },

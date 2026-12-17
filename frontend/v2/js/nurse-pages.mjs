@@ -2,7 +2,7 @@ import { formatClinicalDecimal } from "./clinical-values.mjs";
 // F42 — Nurse. Clinical actions use only encounter-scoped, authorized API projections.
 // No client-side activity-completion state is invented: completion refers to the encounter.
 import { icon } from "./icons.mjs";
-import { alertBox, backLink, emptyState, formatDate, h, loadingState, mountDialog, serviceError, setBusy, statusBadge, summaryList, validationSummary } from "./components.mjs";
+import { alertBox, backLink, confirmationDialog, emptyState, formatDate, h, loadingState, mountDialog, serviceError, setBusy, statusBadge, summaryList, validationSummary } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
 import { createServerOperation, serverOperationNotice } from "./doctor-logic.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
@@ -109,7 +109,7 @@ function nextActivity(row, onOpen, homonyms = new Set()) {
   return panel;
 }
 
-const readonlyNotice = () => h("aside", { className: "nurse-scope-notice" }, icon("info"), h("div", {},
+const readonlyNotice = () => h("div", { className: "nurse-scope-notice", role: "note" }, icon("info"), h("div", {},
   h("strong", { text: "Solo le tue attività assegnate" }),
   h("p", { text: "Qui vedi esclusivamente gli accessi autorizzati per il tuo ruolo. I dati non pertinenti non sono disponibili." })));
 
@@ -119,12 +119,31 @@ function completedExplanation() {
   return h("p", { className: "nurse-caption", text: "Gli elementi in questa sezione sono accessi clinici completati, non conferme di completamento delle singole attività." });
 }
 
-export function nurseTodayPage({ api, session = null, mode = "today" }) {
-  const node = root("nurse-today-page");
+export function nurseTodayPage({ api, session = null, mode = "today", setLeaveGuard, holdLeave, confirmLeave = (action) => action() }) {
+  const node = root("nurse-today-page"); protectTypedValues(setLeaveGuard, node);
   const body = h("div", { className: "nurse-dashboard-body" }, loadingState("Caricamento attività assegnate…")); node.append(body);
-  const load = async (preferredId = null) => {
+  // R01-BL-20: the activity on screen belongs to the page, not to one reading of the lists: refreshing the lists never
+  // rebuilds it, and the late answer about an activity no longer on screen does not bring that activity back.
+  const summaryHost = h("div", { className: "nurse-dashboard-summary" });
+  const selection = h("section", { className: "nurse-selection", id: "nurse-activity-detail", "aria-label": "Dettaglio attività selezionata" });
+  let homonyms = new Set();
+  let generation = 0;
+  let reading = 0;
+  let opening = null;   // the reading that will open an activity
+  const load = async (preferredId = null, { listsOnly = false } = {}) => {
+    // RV8-5: refreshing the lists waits for an activity being opened, it never cancels it.
+    while (listsOnly && opening) await opening;
+    const current = read(preferredId, listsOnly);
+    if (preferredId) opening = current;
+    try { await current; } finally { if (opening === current) opening = null; }
+  };
+  const read = async (preferredId, listsOnly) => {
+    const run = ++reading, opened = generation;
+    // RV5-1: another activity chosen while these lists were being read stays on screen; only the lists change.
+    const chosenMeanwhile = () => generation !== opened;
     try {
       const fetched = await collectAllPages((page, size) => api.listEncounters(page, size));
+      if (run !== reading) return;
       const all = homonymRows(fetched.items);
       const today = dayKey(new Date());
       const matches = mode === "today" ? all.filter((row) => dayKey(row.appointment.starts_at) === today || (row.status === "COMPLETED" && dayKey(row.completed_at) === today)) : all;
@@ -133,9 +152,7 @@ export function nurseTodayPage({ api, session = null, mode = "today" }) {
       const done = sorted.filter((row) => row.status === "COMPLETED" && (mode !== "today" || dayKey(row.completed_at) === today));
       const label = mode === "today" ? "Attività di oggi" : mode === "accesses" ? "Accessi assegnati" : "Attività assegnate";
       const intro = mode === "today" ? dateLabel(new Date(), { dateStyle: "full" }) : mode === "accesses" ? "Accessi clinici autorizzati, anche dei giorni precedenti." : "Attività da svolgere negli accessi autorizzati.";
-      const selection = h("section", { className: "nurse-selection", id: "nurse-activity-detail", "aria-label": "Dettaglio attività selezionata" });
-      const homonyms = homonymPatients(all);
-      let generation = 0;
+      homonyms = homonymPatients(all);
       const open = async (row, scroll = true, retainOnError = false) => {
         const ticket = ++generation;
         if (!retainOnError) selection.replaceChildren(loadingState("Caricamento attività…"));
@@ -148,7 +165,9 @@ export function nurseTodayPage({ api, session = null, mode = "today" }) {
           if (ticket !== generation || !selection.isConnected) return;
           checkSamePatient(encounter, dossier);
           const detail = nurseActivityDetail({ api, session, encounter, dossier, etag: response.headers?.get("ETag"),
-            homonym: homonyms.has(encounter.patient.public_id), onStarted: () => load(row.public_id), onRefresh: () => open(row, false, true) });
+            homonym: homonyms.has(encounter.patient.public_id), holdLeave,
+            // the detail still on screen is opened again, now editable; otherwise only the lists say what happened to it
+            onStarted: () => (detail.isConnected ? load(row.public_id) : load(null, { listsOnly: true })), onRefresh: () => open(row, false, true) });
           selection.replaceChildren(detail);
           if (scroll || retainOnError) {
             detail.focus({ preventScroll: true });
@@ -166,18 +185,24 @@ export function nurseTodayPage({ api, session = null, mode = "today" }) {
           }
         }
       };
-      const worklist = card(mode === "activities" ? "Attività da svolgere" : "Attività da svolgere", "nurse-pending", pending.length ? nurseTable(pending, { onOpen: open, homonyms }) : emptyState("Nessuna attività da svolgere", "Non risultano attività da svolgere negli accessi assegnati."));
+      const choose = (row) => confirmLeave(() => open(row));
+      const worklist = card(mode === "activities" ? "Attività da svolgere" : "Attività da svolgere", "nurse-pending", pending.length ? nurseTable(pending, { onOpen: choose, homonyms }) : emptyState("Nessuna attività da svolgere", "Non risultano attività da svolgere negli accessi assegnati."));
       const completed = card(mode === "today" ? "Completate oggi" : "Accessi completati", "nurse-completed", done.length ? nurseTable(done, { actions: false, completed: true, homonyms }) : emptyState("Nessun accesso completato", "Non risultano accessi completati nella selezione."), completedExplanation());
       const summary = h("div", { className: "nurse-summary-layout" },
         h("div", { className: "nurse-worklists" }, worklist, mode === "activities" ? null : completed),
-        h("aside", { className: "nurse-sidebar" }, nextActivity(pending[0], open, homonyms), readonlyNotice()));
-      body.replaceChildren(heading(label, intro), summary, selection);
+        h("aside", { className: "nurse-sidebar" }, nextActivity(pending[0], choose, homonyms), readonlyNotice()));
+      summaryHost.replaceChildren(heading(label, intro), summary);
+      if (listsOnly || chosenMeanwhile()) return;
+      body.replaceChildren(summaryHost, selection);
       // C06.1 PD-07 (FE-64): no activity is opened until the Nurse chooses one, so no patient's dossier is read (and no
       // DOSSIER_READ is audited) without a selection. Only the activity just started by the Nurse is opened again.
       const chosen = preferredId && pending.find((item) => item.public_id === preferredId);
       if (chosen) open(chosen, true);   // review FE-12: the Nurse just started it, focus moves to it
       else selection.replaceChildren(h("div", { className: "nurse-empty-detail", text: "Seleziona un’attività per visualizzare i dati clinici autorizzati." }));
-    } catch (error) { body.replaceChildren(serviceError(error, load)); }
+    } catch (error) {
+      if (run !== reading || listsOnly || chosenMeanwhile()) return;   // the lists stay as they were: the activity on screen is never replaced
+      body.replaceChildren(serviceError(error, () => load()));
+    }
   };
   load(); return node;
 }
@@ -300,10 +325,14 @@ export function batchFactTexts(pending, outcome) {
 // only the enabled fields that can become a reading count (a unit or a code alone is not a reading). The future safe
 // reactivation is in the C10/C11 backlog.
 const READING_FIELDS = ["systolic", "diastolic", "heart", "saturation", "extra_value", "notes"];
-export function hasUnsentNurseValues(root = globalThis.document) {
-  return [...(root?.querySelectorAll?.(".nurse-vitals-form") || [])].some((form) => form.isConnected
-    && READING_FIELDS.some((name) => { const field = form.elements[name]; return Boolean(field && !field.disabled && field.value.trim() !== ""); }));
-}
+const someReading = (root, matches) => [...(root?.querySelectorAll?.(".nurse-vitals-form") || [])].some((form) => form.isConnected
+  && READING_FIELDS.some((name) => { const field = form.elements[name]; return Boolean(field && !field.disabled && (field.value.trim() !== "" || field.validity?.badInput) && matches(field)); }));
+export function hasUnsentNurseValues(root = globalThis.document) { return someReading(root, () => true); }
+// C08.1 (C08-Q11): what leaving by choice would lose, for the question of the router: the same fields, except the values of the
+// batch being sent (control -> submitted value), which the question about a sending in progress already covers. Like above,
+// the answer is only whether there is something: nothing is copied, kept or offered back.
+const sending = new WeakMap();
+const protectTypedValues = (setLeaveGuard, node) => setLeaveGuard?.(() => someReading(node, (field) => sending.get(field) !== field.value));
 
 function checkSamePatient(encounter, dossier) {
   // C06.1 PD-12: the clinical data shown must belong to the patient of the selected access.
@@ -317,7 +346,7 @@ export function mergeConfirmedObservation(observations, confirmed) {
     .sort((a, b) => Date.parse(b.effective_at) - Date.parse(a.effective_at));
 }
 
-function clinicalObservationEditor(api, encounter, onSaved, onRefresh, { session = null, homonym = false, getObservations = () => [] } = {}) {
+function clinicalObservationEditor(api, encounter, onSaved, onRefresh, { session = null, homonym = false, getObservations = () => [], holdLeave = () => () => {} } = {}) {
   const outer = h("section", { className: "nurse-card nurse-vitals" }, h("h3", { text: "Parametri vitali" }));
   const catalogMessage = h("p", { className: "nurse-field-note", role: "status", text: "Verifica codici clinici disponibili…" });
   const systolic = vitalInput("Sistolica", "systolic", "mmHg", { max: 350, disabled: true });
@@ -432,6 +461,8 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh, { session
     : OPERATION_REFUSALS.has(error?.code) ? "Il tentativo di registrazione non è più valido. Rileggi le rilevazioni e riprova: i valori non salvati restano nel modulo."
     : Number(error?.status) === 404 ? "L’accesso non è più disponibile per la tua assegnazione. I valori non salvati restano nel modulo: verifica l’assegnazione con il medico responsabile."
     : Number(error?.status) === 403 ? "Registrazione non consentita con le autorizzazioni attuali. I valori non salvati restano nel modulo."
+    // R01-BL-22: a given up wait is not a problem of the value.
+    : error?.code === "LOCK_WAIT_TIMEOUT" ? "Un’altra operazione stava usando gli stessi dati: il valore non è stato registrato. Attendi qualche secondo e riprova: i valori non salvati restano nel modulo."
     : "Il server ha rifiutato il valore. Controlla i campi prima di riprovare.";
   // R03 CS-N3/N4: a notice issued after some readings were saved never says that nothing was sent, and a pressure recorded
   // in one half only is stated as such (fact only, no clinical judgement).
@@ -443,6 +474,9 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh, { session
   const persist = async (pending, firstOptions = {}) => {
     setBusy(save, true, "Salvataggio…");
     reset.disabled = true;
+    // R01-BL-19: leaving while the readings are being sent asks first, and says what happens to the others (RV5-8)
+    const done = holdLeave(pending.length > 1 ? "I valori non ancora inviati andranno persi." : "");
+    for (const item of pending) sending.set(item.control, item.submittedValue);
     const outcome = new Map();
     const savedHere = new Set();      // operation ids of readings this batch saved (safe to acknowledge if an ack was lost)
     let stop = null;
@@ -450,6 +484,8 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh, { session
       for (const [index, item] of pending.entries()) {
         let ready = await ops.prepare(index === 0 ? firstOptions : {});
         if (ready.kind === "completed-before" && ready.rows.length && ready.rows.every((row) => savedHere.has(row.operation_id))) ready = await ops.prepare({ newValue: ready.rows });
+        // Whoever leaves a group was told that the readings not yet sent are lost (RV5-8, RV8-2, RV9-1): none is sent from behind.
+        if (pending.length > 1 && !form.isConnected) { ops.release(ready.key); return; }
         if (ready.kind !== "ready") { stop = { kind: "blocked", ready }; break; }
         try {
           let payload;
@@ -506,7 +542,8 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh, { session
         uncertain = true;
         const retryNotice = h("div", { role: "status" });
         const refresh = h("button", { className: "nurse-button nurse-button--outline", type: "button", text: "Rileggi le rilevazioni" });
-        refresh.onclick = async () => {
+        const unconfirmed = pending.find((item) => outcome.get(item) === "uncertain");
+        const reread = async () => {
           if (refresh.disabled) return;
           setBusy(refresh, true, "Rilettura…");
           retryNotice.textContent = "";
@@ -518,11 +555,17 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh, { session
           }
           finally { setBusy(refresh, false); }
         };
+        // C08.1 (C08-Q11): the re-read is the way to know of the unconfirmed value; any other one it would clear is asked about.
+        refresh.onclick = () => someReading(outer, (field) => field !== unconfirmed?.control || field.value !== unconfirmed.submittedValue)
+          ? confirmationDialog({ title: "Azzerare i valori non salvati?", message: "La rilettura azzera il modulo: i valori non ancora inviati andranno persi.", confirmLabel: "Rileggi e azzera", onConfirm: () => { reread(); } })
+          : reread();
         const warning = notify(form, "Esito non confermato per una rilevazione: potrebbe essere stata salvata. Rileggi le rilevazioni prima di inviare nuovi valori. La rilettura azzera i campi del modulo.", "danger", ...facts, list);
         warning.append(refresh, retryNotice);
         describedAction(warning, refresh);
       }
     } finally {
+      for (const item of pending) sending.delete(item.control);
+      done();
       reset.disabled = false;
       setBusy(save, false);
       if (uncertain) save.disabled = true;
@@ -598,7 +641,7 @@ function nurseAllergyPanel(dossier) {
 }
 
 /** homonym: true (flagged), false (checked, none in the Nurse's list) or null (the check could not run). */
-export function nurseActivityDetail({ api, session = null, encounter, dossier, etag, homonym = false, onStarted, onRefresh }) {
+export function nurseActivityDetail({ api, session = null, encounter, dossier, etag, homonym = false, holdLeave = () => () => {}, onStarted, onRefresh }) {
   const section = h("section", { className: "nurse-detail", tabindex: "-1" },
     h("div", { className: "nurse-detail__top" },
       h("a", { href: "/app/nurse/today", "data-route": true, className: "nurse-back" }, icon("arrow-left"), h("span", { text: "Torna a oggi" })), nurseStatus(encounter)),
@@ -647,16 +690,27 @@ export function nurseActivityDetail({ api, session = null, encounter, dossier, e
       observations = mergeConfirmedObservation(observations, confirmed);
       renderRecent();
       editor.refreshPressure?.();
-    }, onRefresh, { session, homonym, getObservations: () => observations });
+    }, onRefresh, { session, homonym, getObservations: () => observations, holdLeave });
     clinical.append(editor);
   } else if (encounter.status === "PLANNED") {
     const starter = h("section", { className: "nurse-card" }, h("h3", { text: "Accesso non ancora avviato" }), h("p", { className: "nurse-muted", text: "Avvia l’accesso assegnato prima di registrare i parametri. L’operazione è verificata dal server." }));
     const action = h("button", { className: "nurse-button", type: "button", text: "Avvia accesso" });
     action.addEventListener("click", async () => {
+      let unknown = false;
       setBusy(action, true, "Avvio…");
-      try { await api.startEncounter(encounter.public_id, etag); await onStarted?.(); }
-      catch { notify(starter, "Accesso non avviato. Verifica l’autorizzazione, ricarica e riprova.", "danger"); }
-      finally { if (action.isConnected) setBusy(action, false); }
+      const done = holdLeave();
+      try { await api.startEncounter(encounter.public_id, etag); done(); await onStarted?.(); }
+      catch (error) {
+        done();
+        // No answer, or an error after the commit: the access may have been started.
+        unknown = writeOutcome(error) === "uncertain";
+        if (unknown) notify(starter, "Esito dell’avvio non confermato: l’accesso potrebbe essere stato avviato. Ricarica la pagina e verifica lo stato prima di ripetere.", "warning");
+        else if (error?.code !== "LOCK_WAIT_TIMEOUT" && [409, 412].includes(Number(error?.status))) notify(starter, "Lo stato dell’accesso è cambiato: potrebbe essere già stato avviato. Questa richiesta non ha modificato nulla. Ricarica la pagina e verifica.", "warning");
+        else notify(starter, error?.code === "LOCK_WAIT_TIMEOUT" ? "Accesso non avviato: un’altra operazione stava usando gli stessi dati. Attendi qualche secondo e riprova."
+          : "Accesso non avviato. Verifica l’autorizzazione, ricarica e riprova.", "danger");
+        if (!section.isConnected) await onStarted?.();   // another activity is on screen: only the lists are read again
+      }
+      finally { if (action.isConnected) { setBusy(action, false); action.disabled = unknown; } }   // RV5-7: an unknown start is not repeated from here
     });
     starter.append(action); clinical.append(starter);
   } else clinical.append(h("section", { className: "nurse-card" }, h("h3", { text: "Accesso concluso" }), h("p", { className: "nurse-muted", text: "La registrazione di nuove rilevazioni non è disponibile su un accesso completato." })));
@@ -739,8 +793,8 @@ function nurseReportDocuments({ api, encounter }) {
   return panel;
 }
 
-export function nurseEncounterPage({ api, session = null, id }) {
-  const node = root("nurse-encounter-page");
+export function nurseEncounterPage({ api, session = null, id, setLeaveGuard, holdLeave }) {
+  const node = root("nurse-encounter-page"); protectTypedValues(setLeaveGuard, node);
   const body = h("div", {}, loadingState("Caricamento attività infermieristica…")); node.append(body);
   const load = async (retainOnError = false, focusDetail = false) => {
     try {
@@ -751,7 +805,7 @@ export function nurseEncounterPage({ api, session = null, id }) {
       const [dossier, homonym] = await Promise.all([api.getDossier(encounter.patient.public_id),
         collectAllPages((page, size) => api.listEncounters(page, size)).then((list) => homonymPatients(homonymRows(list.items)).has(encounter.patient.public_id), () => null)]);
       checkSamePatient(encounter, dossier);
-      const detail = nurseActivityDetail({ api, session, encounter, dossier, etag: result.headers?.get("ETag"), homonym,
+      const detail = nurseActivityDetail({ api, session, encounter, dossier, etag: result.headers?.get("ETag"), homonym, holdLeave,
         onStarted: () => load(false, true), onRefresh: () => load(true) });
       // C06-A11Y-01: the route's page h1 (the router announces the route on it). Screen-reader only: the detail is shared
       // with the inline panel of «Oggi»/«Attività», whose page already has its h1, so its visible h2 title stays as it is.

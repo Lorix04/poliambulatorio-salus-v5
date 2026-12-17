@@ -42,10 +42,11 @@ const ROLE_NAV = Object.freeze({
     ["/app/manager/care-relationships", "arrow-left-right", "Relazioni assistenziali", "care_relationship.manage"],
   ],
   SYSADMIN: [
+    ["/administration/overview", "house", "Panoramica", "identity.user.read"],
     ["/administration/users", "users", "Utenti", "identity.user.read"],
     ["/administration/roles", "shield", "Ruoli", "identity.role.read"],
     ["/administration/sessions", "clock", "Sessioni", "identity.session.manage"],
-    ["/administration/security", "shield-check", "Sicurezza", "identity.user.manage"],
+    ["/administration/security", "shield-check", "Sicurezza", "audit.read.security"],
   ],
 });
 

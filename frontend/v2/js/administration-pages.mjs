@@ -2,6 +2,23 @@ import { alertBox, backLink, confirmationDialog, dataTable, emptyState, formatDa
 import { icon } from './icons.mjs';
 import { authErrorMessage, sessionNotice } from './auth-errors.mjs';
 import { rememberReturnPath } from './mfa-pages.mjs';
+import { blocksRetry, busyText, commandOutcome, rateLimitedText, sessionText } from './manager-logic.mjs';
+import { ACCOUNT_ROLES, reasonText } from './administration-security.mjs';
+
+/** C08: what is certain after a failed administrative command. Only a certain rollback may be repeated from the same dialog. */
+function commandError(error){
+ const outcome=commandOutcome(error);
+ if(outcome==='busy')return busyText();
+ if(outcome==='rate_limited')return rateLimitedText();
+ if(outcome==='session')return sessionText();
+ if(outcome==='confirmed')return 'Richiesta accettata dal server, ma la risposta non è leggibile. Non ripetere l’operazione: verifica lo stato dell’account.';
+ if(outcome==='conflict')return 'L’account è cambiato nel frattempo: nulla è stato modificato. Controlla i dati aggiornati prima di procedere.';
+ if(outcome==='validation')return 'Dati non accettati: nulla è stato modificato.';
+ if(outcome==='refused')return error.status===404?'Account non disponibile: nulla è stato modificato.':'Operazione non autorizzata per questo account: nulla è stato modificato.';
+ return 'Esito non confermato: la modifica potrebbe essere stata eseguita. Verifica lo stato dell’account prima di riprovare.';
+}
+const mayRetry=(error)=>!blocksRetry(commandOutcome(error))&&commandOutcome(error)!=='refused';
+const OWN_ACCOUNT='È il tuo account: stato, assegnazione e sessioni possono essere modificati solo da un altro amministratore.';
 
 const root = (name) => h('main', { className: `page-main administration-main administration-main--${name}`, id:'main-content', tabindex:'-1' });
 const link = (href,label,style='button button--secondary') => h('a',{href,'data-route':true,className:style,text:label});
@@ -27,14 +44,18 @@ export function administrationUsers({api, mode = "users"}) {
  node.append(sessions
    ? heading('Sessioni per account','Cerca un account e apri il dettaglio per consultare o revocare tutte le sue sessioni.')
    : heading('Utenti','Gestisci gli account, i ruoli assegnati e lo stato di accesso al sistema.',newAccount));
- if (!sessions) node.append(h('section',{className:'admin-info-banner'},h('span',{className:'admin-symbol'},icon('info')),h('div',{},h('h2',{text:'Area di amministrazione'}),h('p',{text:'Questa sezione è riservata alla gestione tecnica di account, ruoli e sessioni.'}),h('p',{text:'Non consente l’accesso a dati clinici o informazioni dei pazienti.'}))));
+ if (!sessions) node.append(h('section',{className:'admin-info-banner'},h('span',{className:'admin-symbol'},icon('info')),h('div',{},h('h2',{text:'Area di amministrazione'}),h('p',{text:'Questa sezione è riservata alla gestione tecnica di account, ruoli e sessioni.'}),h('p',{text:'Comprende anche gli account dei pazienti, con i dati tecnici dell’account: e-mail, organizzazione, stato, ruolo, data di creazione, ultimo accesso e sessioni. Il nome, gli altri dati anagrafici e i dati sanitari dei pazienti non sono mostrati.'}))));
  const form=h('form',{className:'admin-filters',noValidate:true},
   textFilter('admin-user-search','q','Cerca per nome o e-mail','Nome o e-mail'),
   selectFilter('admin-user-status','status','Stato',statusOptions),
-  selectFilter('admin-user-role','role_code','Ruolo',[]),
+  selectFilter('admin-user-role','role_code','Ruolo',ACCOUNT_ROLES.map(([value,label])=>({value,label}))),
   h('div',{className:'admin-filter-actions'},h('button',{type:'submit',className:'button',text:'Cerca'}),
    button('Azzera filtri',()=>{form.reset();page=1;load();},'admin-clear-filters')));
  const card=h('section',{className:'admin-card admin-users-card'},form);const body=h('div',{className:'admin-list-content'},loadingState());card.append(body);node.append(card);
+ // C08: the figures of the overview open this list already filtered; an unknown value in the address is ignored.
+ const asked=new URLSearchParams(location.search);
+ if(statusOptions.some(x=>x.value===asked.get('status')))form.querySelector('#admin-user-status').value=asked.get('status');
+ if(ACCOUNT_ROLES.some(([code])=>code===asked.get('role_code')))form.querySelector('#admin-user-role').value=asked.get('role_code');
  let page=1,roleRows=[],lastRequest=0;const formData=()=>Object.fromEntries([...new FormData(form)].filter(([,v])=>Boolean(v)));
  async function load(){const req=++lastRequest;body.replaceChildren(loadingState());try{const response=await api.listAdminUsers({...formData(),page,page_size:10});if(req!==lastRequest)return;const payload=response.payload;const rows=payload.items||[];body.replaceChildren(rows.length?table([
  {label:'Utente',render:row=>h('span',{className:'admin-user-identity'},avatar(row),h('span',{text:row.display_name||row.email}))},
@@ -51,7 +72,7 @@ export function administrationUsers({api, mode = "users"}) {
  const controls=nav.querySelectorAll('button');controls[0].disabled=page<=1;controls[1].disabled=!payload.links?.next;body.append(nav);
  }catch(error){if(req===lastRequest)body.replaceChildren(serviceError(error,load));}}
  const roleSelect=form.querySelector('#admin-user-role');
- Promise.resolve(api.listAdminRoles()).then(result=>{roleRows=result.payload?.items||[];roleSelect.replaceChildren(h('option',{value:'',text:'Tutti'}),...roleChoices(roleRows).map(v=>h('option',{value:v.value,text:v.label})));}).catch(()=>{roleSelect.closest('label').remove();});
+ Promise.resolve(api.listAdminRoles()).then(result=>{roleRows=result.payload?.items||[];const chosen=roleSelect.value;roleSelect.replaceChildren(h('option',{value:'',text:'Tutti'}),...roleChoices(roleRows).map(v=>h('option',{value:v.value,text:v.label})));roleSelect.value=chosen;}).catch(()=>{});
  form.onsubmit=e=>{e.preventDefault();page=1;load();};form.onchange=e=>{if(e.target.matches('select')){page=1;load();}};
  load();return node;
 }
@@ -89,13 +110,15 @@ function mfaResetControl(api,id,row,load,logout,resetNotice){
   dialog?.addEventListener('close',()=>again.focus(),{once:true});
  };
  const trigger=button('Reimposta secondo fattore',()=>{
+  let stale=false;   // after an uncertain outcome the account is read again when the dialog closes
   if(!attest.checked){attestError.hidden=false;attest.setAttribute('aria-invalid','true');attest.setAttribute('aria-describedby','admin-mfa-identity-error');attest.focus();return;}
   outcome.replaceChildren();
   dialog=confirmationDialog({
    title:'Reimpostare il secondo fattore?',danger:true,confirmLabel:'Reimposta',
    message:'Fattori, codici di recupero e sessioni dell’account saranno revocati; al prossimo accesso la persona dovrà configurare un nuovo secondo fattore.',
    contextRows:[...accountContext(row),['Motivo',reason.selectedOptions[0]?.textContent||''],['Identità','Verificata con un canale indipendente']],
-   errorMessage:(error)=>error.status===403?'Operazione non consentita per questo account.':'Reimpostazione non completata. Verifica lo stato dell’account e riprova.',
+   errorMessage:(error)=>error.status===403?'Operazione non consentita per questo account.':commandError(error),
+   retryAfter:(error)=>{const again=mayRetry(error);stale=stale||!again;return again;},
    onConfirm:async()=>{
     try{await api.resetAdminUserMfa(id,{reasonCode:reason.value,identityVerified:true});}
     catch(error){if(error?.code==='REAUTHENTICATION_REQUIRED'){showReauth(error);return;}throw error;}
@@ -104,32 +127,67 @@ function mfaResetControl(api,id,row,load,logout,resetNotice){
     await load();
    }
   });
+  dialog.addEventListener('close',()=>{if(stale)load({focus:true});},{once:true});
  },'button admin-warning-outline','key-round');
  return h('div',{className:'admin-mfa-reset'},h('h3',{text:'Secondo fattore'}),h('p',{text:'Recupero assistito: usalo quando la persona ha perso tutti i fattori e i codici di recupero. Procedi solo dopo aver verificato la sua identità con un canale indipendente da questo account.'}),
   h('label',{className:'field',for:'admin-mfa-reason'},h('span',{text:'Motivo'}),reason),
   h('div',{className:'admin-mfa-reset__attest'},h('label',{className:'checkbox',for:'admin-mfa-identity'},attest,h('span',{text:'Ho verificato l’identità della persona con un canale indipendente da questo account'})),attestError),
   trigger,outcome);
 }
-function statusControl(api,id,row,etag,load,session,logout,resetNotice){
- return h('section',{className:'admin-card admin-security'},h('div',{className:'admin-section-head'},h('span',{className:'admin-symbol'},icon('shield')),h('div',{},h('h2',{text:'Sicurezza account'}),h('p',{text:'Queste azioni influenzano l’accesso dell’utente al sistema.'}))),h('div',{className:'admin-security-actions'},h('p',{className:'admin-warning'},icon('triangle-alert'),h('span',{text:'La sospensione interrompe temporaneamente l’accesso. La disabilitazione rende l’account inutilizzabile. Le azioni disponibili dipendono dallo stato corrente.'})),...
- ({ACTIVE:[{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],SUSPENDED:[{status:'ACTIVE',label:'Riattiva account'},{status:'DISABLED',label:'Disabilita account'}],LOCKED:[{status:'ACTIVE',label:'Riattiva account'},{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],INVITED:[{status:'DISABLED',label:'Disabilita account'}],DISABLED:[]}[row.status]||[]).map(({status,label})=>button(label,()=>confirmationDialog({
-  title:`${label}?`,message:'Confermando l’operazione, le sessioni saranno revocate quando previsto dal sistema.',
-  contextRows:[...accountContext(row),['Nuovo stato',badge(status).textContent]],
-  danger:status!=='ACTIVE',onConfirm:async()=>{await api.changeAdminUserStatus(id,{status,reason_code:'ADMIN_REQUEST'},etag);await load();}
- }),`button ${status==='DISABLED'?'admin-danger-outline':'admin-warning-outline'}`)),
- row.public_id!==session?.principal?.public_id&&row.status!=='INVITED'&&row.status!=='DISABLED'?mfaResetControl(api,id,row,load,logout,resetNotice):null));
+// C08: the reason of a status change is recorded in the audit trail; these are the codes this page offers.
+const STATUS_REASONS=['ADMIN_REQUEST','SECURITY_CHECK','LEFT_ORGANIZATION','ADMINISTRATIVE_CORRECTION'];
+const STATUS_DONE={ACTIVE:'Account riattivato.',SUSPENDED:'Account sospeso: le sue sessioni sono state revocate.',DISABLED:'Account disabilitato: le sue sessioni e gli inviti aperti sono stati revocati.'};
+const STATUS_EFFECT={ACTIVE:'La persona potrà accedere di nuovo con la propria password e il secondo fattore.',SUSPENDED:'Le sessioni aperte vengono revocate e la persona non potrà accedere finché l’account non viene riattivato.',
+ DISABLED:'L’operazione non può essere annullata: l’account non potrà essere riattivato. Le sessioni e gli inviti aperti vengono revocati.'};
+/** A confirmed command: states its outcome on the re-read page; after a failure that forbids a retry the account is read again. */
+function commandDialog({notice,load,run,done,...options}){
+ let stale=false;
+ const dialog=confirmationDialog({...options,errorMessage:commandError,retryAfter:(error)=>{const again=mayRetry(error);stale=stale||!again;return again;},
+  onConfirm:async()=>{const result=await run();stale=false;const [text,tone='success']=[].concat(done(result));Object.assign(notice,{text,tone});
+   dialog.addEventListener('close',()=>document.getElementById('admin-account-notice')?.focus(),{once:true});await load();}});
+ dialog.addEventListener('close',()=>{if(stale)load({focus:true});},{once:true});
 }
-function sessionBlock(api,id,row,loadParent){
+function invitationPanel(api,row,load,notice){
+ if(row.status!=='INVITED')return null;
+ const state={ISSUED:'In attesa: la persona non ha ancora attivato l’account.',EXPIRED:'Scaduto: il collegamento non è più utilizzabile.',REVOKED:'Revocato.',USED:'Usato.'}[row.invitation?.status]||'Nessun invito registrato.';
+ const assignment=row.assignment;const repeatable=assignment?.organization_public_id&&assignment.role_code!=='SYSADMIN';
+ return h('section',{className:'admin-card admin-invitation','aria-labelledby':'admin-invitation-title'},h('h2',{id:'admin-invitation-title',text:'Invito'}),
+  summaryList([['Stato',state],...(row.invitation?[[row.invitation.status==='EXPIRED'?'Scaduto il':'Valido fino al',shortDate(row.invitation.expires_at)]]:[])]),
+  repeatable?button('Invia di nuovo l’invito',()=>commandDialog({notice,load,title:'Inviare un nuovo invito?',confirmLabel:'Invia invito',
+   message:'Il collegamento precedente smette di funzionare. Il nuovo invito vale 24 ore.',contextRows:accountContext(row),
+   run:()=>api.provisionStaffAccount({email:row.email,role_code:assignment.role_code,organization_public_id:assignment.organization_public_id,location_public_id:assignment.location_public_id||null}),
+   done:(result)=>result?.delivery_succeeded===false?['Nuovo invito creato, ma l’invio non è riuscito: riprova più tardi.','warning']:'Nuovo invito inviato. Il collegamento precedente non è più valido.'
+  }),'button button--secondary','mail'):h('p',{className:'muted',text:'L’invito di questo account non può essere ripetuto da questa pagina.'}));
+}
+function statusControl(api,id,row,etag,load,session,logout,resetNotice,notice){
+ const events=h('p',{className:'admin-security-events'},link(`/administration/security?account=${id}`,'Eventi di sicurezza dell’account','button button--secondary'));
+ const transitions={ACTIVE:[{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],SUSPENDED:[{status:'ACTIVE',label:'Riattiva account'},{status:'DISABLED',label:'Disabilita account'}],LOCKED:[{status:'ACTIVE',label:'Riattiva account'},{status:'SUSPENDED',label:'Sospendi account'},{status:'DISABLED',label:'Disabilita account'}],INVITED:[{status:'DISABLED',label:'Disabilita account'}],DISABLED:[]}[row.status]||[];
+ const own=row.public_id===session?.principal?.public_id;
+ if(own||!transitions.length){const closed=section('Sicurezza account','shield',null,[h('p',{text:own?OWN_ACCOUNT:'L’account è disabilitato e non può essere riattivato.'}),events]);closed.classList.add('admin-security');return closed;}
+ const reason=h('select',{id:'admin-status-reason'},h('option',{value:'',text:'Seleziona un motivo'}),...STATUS_REASONS.map(value=>h('option',{value,text:reasonText(value)})));
+ // RV6-11: the recorded reason is a conscious choice, asked before the confirmation.
+ const reasonError=h('p',{className:'field__error',id:'admin-status-reason-error',hidden:true,text:'Seleziona un motivo prima di modificare lo stato dell’account.'});
+ const missing=(yes)=>{reasonError.hidden=!yes;if(yes){reason.setAttribute('aria-invalid','true');reason.setAttribute('aria-describedby',reasonError.id);reason.focus();}else{reason.removeAttribute('aria-invalid');reason.removeAttribute('aria-describedby');}};
+ reason.addEventListener('change',()=>missing(false));
+ return h('section',{className:'admin-card admin-security'},h('div',{className:'admin-section-head'},h('span',{className:'admin-symbol'},icon('shield')),h('div',{},h('h2',{text:'Sicurezza account'}),h('p',{text:'Queste azioni influenzano l’accesso dell’utente al sistema.'}))),h('div',{className:'admin-security-actions'},h('p',{className:'admin-warning'},icon('triangle-alert'),h('span',{text:'La sospensione interrompe temporaneamente l’accesso. La disabilitazione rende l’account inutilizzabile. Le azioni disponibili dipendono dallo stato corrente.'})),
+ h('label',{className:'field admin-status-reason'},h('span',{text:'Motivo della modifica'}),reason),reasonError,...transitions.map(({status,label})=>button(label,()=>!reason.value?missing(true):commandDialog({notice,load,
+  title:`${label}?`,message:STATUS_EFFECT[status]+(status==='DISABLED'&&row.status!=='INVITED'?' Per un’interruzione temporanea usa la sospensione.':''),
+  contextRows:[...accountContext(row),['Nuovo stato',badge(status).textContent],['Motivo',reasonText(reason.value)]],
+  danger:status!=='ACTIVE',run:()=>api.changeAdminUserStatus(id,{status,reason_code:reason.value},etag),done:()=>STATUS_DONE[status]
+ }),`button ${status==='DISABLED'?'admin-danger-outline':'admin-warning-outline'}`)),
+ row.status!=='INVITED'?mfaResetControl(api,id,row,load,logout,resetNotice):null),events);
+}
+function sessionBlock(api,id,row,loadParent,own,notice){
  const panel=section('Sessioni attive','clock','Sessioni attualmente attive per questo account.');const body=h('div',{},loadingState());panel.append(body);let page=1;
  async function load(){body.replaceChildren(loadingState());try{const response=await api.listAdminUserSessions(id,page);const p=response.payload;body.replaceChildren(p.items?.length?table([
  {label:'Ultimo utilizzo',render:s=>shortDate(s.last_seen_at)},
  {label:'Scadenza',render:s=>shortDate(s.idle_expires_at)}
  ],p.items,'admin-sessions-table'):emptyState('Nessuna sessione','Non risultano sessioni attive.'));
  if(p.links?.next||page>1)body.append(pagination({page,hasNext:!!p.links?.next,onPrevious:()=>{page--;load()},onNext:()=>{page++;load()}}));
- if(row.active_session_count>0)body.append(h('div',{className:'admin-session-actions'},button('Revoca tutte le sessioni',()=>confirmationDialog({
+ if(row.active_session_count>0&&!own)body.append(h('div',{className:'admin-session-actions'},button('Revoca tutte le sessioni',()=>commandDialog({notice,load:loadParent,
   title:'Revocare tutte le sessioni?',message:'Le sessioni dell’account saranno revocate e sarà necessario eseguire di nuovo l’accesso.',
   contextRows:accountContext(row),confirmLabel:'Revoca tutte',danger:true,
-  onConfirm:async()=>{await api.revokeAdminUserSessions(id);await loadParent();}
+  run:()=>api.revokeAdminUserSessions(id),done:()=>'Sessioni revocate: per rientrare la persona dovrà accedere di nuovo.'
  }),'button admin-danger-outline')));
  }catch(err){body.replaceChildren(serviceError(err,load));}}
  load();return panel;
@@ -137,20 +195,25 @@ function sessionBlock(api,id,row,loadParent){
 export function administrationUserDetail({api,id,session,logout}){
  let sessionHeadingFocused=false;
  const resetNotice={pending:false};
+ // C08: the outcome of the last confirmed command, stated once; it survives a failed re-read because the change is committed.
+ const notice={text:'',tone:'success'};
+ const outcome=()=>{if(!notice.text)return null;const node=alertBox(notice.text,notice.tone);node.id='admin-account-notice';node.tabIndex=-1;return node;};
  const node=root('detail');const body=h('div',{className:'admin-detail-body'},loadingState());node.append(body);
- async function load(){body.replaceChildren(loadingState());try{const result=await api.getAdminUser(id);const row=result.payload.data;const etag=result.headers?.get('ETag');const assignment=row.assignment;
+ async function load({focus=false}={}){body.replaceChildren(loadingState());try{const result=await api.getAdminUser(id);const row=result.payload.data;const own=row.public_id===session?.principal?.public_id;const etag=result.headers?.get('ETag');const assignment=row.assignment;
  const intro=h('header',{className:'admin-detail-heading'},backLink('/administration/users','Utenti'),h('div',{className:'admin-detail-title'},h('h1',{text:row.display_name||row.email}),badge(row.status)),h('p',{className:'page-intro',text:'Dettagli dell’account e gestione di ruoli, sessioni e sicurezza.'}));
  const personal=section('Informazioni account','users',null,[h('div',{className:'admin-user-summary'},h('div',{className:'admin-profile'},avatar(row,true),h('div',{},h('strong',{text:row.display_name||row.email}),h('p',{text:row.email}),row.employee_code?h('small',{text:`Codice: ${row.employee_code}`}):null)),h('div',{className:'admin-summary-piece'},icon('calendar-days'),h('div',{},h('span',{text:'Creato il'}),h('strong',{text:date(row.created_at)}))),h('div',{className:'admin-summary-piece'},icon('user-round'),h('div',{},h('span',{text:'Stato account'}),badge(row.status))))]);
- const rolePanel=section('Ruoli assegnati','users','Perimetro dell’assegnazione corrente.',[h('div',{className:'admin-role-toolbar'},link(`/administration/users/${id}/assignment`,'Cambia assegnazione','button admin-primary-link')),table([{label:'Organizzazione',render:()=>labelWithCode(assignment?.organization,assignment?.organization_code)||'Nessuna specifica'},{label:'Sede',render:()=>labelWithCode(assignment?.location,assignment?.location_code)||'Nessuna specifica'},{label:'Ruolo',render:()=>assignment?.role_name||'Non assegnato'},{label:'Stato',render:()=>badge(row.status)}],[row],'admin-role-table')]);
- const sessions = sessionBlock(api,id,row,load);
- body.replaceChildren(intro,personal,rolePanel,sessions,statusControl(api,id,row,etag,load,session,logout,resetNotice));
+ const rolePanel=section('Ruoli assegnati','users','Perimetro dell’assegnazione corrente.',[own?null:h('div',{className:'admin-role-toolbar'},link(`/administration/users/${id}/assignment`,'Cambia assegnazione','button admin-primary-link')),table([{label:'Organizzazione',render:()=>labelWithCode(assignment?.organization,assignment?.organization_code)||'Nessuna specifica'},{label:'Sede',render:()=>labelWithCode(assignment?.location,assignment?.location_code)||'Nessuna specifica'},{label:'Ruolo',render:()=>assignment?.role_name||'Non assegnato'},{label:'Stato',render:()=>badge(row.status)}],[row],'admin-role-table')]);
+ const sessions = sessionBlock(api,id,row,load,own,notice);
+ body.replaceChildren(...[intro,outcome(),personal,invitationPanel(api,row,load,notice),rolePanel,sessions,statusControl(api,id,row,etag,load,session,logout,resetNotice,notice)].filter(Boolean));
+ notice.text='';
+ if(focus){const title=intro.querySelector('h1');title.tabIndex=-1;title.focus();}
  if (new URLSearchParams(location.search).get('view') === 'sessions' && !sessionHeadingFocused) {
    sessionHeadingFocused=true;
    const heading=sessions.querySelector('h2');
    heading.tabIndex=-1;
    heading.focus();
  }
- }catch(error){body.replaceChildren(serviceError(error,load));}}
+ }catch(error){body.replaceChildren(...[outcome(),serviceError(error,()=>load({focus:true}))].filter(Boolean));}}
  load();return node;
 }
 function populate(select,rows,getValue,getLabel,placeholder='Seleziona'){select.replaceChildren(h('option',{value:'',text:placeholder}),...rows.map(row=>h('option',{value:getValue(row),text:getLabel(row)})));}
@@ -204,17 +267,26 @@ export function administrationNewAccount({api,navigate}){
  loadOptions();
  form.onsubmit=async e=>{e.preventDefault();if(submit.disabled)return;if(validationSummary(form))return;const values=Object.fromEntries(new FormData(form));if(!values.location_public_id)values.location_public_id=null;
  setBusy(submit,true);form.querySelector('.service-error')?.remove();form.querySelector('.admin-form-error')?.remove();
- try{const result=await api.provisionStaffAccount(values);const id=result.public_id;const name=[values.first_name,values.last_name].join(' ');const note=success.querySelector('.admin-success-text');note.textContent=result.delivery_succeeded===false?`Account ${name} creato. L’invio dell’invito non è riuscito: verifica la consegna prima di procedere.`:`Account ${name} creato. Invito di attivazione predisposto.`;success.querySelector('a').href=`/administration/users/${id}`;success.hidden=false;setBusy(submit,false);submit.textContent='Account creato';submit.disabled=true;success.scrollIntoView({block:'nearest'});
- }catch(error){const msg=h('div',{className:'admin-form-error'},alertBox(error.status===409?'Account già esistente. Verifica i dati e riprova.':'Creazione non completata. Verifica i dati e riprova.','danger'));form.prepend(msg);setBusy(submit,false);}}
+ try{const result=await api.provisionStaffAccount(values);const id=result.public_id;const name=[values.first_name,values.last_name].join(' ');const note=success.querySelector('.admin-success-text');const done=result.reissued?'Account già invitato':'Account creato',failed=result.delivery_succeeded===false;
+ // An e-mail still INVITED is not a new account: the server only renews its invitation (provision_staff_user).
+ success.querySelector('h2').textContent=done;
+ note.textContent=result.reissued?`Esisteva già un invito per ${values.email}: ${failed?'l’invio di quello nuovo non è riuscito, verifica la consegna prima di procedere':'è stato predisposto un nuovo invito'} e il precedente non è più valido. Nome e codice già registrati non sono cambiati.`
+  :failed?`Account ${name} creato. L’invio dell’invito non è riuscito: verifica la consegna prima di procedere.`:`Account ${name} creato. Invito di attivazione predisposto.`;success.querySelector('a').href=`/administration/users/${id}`;success.hidden=false;setBusy(submit,false);submit.textContent=done;submit.disabled=true;success.scrollIntoView({block:'nearest'});
+ }catch(error){const result=commandOutcome(error);const unknown=result==='uncertain'||result==='confirmed';
+ const text=result==='conflict'?'Account già esistente. Verifica i dati e riprova.':result==='validation'?'Creazione non completata. Verifica i dati e riprova.'
+  :result==='uncertain'?'Creazione non completata o non confermata: l’account potrebbe essere stato creato. Cercalo prima di riprovare.':commandError(error);
+ const alert=alertBox(text,'danger');alert.tabIndex=-1;
+ form.prepend(h('div',{className:'admin-form-error'},alert,unknown?link('/administration/users','Cerca l’account'):null));setBusy(submit,false);if(result==='confirmed')submit.disabled=true;alert.focus();}}
  return node;
 }
 
-export function administrationAssignment({api, id, navigate}) {
+export function administrationAssignment({api, id, navigate, session}) {
   const node = root('assignment');
   const body = h('div');
   node.append(backLink(`/administration/users/${id}`, 'Torna all’account'), body);
 
   async function load() {
+    if (id === session?.principal?.public_id) { body.replaceChildren(h('h1', {text:'Cambia assegnazione'}), alertBox(OWN_ACCOUNT)); return; }
     body.replaceChildren(loadingState('Caricamento delle opzioni di assegnazione…'));
     try {
       const [result, options] = await Promise.all([api.getAdminUser(id), api.getProvisioningOptions()]);
@@ -238,7 +310,9 @@ export function administrationAssignment({api, id, navigate}) {
         current,
         alertBox('Un account ha un solo ruolo operativo corrente. Modificarlo revoca tutte le sessioni.', 'warning'),
         h('div', {className:'admin-assignment-fields'}, orgField, locationField, roleField,
-          inputField('Motivo', 'assignment-reason', 'reason_code')),
+          h('div', {className:'field'}, h('label', {for:'assignment-reason',text:'Motivo'}),
+            h('input', {id:'assignment-reason',name:'reason_code',type:'text',required:true,maxLength:64,'aria-describedby':'assignment-reason-hint'}),
+            h('p', {id:'assignment-reason-hint',className:'field__hint',text:'Codice di lettere maiuscole, cifre e trattini bassi, ad esempio CAMBIO_REPARTO. Non scrivere nomi o dati personali.'}))),
         target, feedback, h('div',{className:'admin-assignment-actions'},submit));
       populate(role, options.roles, row => row.code, row => row.display_name);
       function updateDestination() {
@@ -258,19 +332,21 @@ export function administrationAssignment({api, id, navigate}) {
         event.preventDefault();
         if (submit.disabled) return;
         if (validationSummary(form)) return;
+        const say = (text) => { const alert = alertBox(text, 'danger'); alert.tabIndex = -1; feedback.replaceChildren(alert); alert.focus(); };
+        const values = Object.fromEntries(new FormData(form));
+        // C08: the recorded reason is a code (UserRoleRequest pattern), never free text about the person.
+        if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(values.reason_code)) { say('Motivo non valido: usa un codice di lettere maiuscole, cifre e trattini bassi (es. CAMBIO_REPARTO).'); return; }
         feedback.replaceChildren();
         setBusy(submit, true);
-        const values = Object.fromEntries(new FormData(form));
         if (!values.location_public_id) values.location_public_id = null;
         try {
           await api.reassignAdminUser(id, values, etag);
           navigate(`/administration/users/${id}`, {replace:true});
         } catch (error) {
-          feedback.replaceChildren(error.status===412
-            ? staleDataAlert(load)
-            : alertBox('Riassegnazione non completata. Verifica lo stato prima di riprovare.', 'danger'));
           setBusy(submit, false);
-          if (error.status===412) submit.disabled=true;
+          submit.disabled = !mayRetry(error);
+          if (error.status===412) feedback.replaceChildren(staleDataAlert(load));
+          else say(commandOutcome(error)==='validation' ? 'Motivo non valido o dati non accettati: nulla è stato modificato.' : commandError(error));
         }
       };
       body.replaceChildren(form);
@@ -282,8 +358,12 @@ export function administrationAssignment({api, id, navigate}) {
   load();
   return node;
 }
-export function administrationRoles({api}){const node=root('roles');node.append(heading('Ruoli','Catalogo dei ruoli disponibili. Ogni account ha una sola assegnazione operativa corrente.'));const body=loadingState();node.append(body);api.listAdminRoles().then(r=>body.replaceWith(table([{label:'Ruolo',key:'display_name'},{label:'Codice',key:'code'}],r.payload.items))).catch(err=>body.replaceWith(serviceError(err)));return node;}
+export function administrationRoles({api}){
+ const node=root('roles');const body=h('div',{},loadingState());
+ node.append(heading('Ruoli','Catalogo dei ruoli disponibili. Ogni account ha una sola assegnazione operativa corrente.'),body);
+ async function load(){try{const result=await api.listAdminRoles();body.replaceChildren(table([{label:'Ruolo',key:'display_name'},{label:'Codice',key:'code'}],result.payload.items));}catch(error){body.replaceChildren(serviceError(error,load));}}
+ load();return node;
+}
 export function administrationSessions({api}) {
  return administrationUsers({api, mode: 'sessions'});
 }
-export function administrationSecurity(){const node=root('security');node.append(heading('Sicurezza','Area tecnica separata dalla gestione clinica.'),section('Controlli di sicurezza','shield',null,[summaryList([['Autorizzazioni','Verificate lato server'],['Ruolo corrente','Singola assegnazione'],['Riassegnazione','Revoca tutte le sessioni'],['Dati clinici','Non disponibili in Administration']])]));return node;}

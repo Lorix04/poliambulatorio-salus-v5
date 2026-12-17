@@ -6,6 +6,7 @@ import {
 import { collectAllPages } from "./pagination-state.mjs";
 import { documentErrorText, firstAvailabilityView, firstSearchRange, formatFileSize, patientBookingOutcome, patientGreeting, profileChanges, profileFieldErrors, profileSaveFailure, uniquePatientSlots } from "./patient-logic.mjs";
 import { appointmentStatusCode, preferredReport } from "./clinical-projections.mjs";
+import { commandOutcome } from "./manager-logic.mjs";
 
 const ROME_TZ = "Europe/Rome";
 const DATE_TIME = { dateStyle: "long", timeStyle: "short", timeZone: ROME_TZ };
@@ -223,7 +224,10 @@ export function patientProfile({ portal, setLeaveGuard }) {
         if (!dirty()) { showSaveOutcome(alertBox("Nessuna modifica da salvare.", "info")); return; }
         const button = form.querySelector("button[type=submit]"); setBusy(button, true);
         try { saved = await portal.updateProfile(Object.fromEntries(new FormData(form))); showSaveOutcome(alertBox("Recapiti aggiornati.", "success")); }
-        catch (error) { showSaveOutcome(error.status === 412 || error.status === 409 ? staleDataAlert(load, "I tuoi dati sono stati modificati in un’altra scheda o sessione.") : alertBox(profileSaveFailure(error), "danger")); }
+        catch (error) {
+          if (commandOutcome(error) === "busy") { showSaveOutcome(alertBox(profileSaveFailure(error), "danger")); return; }   // Q05: not stale data
+          showSaveOutcome(error.status === 412 || error.status === 409 ? staleDataAlert(load, "I tuoi dati sono stati modificati in un’altra scheda o sessione.") : alertBox(profileSaveFailure(error), "danger"));
+        }
         finally { setBusy(button, false); }
       };
       const accountCard = h("aside", { className: "stack patient-profile-aside" },

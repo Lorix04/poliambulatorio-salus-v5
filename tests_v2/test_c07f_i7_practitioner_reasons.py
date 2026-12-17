@@ -1,8 +1,9 @@
 """C07 final closure, I7 (user approval 2026-12-14): the administrative deactivation of a PRACTITIONER takes a reason from
 a closed list, checked by the server: LEFT_ORGANIZATION, TEMPORARY_SUSPENSION, CREATED_IN_ERROR, ADMINISTRATIVE_CORRECTION
 (the list the UI already offered, practitioner-deactivation.mjs). Only POST /admin/lifecycle/practitioners/{id}/inactivate
-is concerned: reactivation, archive, restore and every other resource of the shared lifecycle service keep their existing
-contract (`^[A-Z0-9_]+$`, at most 64 characters). The perimeter check stays first (a site-bound manager is refused with
+was concerned. Since then the archive (R01-B) and, with C08 Q02, the restore and the reactivation of a practitioner or a
+StaffMember have their own closed lists (test_c08_lifecycle_reasons.py); every other resource of the shared lifecycle service
+keeps its contract (`^[A-Z0-9_]+$`, at most 64 characters). The perimeter check stays first (a site-bound manager is refused with
 403 before any reason check). A refused reason is 422 REASON_NOT_ALLOWED and changes nothing; the reasons never trigger
 any automatic effect on bookings, relationships or assignments.
 """
@@ -107,7 +108,7 @@ def test_other_lifecycle_operations_keep_their_contract(i7, identity_database, r
     with TestClient(identity_app(runtime_settings)) as client:
         headers = _signed(client, ORG_HM)
         off = _post(client, headers, "practitioners", public_id, "inactivate", version, "TEMPORARY_SUSPENSION")
-        on = _post(client, headers, "practitioners", public_id, "activate", version + 1, "QA_REACTIVATION")
+        on = _post(client, headers, "practitioners", public_id, "activate", version + 1, "SUSPENSION_ENDED")
         off_again = _post(client, headers, "practitioners", public_id, "inactivate", version + 2, "TEMPORARY_SUSPENSION")
         free_archive = _post(client, headers, "practitioners", public_id, "archive", version + 3, "QA_ARCHIVE")
         archived = _post(client, headers, "practitioners", public_id, "archive", version + 3, "ADMINISTRATIVE_CORRECTION")

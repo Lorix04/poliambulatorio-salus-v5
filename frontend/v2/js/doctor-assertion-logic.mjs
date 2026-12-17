@@ -52,6 +52,9 @@ export function assessmentFailure(error) {
   if (status === 401) return { kind: "session", retrySafe: false, message: "Sessione scaduta.", detail: "Accedi di nuovo: lo stato verrà riletto." };
   if (status === 412) return { kind: "stale", retrySafe: false, message: "La voce risulta modificata dopo l’ultima lettura.",
     detail: "Rileggo lo stato corrente: controlla lo storico della voce prima di procedere." };
+  // RV5-9: the request gave up waiting for another one: nothing was changed, and not because of the state of the item.
+  if (error?.code === "LOCK_WAIT_TIMEOUT") return { kind: "busy", retrySafe: true, message: "Voce non modificata: un’altra operazione stava usando gli stessi dati.",
+    detail: "Attendi qualche secondo e riprova." };
   if (status === 409) return { kind: "conflict", retrySafe: false, message: "Lo stato attuale della voce non consente questa operazione.",
     detail: "Rileggo lo stato corrente." };
   if (status === 404) return { kind: "gone", retrySafe: false, message: "Voce o accesso non più disponibile.", detail: "L’autorizzazione potrebbe essere scaduta o revocata." };

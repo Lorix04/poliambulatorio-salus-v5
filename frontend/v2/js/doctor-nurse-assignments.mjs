@@ -7,7 +7,10 @@ const taskTypes = {
   CLINICAL_RECORD: "Supporto alla cartella clinica",
 };
 
-export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
+/** The server refused: nothing was recorded. Any other failure of a command without a token has an unknown outcome. */
+const answered = (error) => Number(error?.status) >= 400 && Number(error.status) < 500 && Number(error.status) !== 408;
+
+export function nurseAssignmentPanel(api, encounterId, whileWriting = (work) => work()) {
   const title = h("h2", { id: "nurse-assignments-title", tabindex: "-1", text: "Attività infermieristiche" });
   const feedback = h("div", { role: "status" });
   const body = h("div", { className: "stack" }, loadingState());
@@ -18,8 +21,9 @@ export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
   // C05.2-final ADR-049: one server operation token per assignment (server-side reconciliation, memory only).
   const assignOps = createServerOperation({ api, operation: "clinical.participant.assign", targetType: "Encounter", targetId: encounterId });
 
-  const update = async (operation, success) => {
-    if (pending) return;
+  /** Resolves true only when the server recorded the command. */
+  const update = async (operation, success, refused) => {
+    if (pending) return false;
     pending = true;
     feedback.replaceChildren();
     try {
@@ -31,14 +35,16 @@ export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
         // R01 closure Q05: LOCK_WAIT_TIMEOUT too: nothing was registered and the list has not changed because of it.
         if (/^(IDEMPOTENCY_|OPERATION_|LOCK_WAIT_TIMEOUT$)/.test(String(error?.code || "")) || (error.status !== 409 && error.status !== 412 && error.status !== 404)) throw error;
         await load();
-        feedback.append(alertBox("Le attività sono cambiate. Verifica l’elenco aggiornato.", "warning"));
+        // R01-BL-03: a refusal of the state is certain: what did not happen is said first.
+        feedback.append(alertBox(`${refused}: le attività o l’accesso sono cambiati e questa richiesta non ha modificato nulla. Verifica l’elenco aggiornato.`, "warning"));
         title.focus();
-        return;
+        return false;
       }
       // C05.2 EXT-C051-02: the write is confirmed; a failed list refresh is reported as such and never invites a repeat.
       feedback.textContent = success;
       if (await load() === false) feedback.replaceChildren(alertBox(`${success} L’elenco non si è aggiornato: ricarica la pagina. Non ripetere l’operazione: è già registrata.`, "warning"));
       title.focus();
+      return true;
     } finally {
       pending = false;
     }
@@ -55,9 +61,14 @@ export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
           contextRows: [["Infermiere", item.display_name], ["Attività", taskTypes[item.task_scope] || item.task_scope]],
           confirmLabel: "Termina attività",
           danger: true,
-          onConfirm: () => update(() => api.endNurseAssignment(
+          onConfirm: () => whileWriting(() => update(() => api.endNurseAssignment(
             item.public_id, `"encounter-participant:${item.public_id}:${item.version}"`,
-          ), "Attività terminata."),
+          ), "Attività terminata.", "Attività non terminata")),
+          // RV5-4: without an answer the activity may have ended, so the Nurse may have lost the access already.
+          errorMessage: (error) => error?.code === "LOCK_WAIT_TIMEOUT" ? "Attività non terminata: un’altra operazione stava usando gli stessi dati. Attendi qualche secondo e riprova."
+            : answered(error) ? "Attività non terminata. Chiudi e verifica l’elenco aggiornato."
+            : "Esito non confermato: l’attività potrebbe essere già terminata. Chiudi, ricarica la pagina e verifica l’elenco prima di riprovare.",
+          retryAfter: answered,
         });
         dialog.addEventListener("close", () => { if (!end.isConnected) title.focus(); }, { once: true });
       };
@@ -76,7 +87,7 @@ export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
     const form = h("form", { className: "stack", novalidate: true },
       h("label", { className: "field" }, "Infermiere", nurse),
       h("label", { className: "field" }, "Tipo di attività", task), submit);
-    const send = async (options = {}) => {
+    const send = (options = {}) => whileWriting(async () => {
       setBusy(submit, true);
       const body = { staff_public_id: nurse.value, task_scope: task.value }; let key = null;
       try {
@@ -91,8 +102,8 @@ export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
           return;
         }
         key = ready.key;
-        await update(() => api.assignNurse(encounterId, body, key), "Attività assegnata.");
-        assignOps.settle("done");
+        const recorded = await update(() => api.assignNurse(encounterId, body, key), "Attività assegnata.", "Attività non assegnata");
+        assignOps.settle(recorded ? "done" : "rejected");
       } catch (error) {
         // C05.1 EXT-C05-01: a 5xx or a lost response may follow a committed assignment; the next submit asks the server.
         const outcome = assertionFailure(error, "participants");
@@ -102,7 +113,7 @@ export function nurseAssignmentPanel(api, encounterId, principal = () => null) {
         assignOps.release(key);
         setBusy(submit, false);
       }
-    };
+    });
     form.onsubmit = (event) => {
       event.preventDefault();
       if (pending || validationSummary(form)) return;

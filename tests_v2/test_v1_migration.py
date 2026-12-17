@@ -23,6 +23,7 @@ from app.v2.migration.v1_import import (
 from app.v2.organization.models import Patient
 from app.v2.platform.config import Settings
 from app.v2.platform.database import create_session_factory, create_v2_engine
+from app.v2.privacy.models import ConsentRecord, PrivacyNoticeVersion
 from app.v2.reports.models import ReportVersion
 
 
@@ -141,6 +142,10 @@ def test_mapping_reconciliation_and_rerun_are_deterministic(migration_database, 
         version = db.scalar(select(ReportVersion))
         assert version.status == "FINAL" and version.agent_user_id is None and version.activity == "MIGRATE"
         assert db.scalar(select(func.count()).select_from(LegacyProvenance)) == 9
+        # C08: the importer publishes the notice through `put_in_force`; one in force after the rerun too, and the consent points to it
+        notice = db.scalars(select(PrivacyNoticeVersion)).one()
+        assert (notice.status, notice.published_at, notice.retired_at) == ("PUBLISHED", REFERENCE, None)
+        assert [consent.privacy_notice_version_id for consent in db.scalars(select(ConsentRecord))] == [notice.id]
     alternate = json.loads(mapping.read_text(encoding="utf-8"))
     alternate["organization"]["name"] = "A different approved mapping"
     mapping.write_text(json.dumps(alternate), encoding="utf-8")

@@ -35,8 +35,8 @@ solution. No RBAC change: no new permission code, role or capability.
   `ISSUED → CANCELLED`. Both are final. The trigger `operation_token_transition_guard` keeps the binding immutable and
   makes `acknowledged_at` final.
 - Expiry contract: `usable_until` = issue + **12 h**. After that an unused token never executes: 409 `OPERATION_EXPIRED`.
-  `retain_until` = issue + **30 days**; after it, rows are purged by an owner job, planned for **C08** and not yet
-  implemented. A purged or unknown `op_` key is 409 `OPERATION_UNKNOWN`, never a first execution.
+  `retain_until` = issue + **30 days**; after it, rows are purged by an owner job, planned for **C08** (written
+  in C08 and C08.1, not scheduled: see the status notes below). A purged or unknown `op_` key is 409 `OPERATION_UNKNOWN`, never a first execution.
 
 ### 2. Write path
 - A key with the `op_` prefix is always resolved through the table. The token row of THIS user is locked with
@@ -89,7 +89,7 @@ restart. It is per account: after an account switch, the other account's tokens 
   database privilege change, not an RBAC change.
 - New public endpoints `/api/v2/operations*` and three error codes (`docs/v2/error-catalog.md`).
 - Reception can reuse this pattern later; that is a separate phase and is not done here (Nurse: Rev2).
-- The C08 purge job is still to be built. Until then, rows older than `retain_until` stay in place: an unused token is
+- The C08 purge job is still to be built (superseded: see the status notes C08 and C08.1 below). Until then, rows older than `retain_until` stay in place: an unused token is
   already refused by `usable_until`, but a CONSUMED token keeps replaying its (re-authorized) result until it is purged;
   `retain_until` is not enforced at execution (C05.2-final independent review N2, kept for C08 with OT-01).
 - Tests: `tests_v2/test_c052f_operation_tokens.py` (API under the runtime role, all seven operations),
@@ -139,9 +139,22 @@ pending list, both obtained a token, both writes committed: reproduced in C06 ev
   exactly that operation id (and only ids this batch saved) before asking its token.
 
 ### R4. Limits (unchanged, documented)
-- Retention: once a token is purged (C08, OT-01, not implemented), its outcome is no longer verifiable
+- Retention: once a token is purged (C08, OT-01; not implemented at Rev2, see the status notes below), its outcome is no longer verifiable
   («esito non più verificabile»); until then `retain_until` is not enforced at execution (N2).
 - Tests: `tests_v2/test_c06_operation_tokens_rev2.py`, `tests_v2/test_c06_ext_c052f01_concurrent_issue.py` (G3 now
   asserts the closed behaviour), adapted `tests_v2/test_c052f_operation_tokens.py` and
   `tests_v2/test_c052f_operation_token_guards.py` (setups only; every original assertion kept),
   `tests_v2/frontend_c06_operation_pending.test.mjs`, browser contracts `C06.N02_*`.
+
+## Status note — C08 (OT-01)
+
+- The retention process exists: `app/v2/operations/retention.py`, run by the schema owner, dry run by default, tested only on
+  isolated databases. On the shared QA database only the dry run has been executed, never a deletion; nothing schedules it.
+- A per-user issue limit exists, off by default. The thresholds are a product decision (C08-Q1; QA values below).
+- `retain_until` is still not enforced at execution: until a run removes the row, a CONSUMED token replays its re-authorized result.
+- C08.1: initial QA thresholds approved and configured for the QA stack only (50 usable tokens, 300 issues in one hour, per user).
+  They stop new issues only; execution, replay, status, acknowledgement and cancellation are never limited. Usability (12 h), retention
+  (30 days) and the absence of automatic resend are unchanged.
+- C08.1: the daily run (03:30 Europe/Rome) is prepared and proven on isolated databases (`retention_job.py`, `compose.retention.yml`):
+  it is not scheduled and has deleted nothing on the shared QA database. Production thresholds and the delivery of the notices are open.
+- OT-01 stays open until the thresholds are decided and the first scheduled run is authorized.

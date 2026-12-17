@@ -27,6 +27,7 @@ from app.v2.patients.models import PatientAccountLink
 from app.v2.platform.config import AppEnvironment, Settings
 from app.v2.platform.safety import require_safe_test_database
 from app.v2.privacy.models import ConsentRecord, PrivacyNoticeVersion
+from app.v2.privacy.service import put_in_force
 from app.v2.reports.models import Report, ReportVersion
 from app.v2.scheduling.models import AvailabilityTemplate
 
@@ -300,9 +301,10 @@ def generate_demo_dataset(settings: Settings, session_factory, *, seed: int,
                                 report_version_id=version.id, status="ACTIVE"))
             notice = PrivacyNoticeVersion(public_id=_uuid4(seed, "privacy-notice"), organization_id=org.id,
                                            version_code=f"DEMO-{suffix}", title="Informativa sintetica",
-                                           body="Testo dimostrativo senza dati reali.", status="PUBLISHED",
-                                           created_by=users["RECEPTION"].id, created_at=now, published_at=now)
+                                           body="Testo dimostrativo senza dati reali.", status="DRAFT",
+                                           created_by=users["RECEPTION"].id, created_at=now)
             db.add(notice); db.flush()
+            put_in_force(db, notice, now=now, expected_current=None)
             db.add(ConsentRecord(public_id=_uuid4(seed, "consent"), patient_id=patients[0].id,
                                  privacy_notice_version_id=notice.id, actor_user_id=users["PATIENT"].id,
                                  status="GRANTED", decision="GRANTED", purpose_code="CARE",

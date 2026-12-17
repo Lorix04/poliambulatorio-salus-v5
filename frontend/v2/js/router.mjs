@@ -26,6 +26,7 @@ export const ROUTES = Object.freeze([
   ["/app/manager/practitioners", "manager-practitioners", "HEALTH_MANAGER"], ["/app/manager/privacy", "manager-privacy", "HEALTH_MANAGER"],
   ["/app/manager/care-relationships", "manager-care-relationships", "HEALTH_MANAGER"],
   ["/app/manager/availability", "manager-availability", "HEALTH_MANAGER"],
+  ["/administration/overview", "administration-overview", "SYSADMIN"],
   ["/administration/users", "administration-users", "SYSADMIN"], ["/administration/users/new", "administration-user-new", "SYSADMIN"],
   ["/administration/users/:id", "administration-user", "SYSADMIN"], ["/administration/users/:id/assignment", "administration-user-assignment", "SYSADMIN"],
   ["/administration/roles", "administration-roles", "SYSADMIN"], ["/administration/sessions", "administration-sessions", "SYSADMIN"],
@@ -82,7 +83,10 @@ export function landingPath(session) {
 
 export function createRouter({ onRoute, windowRef = window }) {
   let controller = null;
+  // What the current route would lose: the guard of its unsaved text, and the clinical writes whose outcome is not known yet
+  // (C08, R01-BL-19). Both belong to one route: the next one starts from nothing.
   let isDirty = () => false;
+  let holds = new Set();
   let index = 0;
   let restoring = false;
   let confirmedHistoryIndex = null;
@@ -90,15 +94,26 @@ export function createRouter({ onRoute, windowRef = window }) {
   windowRef.history.replaceState({ ...windowRef.history.state, salusIndex: index }, "", windowRef.location.pathname + (windowRef.location.search || "") + (windowRef.location.hash || ""));
   // The browser's native beforeunload prompt is required for reload/exit.
   // Only SPA navigation gets a branded <dialog>; no state is discarded until confirmation.
-  const canLeave = () => !isDirty();
-  const requestLeave = (continueNavigation) => {
-    if (pendingLeaveDialog) return;
+  const canLeave = () => !holds.size && !isDirty();
+  // Leaving never cancels what was sent: the question says so, and it never names a patient.
+  const leaveQuestion = () => {
+    const lost = isDirty();
+    if (!holds.size) return { title: "Modifiche non salvate", text: "Se lasci questa pagina perderai le modifiche.", plain: "Sono presenti modifiche non salvate. Vuoi uscire e perderle?" };
+    const text = `L’esito dell’invio non è ancora arrivato. Uscire non annulla la richiesta: i dati potrebbero essere registrati comunque e qui non ne vedresti l’esito. Prima di ripetere l’operazione controlla lo storico.${lost ? " Il testo non ancora salvato andrà perso." : ""}${[...holds].map((item) => (item.note ? ` ${item.note}` : "")).join("")}`;
+    return { title: "Registrazione in corso", text, plain: `${text} Vuoi uscire?` };
+  };
+  let leaveAction = null;
+  const requestLeave = (continueNavigation, { replace = false } = {}) => {
+    // RV8-3: «Esci» chosen while a question is already open (expiry warning above it) is what the question is now about.
+    if (pendingLeaveDialog) { if (replace) leaveAction = continueNavigation; return; }
+    leaveAction = continueNavigation;
     const doc = windowRef.document;
     // Preserve lightweight, non-DOM router consumers (unit tests/embedders).
     if (!doc?.createElement || !doc.querySelector?.("#overlay-root")) {
-      if (windowRef.confirm?.("Sono presenti modifiche non salvate. Vuoi uscire e perderle?")) continueNavigation();
+      if (windowRef.confirm?.(leaveQuestion().plain)) continueNavigation();
       return;
     }
+    const { title, text } = leaveQuestion();
     const stay = h("button", { type: "button", className: "button", text: "Resta qui" });
     const leave = h("button", { type: "button", className: "button button--danger-outline", text: "Lascia pagina" });
     const close = h("button", { type: "button", className: "icon-button state-dialog__close", "aria-label": "Chiudi finestra" }, icon("x"));
@@ -106,8 +121,8 @@ export function createRouter({ onRoute, windowRef = window }) {
       close,
       h("div", { className: "dialog__body" },
         h("span", { className: "state-dialog__icon", "aria-hidden": "true" }, icon("triangle-alert")),
-        h("h2", { id: "salus-unsaved-title", text: "Modifiche non salvate" }),
-        h("p", { id: "salus-unsaved-description", text: "Se lasci questa pagina perderai le modifiche." })),
+        h("h2", { id: "salus-unsaved-title", text: title }),
+        h("p", { id: "salus-unsaved-description", role: "status", text })),
       h("div", { className: "dialog__actions" }, stay, leave));
     pendingLeaveDialog = dialog;
     const clearPending = () => { if (pendingLeaveDialog === dialog) pendingLeaveDialog = null; };
@@ -116,7 +131,7 @@ export function createRouter({ onRoute, windowRef = window }) {
     leave.addEventListener("click", () => {
       if (!dialog.open) return;
       clearPending(); dialog.close();
-      continueNavigation();
+      leaveAction();
     });
     // The native 'close' event is asynchronous: clear state synchronously on Escape
     // so an immediate second navigation can still present a new confirmation.
@@ -125,12 +140,33 @@ export function createRouter({ onRoute, windowRef = window }) {
     mountDialog(dialog, doc.activeElement);
     stay.focus();
   };
+  /** A clinical write starts: until the returned function is called, leaving this route is asked (`note`: what else is lost).
+   * The outcome, whatever it is, belongs to the page: a question still open is corrected once the page has taken it, neither
+   * closed under the pointer of the user nor turned into a claim that the data were recorded (RV5-2). */
+  const holder = (signal) => {
+    const mine = holds;
+    return (note = "") => {
+      if (signal.aborted) return () => {};
+      const token = { note }; mine.add(token);
+      return () => {
+        if (!mine.delete(token) || mine.size || mine !== holds || !pendingLeaveDialog) return;
+        const dialog = pendingLeaveDialog;
+        setTimeout(() => {
+          if (pendingLeaveDialog !== dialog || mine !== holds || mine.size) return;
+          dialog.querySelector("#salus-unsaved-title").textContent = "Invio terminato";
+          dialog.querySelector("#salus-unsaved-description").textContent = `Resta qui per leggere l’esito.${isDirty() ? " Se lasci questa pagina perderai le modifiche non salvate." : ""}`;
+        }, 0);
+      };
+    };
+  };
+  /** Runs `action` now, or after the user has accepted to leave. */
+  const confirmLeave = (action, options) => { if (canLeave()) action(); else requestLeave(action, options); };
   const dispatch = async ({ focus = true } = {}) => {
     controller?.abort();
     controller = new AbortController();
-    isDirty = () => false;
+    isDirty = () => false; holds = new Set();
     const signal = controller.signal;
-    await onRoute(matchRoute(windowRef.location.pathname), { signal, focus, setLeaveGuard: (guard) => { if (!signal.aborted) isDirty = guard; } });
+    await onRoute(matchRoute(windowRef.location.pathname), { signal, focus, setLeaveGuard: (guard) => { if (!signal.aborted) isDirty = guard; }, holdLeave: holder(signal) });
   };
   const navigate = (path, { replace = false, force = false } = {}) => {
     if (!force && !canLeave()) {
@@ -165,7 +201,7 @@ export function createRouter({ onRoute, windowRef = window }) {
     index = nextIndex;
     return dispatch();
   };
-  const beforeunload = (event) => { if (isDirty()) { event.preventDefault(); event.returnValue = ""; } };
+  const beforeunload = (event) => { if (!canLeave()) { event.preventDefault(); event.returnValue = ""; } };
   const click = (event) => {
     const anchor = event.target.closest?.("a[data-route]");
     if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -176,10 +212,29 @@ export function createRouter({ onRoute, windowRef = window }) {
   windowRef.addEventListener("popstate", popstate);
   windowRef.addEventListener("beforeunload", beforeunload);
   windowRef.document.addEventListener("click", click);
-  return { start: dispatch, navigate, canLeave, abort: () => { isDirty = () => false; controller?.abort(); }, destroy: () => {
+  return { start: dispatch, navigate, canLeave, confirmLeave, abort: () => { isDirty = () => false; holds = new Set(); controller?.abort(); }, destroy: () => {
     pendingLeaveDialog?.close?.(); pendingLeaveDialog = null;
-    isDirty = () => false; controller?.abort(); windowRef.removeEventListener("popstate", popstate); windowRef.removeEventListener("beforeunload", beforeunload); windowRef.document.removeEventListener("click", click);
+    isDirty = () => false; holds = new Set(); controller?.abort(); windowRef.removeEventListener("popstate", popstate); windowRef.removeEventListener("beforeunload", beforeunload); windowRef.document.removeEventListener("click", click);
   } };
+}
+
+/** R01-BL-25: a later reading can replace the whole page with a service error (retry, reload after a write): as long as the
+ * page has no h1, the heading of that error is the title. Nothing is announced: the error is an alert. */
+export function keepPageHeading({ root, signal, Observer = globalThis.MutationObserver, document = globalThis.document }) {
+  if (!Observer || signal?.aborted) return;
+  const observer = new Observer(() => { if (!signal?.aborted && !root.querySelector("h1")) errorAsTitle(root, document); });
+  observer.observe(root, { childList: true, subtree: true });
+  signal?.addEventListener("abort", () => observer.disconnect(), { once: true });
+}
+
+function errorAsTitle(root, document) {
+  const errorHeading = root.querySelector(".service-error h2");
+  if (!errorHeading) return null;
+  const heading = document.createElement("h1");
+  heading.className = errorHeading.className;
+  heading.textContent = errorHeading.textContent;
+  errorHeading.replaceWith(heading);
+  return heading;
 }
 
 /** C04-F12 / C04.1 F48: a page that renders its h1 after loading data is announced when that h1 appears (once, while the
@@ -190,14 +245,7 @@ export function followLateHeading({ root, signal, onHeading, Observer = globalTh
   if (root.querySelector("h1") || !Observer || signal?.aborted) return false;
   const observer = new Observer(() => {
     if (signal?.aborted) { observer.disconnect(); return; }
-    let heading = root.querySelector("h1");
-    const errorHeading = heading ? null : root.querySelector(".service-error h2");
-    if (errorHeading) {
-      heading = document.createElement("h1");
-      heading.className = errorHeading.className;
-      heading.textContent = errorHeading.textContent;
-      errorHeading.replaceWith(heading);
-    }
+    const heading = root.querySelector("h1") || errorAsTitle(root, document);
     if (heading) { observer.disconnect(); onHeading(heading.textContent.trim()); }
   });
   observer.observe(root, { childList: true, subtree: true });

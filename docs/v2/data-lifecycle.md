@@ -60,3 +60,13 @@ documentale approvata; FASE 15 non introduce cancellazione dei bytes.
 ## Effetti della riattivazione (R01, comportamento preesistente)
 
 La disattivazione non chiude relazioni di cura, appuntamenti o assegnazioni infermieristiche. Se il professionista torna `ACTIVE` mentre questi record sono ancora validi (stato e finestra temporale), tornano ad avere effetto senza un ulteriore passaggio. Il R01 non modifica questo comportamento: l'anteprima mostra quanti record restano aperti, che vanno gestiti con le rispettive funzioni. Un eventuale riesame obbligatorio alla riattivazione è una decisione di governance aperta.
+
+## Token operativi e chiavi di idempotenza clinica (C08, OT-01)
+
+| Righe | Scadenza | Rimozione |
+|---|---|---|
+| `operation_tokens` | `retain_until`, 30 giorni dall'emissione (ADR-049) | processo operativo `app.v2.operations.retention`, avviato a mano; esecuzione giornaliera predisposta ma non pianificata (C08.1) |
+| `idempotency_records` cliniche | `expires_at`, 24 ore | stesso processo, solo se richiesto con `--rows idempotency-records` |
+| `idempotency_records` delle prenotazioni | politica precedente, invariata | — |
+
+Il processo non tocca dati clinici, appuntamenti o AuditEvent. Nessuna pianificazione automatica è attiva. Dopo la rimozione un token `op_` non è più verificabile: la risposta è `OPERATION_UNKNOWN`, mai una prima esecuzione. Una chiave semplice rimossa è invece una chiave nuova: la stessa richiesta verrebbe registrata di nuovo. Procedura in [operations-plan.md](operations-plan.md#conservazione-dei-token-operativi-c08-ot-01).

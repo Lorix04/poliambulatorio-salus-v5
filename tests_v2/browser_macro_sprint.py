@@ -304,9 +304,11 @@ def group_admin_governance(test):
         user = users.json()["items"][0]["public_id"]
         detail = "/administration/users/" + user
         test.go(admin, detail)
+        admin.get_by_label("Motivo della modifica").select_option("ADMIN_REQUEST")
         button(admin, "Sospendi account").click()
         test.action(admin, "/status", lambda: button(admin.get_by_role("dialog"), "Conferma").click(), 200, "PATCH")
         assert test.get(managed, "/auth/session").status == 401
+        admin.get_by_label("Motivo della modifica").select_option("ADMIN_REQUEST")
         button(admin, "Riattiva account").click()
         test.action(admin, "/status", lambda: button(admin.get_by_role("dialog"), "Conferma").click(), 200, "PATCH")
         active = test.open("MANAGED")

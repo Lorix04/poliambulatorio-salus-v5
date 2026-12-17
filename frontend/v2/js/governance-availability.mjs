@@ -1,5 +1,6 @@
 import { alertBox, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pageHeader,
   serviceError, setBusy, summaryList, validationSummary } from "./components.mjs";
+import { blocksRetry, busyText, commandOutcome, confirmedText, rateLimitedText, sessionText } from "./manager-logic.mjs";
 import { createAvailabilityRuleList } from "./availability-rule-list.mjs";
 
 const TIME_ZONE = "Europe/Rome";
@@ -85,6 +86,17 @@ function addOffsets(grid, kind, label, input) {
   };
 }
 
+/** R01-BL-22: what the server guarantees about a rule not registered. A conflict may be corrected here (another interval). */
+export function availabilityFailure(error) {
+  const outcome = commandOutcome(error); const nothing = "la regola non è stata registrata";
+  const text = outcome === "busy" ? busyText(nothing) : outcome === "rate_limited" ? rateLimitedText(nothing) : outcome === "session" ? sessionText(nothing)
+    : outcome === "confirmed" ? confirmedText("la regola risulta registrata")
+    : outcome === "conflict" ? "Conflitto con una regola o un’occupazione esistente. Rivedi l’intervallo prima di riprovare."
+    : outcome === "uncertain" ? "Esito della registrazione incerto. Verifica con chi gestisce l’agenda prima di inviare di nuovo."
+    : "Registrazione rifiutata. Verifica l’accesso e i dati selezionati prima di riprovare.";
+  return { text, blocked: outcome !== "conflict" && blocksRetry(outcome) };
+}
+
 function showConfirmation({ payload, rows, command, onSuccess, trigger, signal }) {
   const cancel = h("button", { type: "button", className: "button button--secondary", text: "Indietro" });
   const confirm = h("button", { type: "button", className: "button", text: "Conferma" });
@@ -102,7 +114,7 @@ function showConfirmation({ payload, rows, command, onSuccess, trigger, signal }
     cancel.disabled = true;
     setBusy(confirm, true, "Registrazione…");
     feedback.replaceChildren();
-    let uncertain = false;
+    let blocked = false;
     try {
       const receipt = await command(payload);
       if (signal?.aborted || !dialog.open) return;
@@ -110,18 +122,15 @@ function showConfirmation({ payload, rows, command, onSuccess, trigger, signal }
       dialog.close();
     } catch (error) {
       if (signal?.aborted || !dialog.open) return;
-      const conflict = error.status === 409;
-      uncertain = !error.status || error.status >= 500;
-      const message = conflict ? "Conflitto con una regola o un’occupazione esistente. Rivedi l’intervallo prima di riprovare."
-        : uncertain ? "Esito della registrazione incerto. Verifica con chi gestisce l’agenda prima di inviare di nuovo."
-        : "Registrazione rifiutata. Verifica l’accesso e i dati selezionati prima di riprovare.";
-      const alert = alertBox(message, "danger");
+      const failure = availabilityFailure(error);
+      blocked = failure.blocked;
+      const alert = alertBox(failure.text, "danger");
       alert.tabIndex = -1;
       feedback.replaceChildren(alert);
       alert.focus();
     } finally {
       setBusy(confirm, false);
-      confirm.disabled = uncertain;
+      confirm.disabled = blocked;
       cancel.disabled = false;
     }
   });

@@ -17,6 +17,8 @@ Scope: DOCTOR, the seven protected Doctor creates; NURSE (C06, ADR-049 Rev2) the
 reuse the same contract later by adding its role and operations; no permission code is added (each operation keeps its own).
 Rev2 (C06): issuance is atomic per (organization, user, operation, target): 409 OPERATION_PENDING while an unsettled token
 of the caller exists for them (see issue()).
+C08 (OT-01): optional limits per user on the open tokens and on the tokens issued in one hour (429 RATE_LIMITED), OFF unless
+configured. They stop only the preparation of a NEW operation: executing, reading, cancelling and acknowledging are never limited.
 """
 from __future__ import annotations
 
@@ -28,13 +30,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.appointments.models import OperationToken
 from app.v2.clinical.models import Encounter
 from app.v2.identity.api import _db, authenticated_mutation, authenticated_session
-from app.v2.identity.errors import ForbiddenError, InvalidStateError, OperationPendingError, ReasonNotAllowedError, ResourceNotFoundError
+from app.v2.identity.errors import ForbiddenError, InvalidStateError, OperationPendingError, RateLimitedError, ReasonNotAllowedError, ResourceNotFoundError
 from app.v2.identity.service import AuthenticatedSession
 from app.v2.shared.idempotency import TOKEN_PREFIX, key_digest
 from app.v2.shared.pagination import page_response
@@ -69,6 +71,11 @@ def issue_lock_key(organization_id, user_id, operation: str, target_type: str, t
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
+def issuer_lock_key(user_id) -> int:
+    """C08 OT-01: serializes every issue of one user, so that two requests on different targets cannot both take the last place."""
+    return int.from_bytes(hashlib.sha256(f"operation-issuer|{user_id}".encode()).digest()[:8], "big", signed=True)
+
+
 class IssueInput(BaseModel):
     model_config = ConfigDict(extra="forbid")  # RV22 OT-04: no mass assignment of state, user or key
     operation: OperationName
@@ -77,8 +84,16 @@ class IssueInput(BaseModel):
 
 
 class OperationTokenService:
-    def __init__(self, clock, encounters, documents) -> None:
+    def __init__(self, clock, encounters, documents, *, max_open: int | None = None, max_per_hour: int | None = None) -> None:
         self.clock, self.encounters, self.documents = clock, encounters, documents
+        self.max_open, self.max_per_hour = max_open, max_per_hour
+
+    def _within_limits(self, db, principal, now) -> bool:
+        """Counted under the per-user lock and in the transaction of the insert."""
+        own = select(func.count()).select_from(OperationToken).where(OperationToken.user_id == principal.user_id)
+        if self.max_open is not None and db.scalar(own.where(OperationToken.status == "ISSUED", OperationToken.usable_until > now)) >= self.max_open:
+            return False
+        return self.max_per_hour is None or db.scalar(own.where(OperationToken.created_at > now - timedelta(hours=1))) < self.max_per_hour
 
     def issue(self, db: DbSession, principal, *, operation: str, target_type: str, target_public_id: UUID) -> tuple[OperationToken, str]:
         if principal.active_role_code not in ISSUING_ROLES:
@@ -98,6 +113,9 @@ class OperationTokenService:
             # an UNSETTLED token of this caller for the same operation and target (issued and still usable, or consumed and
             # not acknowledged) refuses the issue with its opaque ids, so two tabs can never hold two live tokens for one
             # logical operation. No token row is locked here: an in-flight write is never waited for (no deadlock).
+            limited = self.max_open is not None or self.max_per_hour is not None
+            if limited:                              # always before the tuple lock: one order, no deadlock between two issues
+                db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": issuer_lock_key(principal.user_id)})
             db.execute(text("SELECT pg_advisory_xact_lock(:key)"),
                        {"key": issue_lock_key(principal.organization_id, principal.user_id, operation, target_type, target_public_id)})
             now = self.clock.now()
@@ -110,6 +128,8 @@ class OperationTokenService:
             ).order_by(OperationToken.created_at, OperationToken.id)).all()
             if pending:
                 raise OperationPendingError([str(value) for value in pending])
+            if limited and not self._within_limits(db, principal, now):
+                raise RateLimitedError()
             # No visibility check of the target here (no existence oracle): the binding is checked at execution, where
             # the normal authorization runs, and the result is shown only while the target is visible (status reads).
             token = OperationToken(user_id=principal.user_id, organization_id=principal.organization_id, operation=operation,

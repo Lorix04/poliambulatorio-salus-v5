@@ -1,5 +1,6 @@
 /** C03 Reception: pure rules behind the Reception pages. The server stays authoritative (ADR-043). */
 import { appointmentStatusCode } from "./clinical-projections.mjs";
+import { busyText, commandOutcome, isConflict, rateLimitedText } from "./manager-logic.mjs";
 
 export const ROME_TZ = "Europe/Rome";
 const dayParts = new Intl.DateTimeFormat("en-GB", { timeZone: ROME_TZ, year: "numeric", month: "2-digit", day: "2-digit" });
@@ -143,10 +144,18 @@ export function homonymMatches(candidates, draft) {
     .map((row) => ({ ...row, sameBirthDate: Boolean(draft.date_of_birth) && row.date_of_birth === draft.date_of_birth }));
 }
 
+/** R01-BL-22: the two refusals every write can meet, whatever it does; null for any other answer. */
+function waitText(error, nothing) {
+  const outcome = commandOutcome(error);
+  return outcome === "busy" ? busyText(nothing) : outcome === "rate_limited" ? rateLimitedText(nothing) : null;
+}
+
 /** Booking failure explanation; `clearSlot` says the chosen slot must be chosen again (C03-F19). */
 export function bookingFailure(error) {
   const status = Number(error?.status);
   const code = error?.code;
+  const wait = waitText(error, "la prenotazione non è stata registrata");
+  if (wait) return { message: wait, clearSlot: false };
   if (code === "SLOT_ALREADY_BOOKED") return { message: "L’orario scelto è stato appena occupato. Scegli un altro orario.", clearSlot: true };
   if (code === "IDEMPOTENCY_CONFLICT") return { message: "Questa prenotazione è già stata inviata con dati diversi. Scegli di nuovo l’orario e conferma.", clearSlot: true };
   if (code === "IDEMPOTENCY_REQUEST_IN_PROGRESS") return { message: "La prenotazione è ancora in elaborazione. Attendi qualche secondo e riprova: non verrà creato un duplicato.", clearSlot: false };
@@ -162,6 +171,8 @@ export function bookingFailure(error) {
 /** Appointment command failure (check-in, cancel, no-show, reschedule, closure): what changed and what to do. */
 export function commandFailure(error) {
   const status = Number(error?.status);
+  const wait = waitText(error);
+  if (wait) return wait;
   if (status === 412) return "I dati della visita sono cambiati nel frattempo. Chiudi e ricarica il dettaglio.";
   if (error?.code === "SLOT_ALREADY_BOOKED") return "L’orario scelto è stato appena occupato. Chiudi e scegli un altro orario tra quelli aggiornati.";
   if (status === 404) return "La visita non è più disponibile o non rientra più nel tuo perimetro. Chiudi e ricarica il dettaglio.";
@@ -192,7 +203,7 @@ const reasonText = (code) => REASON_LABELS.get(code) || code;
 
 /** ADR-044 D2: a refused rectification (409) leaves the responsible Doctor's path; other failures use the shared messages. */
 export function rectificationFailure(error) {
-  if (Number(error?.status) === 409) return "La rettifica non è più possibile: la visita risulta avviata o con attività cliniche, oppure il check-in non è più quello mostrato. Ricarica il dettaglio; se serve, contatta il medico responsabile.";
+  if (isConflict(error)) return "La rettifica non è più possibile: la visita risulta avviata o con attività cliniche, oppure il check-in non è più quello mostrato. Ricarica il dettaglio; se serve, contatta il medico responsabile.";
   return commandFailure(error);
 }
 
@@ -311,6 +322,8 @@ export function portalConflictNotice(action, view) {
 /** Portal command failure, by action: the invite and revoke endpoints use 404 and 409 for different reasons. */
 export function portalFailure(error, action) {
   const status = Number(error?.status);
+  const wait = waitText(error);
+  if (wait) return wait;
   if (status === 401 || status === 403) return "Non hai l’autorizzazione per questa operazione. Accedi di nuovo o contatta l’amministratore.";
   if (action === "invite" && status === 409) return "Invito non inviato: il paziente ha già un accesso attivo oppure non ha un indirizzo e-mail. La scheda è stata aggiornata.";
   if (action === "invite" && status === 404) return "Invito non inviato: il paziente non è più attivo o non è disponibile. La scheda è stata aggiornata.";
@@ -327,6 +340,7 @@ export function contactSaveFailure(error) {
   if (!Number.isFinite(status) || status <= 0) return "Salvataggio non riuscito. Verifica la connessione e riprova.";
   if (status === 401 || status === 403) return "Salvataggio non riuscito: non hai l’autorizzazione per questa operazione. Accedi di nuovo o contatta l’amministratore.";
   if (status === 404) return "Salvataggio non riuscito: la scheda non è più disponibile o non rientra più nel tuo perimetro. Ricarica la pagina.";
+  if (commandOutcome(error) === "busy") return busyText("i contatti non sono stati salvati");
   if (status === 409) return "Salvataggio non riuscito: il paziente non è più attivo, quindi i contatti non possono essere modificati.";
   if (status === 422) return "Salvataggio non riuscito: controlla i dati inseriti (e-mail e indirizzo fino a 320 caratteri, telefono fino a 64 caratteri).";
   if (status === 429 || status >= 500) return "Salvataggio non riuscito: il servizio non è momentaneamente disponibile. Riprova tra qualche istante.";

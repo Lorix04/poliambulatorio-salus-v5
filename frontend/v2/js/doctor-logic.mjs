@@ -66,6 +66,10 @@ function settledOutcome(error, { retrySafe, confirmed }) {
   if (status === 401) return SESSION;
   return null;
 }
+/** C08 (R01-BL-22): the server gave up waiting for a lock and rolled back, so the refusal is certain and nothing else is wrong.
+ * Never sent again by itself. Null for any other error. */
+const contended = (error, nothing = "questa richiesta non ha modificato nulla") => (statusOf(error) === 409 && error?.code === "LOCK_WAIT_TIMEOUT"
+  ? { kind: "busy", message: `Un’altra operazione stava usando gli stessi dati: ${nothing}.`, detail: "Attendi qualche secondo e riprova." } : null);
 /** Text of an outcome for places that show a single string (reason dialogs). */
 export const outcomeText = (outcome) => [outcome.message, outcome.detail].filter(Boolean).join(" ");
 /** C05.1 review A11Y-C051-02: in a reason dialog a write that may already be applied (confirmed, uncertain) is not an
@@ -184,6 +188,8 @@ export function serverOperationNotice(result) {
     detail: "Nessun nuovo dato è stato inviato. Ricarica la pagina e controlla lo storico; se il valore non risulta registrato, riprova." };
   if (result.kind === "not-reconcilable") return { kind: "uncertain", message: `L’esito di un invio precedente non è più verificabile con le tue autorizzazioni attuali${when}.`,
     detail: "Controlla lo storico prima di procedere.", action: "Ho controllato lo storico" };
+  // C08-D (OT-01): the server limits how many operations an account may open; refused before anything was sent.
+  if (Number(result.error?.status) === 429) return { kind: "failed", message: "Troppe registrazioni in poco tempo.", detail: "Nessun dato è stato inviato. Ciò che non è registrato resta nei campi: attendi qualche minuto e riprova." };
   if (Number(result.error?.status) === 401) return { kind: "session", message: "Sessione scaduta.", detail: "Accedi di nuovo: nessun dato è stato inviato." };
   return { kind: "failed", message: "Impossibile verificare gli invii precedenti.", detail: "Nessun dato è stato inviato. Riprova tra poco." };
 }
@@ -227,6 +233,8 @@ export function replayNotice(result, written) {
   return head;
 }
 
+/** The server refuses a longer body (reports/api.py). */
+export const REPORT_BODY_LIMIT_TEXT = "100.000";
 const IDEMPOTENT_REPORT_ACTIONS = new Set(["create", "upload"]);
 /** D-06 / CS-04 / FE-49: report create, save, finalize, amendment, invalidation and upload failures by status. */
 export function reportMutationFailure(error, action) {
@@ -235,7 +243,8 @@ export function reportMutationFailure(error, action) {
   // CS-C051-04: an uncertain text save is verified by reloading, which replaces the unsaved text: warn first.
   if (settled?.kind === "uncertain" && (action === "draft" || action === "amendments")) return { ...settled,
     detail: "Copia il testo che hai scritto, poi ricarica la pagina e verifica lo stato prima di ripetere l’operazione." };
-  if (settled) return settled;
+  const busy = settled || contended(error);
+  if (busy) return busy;
   const status = statusOf(error);
   if (status === 412) return { kind: "stale", message: "Il referto è stato modificato in un’altra sessione.",
     detail: "Copia il testo che hai scritto prima di ricaricare: «Ricarica la versione corrente» lo sostituisce con la versione salvata." };
@@ -247,7 +256,9 @@ export function reportMutationFailure(error, action) {
   if (status === 403) return { kind: "forbidden", message: "Operazione non consentita al tuo ruolo.", detail: null };
   if (status === 413) return { kind: "invalid", message: "File troppo grande (massimo 10 MB).", detail: null };
   if (status === 415) return { kind: "invalid", message: "Formato del file non accettato: usa PDF, JPEG o PNG.", detail: null };
-  if (status === 422) return { kind: "invalid", message: action === "upload" ? "File non accettato: controlla il file selezionato." : "Dati non validi: controlla i campi obbligatori e il motivo.", detail: null };
+  if (status === 422) return { kind: "invalid", message: action === "upload" ? "File non accettato: controlla il file selezionato."
+    : action === "entered-in-error" ? "Dati non validi: controlla il motivo."
+    : `Dati non validi: il testo può avere al massimo ${REPORT_BODY_LIMIT_TEXT} caratteri.${{ amendments: " Controlla anche il motivo.", create: " Controlla anche il tipo." }[action] || ""}`, detail: null };
   // Any other refusal (4xx) is certain: nothing was written.
   const failed = { draft: "Bozza non salvata.", finalize: "Finalizzazione non completata.", amendments: "Correzione non completata.",
     "entered-in-error": "Invalidazione non completata.", create: "Bozza non creata.", upload: "Caricamento non completato." }[action];
@@ -269,7 +280,8 @@ export function amendmentOutcome(outcome, current, baseVersion) {
 /** RV-FE F4: correction or invalidation of an observation, or invalidation of an encounter, worded for that record. */
 export function recordMutationFailure(error, resource) {
   const settled = settledOutcome(error, { retrySafe: false, confirmed: resource === "encounter" ? "Invalidazione registrata." : "Operazione sul valore registrata." });
-  if (settled) return settled;
+  const busy = settled || contended(error);
+  if (busy) return busy;
   const status = statusOf(error); const what = resource === "encounter" ? "L’accesso" : "Il valore";
   if (status === 412) return { kind: "stale", message: `${what === "Il valore" ? "Il valore è stato modificato" : "L’accesso è stato modificato"} in un’altra sessione.`,
     detail: "Chiudi la finestra e ricarica la pagina per vedere la versione corrente." };
@@ -290,8 +302,8 @@ export function assertionFailure(error, kind) {
   if (status === 409 && kind === "allergies" && error.code === "RESOURCE_CONFLICT") return { kind: "duplicate",
     message: "Questa allergia è già registrata come attiva per il paziente: non può essere registrata una seconda volta.", detail: null };
   // R01 closure Q05: the server gave up waiting for a lock and rolled back; the token is unused, a new attempt is a new operation.
-  if (status === 409 && error?.code === "LOCK_WAIT_TIMEOUT") return { kind: "busy",
-    message: `Un’altra operazione stava usando gli stessi dati: ${kind === "participants" ? "questa richiesta non ha assegnato l’attività" : "la voce non è stata registrata"}.`, detail: "Attendi qualche secondo e riprova." };
+  const busy = contended(error, kind === "participants" ? "questa richiesta non ha assegnato l’attività" : "la voce non è stata registrata");
+  if (busy) return busy;
   if (status === 409 && error?.code === "IDEMPOTENCY_CONFLICT") return { kind: "conflict",
     message: "I dati sono cambiati rispetto al tentativo precedente: la voce non è stata registrata.", detail: "Ricarica la pagina e verifica prima di registrare di nuovo." };
   if (status === 409) return { kind: "conflict", message: "La voce non è stata registrata: lo stato dell’accesso non consente la registrazione.", detail: "Ricarica la pagina." };
@@ -305,7 +317,8 @@ export function assertionFailure(error, kind) {
  * C05.1 EXT-C05-01: a 5xx or a lost response may follow the committed transition (If-Match: reload to verify). */
 export function encounterCommandFailure(error, { completing = false } = {}) {
   const settled = settledOutcome(error, { retrySafe: false, confirmed: completing ? "Completamento dell’accesso registrato." : "Avvio dell’accesso registrato." });
-  if (settled) return settled;
+  const busy = settled || contended(error);
+  if (busy) return busy;
   const status = statusOf(error);
   if (status === 412) return { kind: "stale", message: "L’accesso è stato aggiornato in un’altra sessione.", detail: "Ricarica la pagina per vedere lo stato corrente." };
   if (status === 404) return { kind: "gone", message: "Questo accesso non è più disponibile.", detail: "Il check-in potrebbe essere stato rettificato dalla segreteria oppure l’autorizzazione è stata revocata. I dati del paziente non sono più mostrati." };

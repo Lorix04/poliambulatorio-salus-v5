@@ -610,3 +610,19 @@
  * named scroll region (dataTable .table-wrap) as the fallback. */
 .gov-privacy .gov-privacy-list td{overflow-wrap:anywhere}
 @media (min-width:64rem) and (max-width:69.99rem){.gov-privacy .gov-grid--side{grid-template-columns:minmax(0,1fr)}}
+
+/* C08-E — administrative commands of the structure pages. */
+.gov-command-outcome:empty{display:none}
+.gov-command-outcome:focus-visible{outline:3px solid var(--salus-focus);outline-offset:2px}
+.gov-page-commands{display:flex;flex-wrap:wrap;gap:.75rem;margin-block-end:1rem}
+.gov-row-actions{display:flex;flex-wrap:wrap;gap:.4rem}
+.gov-detail-actions{flex-wrap:wrap;gap:.6rem}
+/* R01-BL-10: a dialog taller than the window keeps its commands in view; not when the window is too low to show the rest. */
+.gov-practitioner-deactivate{max-height:calc(100dvh - 1.5rem);overflow:auto}
+@media(min-height:24rem){.state-dialog.gov-practitioner-deactivate .dialog__actions{position:sticky;bottom:0;border-top:1px solid var(--salus-border);background:var(--salus-surface)}.gov-practitioner-deactivate{scroll-padding-block:1rem 5.5rem}}
+.gov-command-dialog{text-align:start}
+.gov-command-form .dialog__body{display:grid;justify-items:stretch;gap:.85rem}
+.gov-command-form .dialog__body :is(h2,p){margin:0}
+.gov-command-dialog{max-height:calc(100dvh - 1.5rem);overflow:auto}
+.gov-command-form :is(input,select){min-height:2.75rem;font-size:1rem}
+.gov-command-form [aria-invalid="true"]{border-color:var(--salus-danger)}

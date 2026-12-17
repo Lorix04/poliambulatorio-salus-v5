@@ -47,15 +47,12 @@ class PatientService:
         if principal.active_role_code != "PATIENT":
             raise ForbiddenError()
 
-    def active_link(self, db: DbSession, principal: Principal, *, lock: bool = False) -> PatientAccountLink:
+    def active_link(self, db: DbSession, principal: Principal) -> PatientAccountLink:
         self._patient_role(principal)
-        statement = select(PatientAccountLink).where(
+        link = db.scalar(select(PatientAccountLink).where(
             PatientAccountLink.user_id == principal.user_id,
             PatientAccountLink.status == "ACTIVE",
-        )
-        if lock:
-            statement = statement.with_for_update()
-        link = db.scalar(statement)
+        ))
         if link is None:
             raise ForbiddenError()
         return link
@@ -512,6 +509,14 @@ class PatientService:
             db.execute(select(Patient.id).where(
                 Patient.public_id == patient_public_id, Patient.organization_id == principal.organization_id,
             ).with_for_update())
+            # C04.2 review L36 row 4: an activation committed after the unlocked read, so the link now names an account this
+            # transaction did not lock first (a login could add a session after the sweep below). Nothing has changed yet:
+            # Reception retries and the retry locks the account. C08.1 (C08-Q12): decided here, before the link is asked,
+            # because that patient may be saving the profile (link FOR SHARE, patient wanted) and the two would deadlock.
+            # Under the patient row the answer is final: every move to ACTIVE takes that row first.
+            current_link, current_account = self._live_link_ids(db, scoped)
+            if current_link == link_id and current_account != account_id:
+                raise InvalidStateError()
             # C03 review R10: invitation -> link, as activate_portal_invitation.
             db.execute(
                 select(Invitation.id)
@@ -522,11 +527,6 @@ class PatientService:
             link = db.scalar(scoped.where(PatientAccountLink.id == link_id).with_for_update(of=PatientAccountLink))
             if link is None:
                 raise ResourceNotFoundError()
-            if link.user_id != account_id:
-                # C04.2 review L36 row 4: an activation committed after the unlocked read, so the link now names an account
-                # this transaction did not lock first (a login could add a session after the sweep below). Nothing has
-                # changed yet: Reception retries and the retry locks the account.
-                raise InvalidStateError()
             now = self.clock.now()
             pending = link.status == "PENDING"
             if link.user_id is not None:
@@ -605,7 +605,10 @@ class PatientService:
 
     def update_own(self, db: DbSession, principal: Principal, *, changes: dict[str, str | None], if_match: str | None, request_id: str | None) -> Patient:
         with db.begin():
-            link = self.active_link(db, principal, lock=True)
+            # C08.1 (C08-Q12): the transaction guard (identity/service.py) already holds the account and this link FOR SHARE, so
+            # a revocation waits for this save. Asking the link FOR UPDATE too deadlocked two simultaneous saves, each
+            # holding the other's share. The patient row orders the writers: the second one reads the new version (412).
+            link = self.active_link(db, principal)
             patient = db.get(Patient, link.patient_id, with_for_update=True)
             if patient is None or patient.status != "ACTIVE":
                 raise ResourceNotFoundError()

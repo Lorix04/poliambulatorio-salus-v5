@@ -42,6 +42,7 @@ from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.scheduling.service import ComputedSlot, SchedulingService
 from app.v2.scheduling.models import ScheduleBlock
 from app.v2.shared.clock import Clock
+from app.v2.shared.lock_wait import same_key_in_progress
 
 if TYPE_CHECKING:
     from app.v2.clinical.care_relationships import CareRelationshipService
@@ -136,16 +137,18 @@ class AppointmentService:
         now = self.clock.now()
         try:
             with db.begin():
-                self.locks.acquire(db, {("idempotency", principal.user_id, self.ENDPOINT, idempotency_key)})
-                record = db.scalar(
-                    select(IdempotencyRecord)
-                    .where(
-                        IdempotencyRecord.user_id == principal.user_id,
-                        IdempotencyRecord.endpoint == self.ENDPOINT,
-                        IdempotencyRecord.idempotency_key == idempotency_key,
+                db.connection()                      # begins here: a wait of the authorization guard is not a wait on the key
+                with same_key_in_progress():         # C08 Q05: the holder may be this same booking, about to commit
+                    self.locks.acquire(db, {("idempotency", principal.user_id, self.ENDPOINT, idempotency_key)})
+                    record = db.scalar(
+                        select(IdempotencyRecord)
+                        .where(
+                            IdempotencyRecord.user_id == principal.user_id,
+                            IdempotencyRecord.endpoint == self.ENDPOINT,
+                            IdempotencyRecord.idempotency_key == idempotency_key,
+                        )
+                        .with_for_update()
                     )
-                    .with_for_update()
-                )
                 if record is not None:
                     if record.request_fingerprint != request_fingerprint:
                         raise IdempotencyConflictError()

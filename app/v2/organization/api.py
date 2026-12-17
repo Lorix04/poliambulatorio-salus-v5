@@ -8,7 +8,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session as DbSession
 
 from app.v2.authorization.service import AuthorizationService, Principal
@@ -85,6 +85,7 @@ HEALTH_MANAGER_INVITABLE_ROLES = frozenset({"RECEPTION", "DOCTOR", "NURSE"})
 
 
 class StaffAccountInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     organization_public_id: UUID
     location_public_id: UUID | None = None
     email: str = Field(min_length=3, max_length=320)
@@ -285,9 +286,9 @@ def list_clinical_codes(request: Request, pagination: PageParams = Depends(), db
 
 
 @router.get("/staff")
-def list_staff(request: Request, pagination: PageParams = Depends(), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)) -> dict[str, object]:
+def list_staff(request: Request, archived: bool = Query(False), pagination: PageParams = Depends(), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)) -> dict[str, object]:
     principal = _require(request, db, authenticated, "staff.read")
-    rows, total = _service(request).list_staff(db, principal, pagination.page, pagination.page_size)
+    rows, total = _service(request).list_staff(db, principal, pagination.page, pagination.page_size, archived=archived)
     return _list(request, [{"public_id": str(row.public_id), "employee_code": row.employee_code, "first_name": row.first_name, "last_name": row.last_name, "status": row.status} for row in rows], pagination.page, pagination.page_size, total)
 
 
@@ -385,6 +386,7 @@ def provision_staff_account(payload: StaffAccountInput, request: Request, db: Db
         principal,
         organization_public_id=payload.organization_public_id,
         location_public_id=payload.location_public_id,
+        request_id=_request_id(request),
     )
     result = request.app.state.identity_service.provision_staff_user(
         db, email=payload.email, role_code=payload.role_code,

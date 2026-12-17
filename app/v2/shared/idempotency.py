@@ -13,8 +13,8 @@ No clinical content is stored: the record keeps the key, a SHA-256 fingerprint o
 resource type and the resource public id. TTL: ``RETENTION`` (24 h) sets ``expires_at``; a record is never treated as
 absent while it exists (a late retry is still deduplicated). Expired records are deleted only by the owner-run
 maintenance call ``purge_expired_idempotency_records`` (the runtime role has no DELETE on the table); booking records
-are not touched by it. Reviews DB M-1 / C051-S4: no scheduler calls it yet, so until an owner job exists records are kept
-(metadata only); the runbook is in docs/v2/api-contracts.md (C05.1 section) and the item is in the mandatory backlog.
+are not touched by it. C08 OT-01: the owner-run command ``python -m app.v2.operations.retention`` removes expired operation
+tokens and, only when asked, these records (docs/v2/operations-plan.md); no scheduler runs either of them yet.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from app.v2.appointments.models import IdempotencyRecord, OperationToken
 from app.v2.identity.errors import (IdempotencyConflictError, IdempotencyInProgressError, OperationCancelledError, OperationExpiredError,
                                     OperationUnknownError)
 from app.v2.scheduling.locks import SchedulingLockManager
+from app.v2.shared.lock_wait import same_key_in_progress
 
 RETENTION = timedelta(hours=24)
 KEY_PATTERN = r"^[A-Za-z0-9_-]{16,128}$"
@@ -76,6 +77,11 @@ class IdempotencyGuard:
         """Serialize the key; return the stored result public id for a replay, None for a first execution."""
         if request is None:
             return None
+        db.connection()                              # begins here: a wait of the authorization guard is not a wait on the key
+        with same_key_in_progress():
+            return self._claim(db, principal, request, resource_type=resource_type)
+
+    def _claim(self, db: Session, principal, request: IdempotencyRequest, *, resource_type: str) -> UUID | None:
         if request.is_token:
             return self._claim_token(db, principal, request, resource_type=resource_type)
         self.locks.acquire(db, {("idempotency", principal.user_id, request.operation, request.key)})

@@ -6,6 +6,19 @@ const DAY = 86400000;
 /** The Europe/Rome calendar day (YYYY-MM-DD) of an instant. */
 export const romeDay = (instant = new Date()) => ROME.format(instant);
 
+const ROME_OFFSET = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Rome", timeZoneName: "longOffset" });
+
+/** The instant (ISO, UTC) at which a Europe/Rome calendar day begins; null for an empty field. Used by the audit filters. */
+export function auditDayBoundary(day, daysLater = 0) {
+  if (!day) return null;
+  // Compute the calendar date in UTC first. Rome's DST transitions do not occur at midnight.
+  const midnight = new Date(day + "T00:00:00Z");
+  midnight.setUTCDate(midnight.getUTCDate() + daysLater);
+  const offset = ROME_OFFSET.formatToParts(midnight).find((part) => part.type === "timeZoneName").value;
+  const localMidnight = midnight.toISOString().slice(0, -1) + (offset.slice(3) || "Z");
+  return new Date(localMidnight).toISOString();
+}
+
 /** A calendar day shifted by whole days (no time-of-day, so DST cannot drift it). */
 export function addDays(day, days) {
   const [y, m, d] = day.split("-").map(Number);
@@ -84,6 +97,9 @@ export function commandOutcome(error) {
   if (status === 400 || status === 422) return "validation";
   return "refused";
 }
+
+/** A 409 that speaks of the data. A given up lock wait (Q05) is a 409 too, but nothing changed and nothing is in conflict. */
+export const isConflict = (error) => Number(error?.status) === 409 && error.code !== "LOCK_WAIT_TIMEOUT";
 
 /** A blocked confirmation is never re-enabled in the same dialog: the user closes it and starts again from the re-read list. */
 export const blocksRetry = (outcome) => outcome === "conflict" || outcome === "uncertain" || outcome === "session" || outcome === "confirmed";

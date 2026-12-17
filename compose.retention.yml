@@ -1,0 +1,39 @@
+# C08.1 OT-01: the daily run of the token retention. PREPARED, NOT SCHEDULED: nothing starts this service by itself (profile, no
+# restart). Runbook: docs/v2/operations-plan.md, «Esecuzione giornaliera».
+# A project of its own, used ALONE: it joins the existing network of the application and cannot create, change or restart anything of it.
+# Its identity is the schema owner already used by `migrate`, never the one of the application. The confirmation of a deletion is
+# given in the command of the run and never in this file.
+services:
+  token-retention:
+    image: salus-v2-app:${SALUS_IMAGE_TAG:?SALUS_IMAGE_TAG mancante}
+    pull_policy: never                # the owner credential is given only to the image built here
+    profiles: ["retention"]
+    user: "10001:10001"
+    read_only: true
+    command: ["python", "-m", "app.v2.operations.retention_job", "--environment", "${SALUS_APP_ENV:-production_like}",
+              "--target-database", "${SALUS_DATABASE_NAME:-salus_production_like}", "--log-directory", "/var/log/salus-retention"]
+    environment:
+      APP_ENV: ${SALUS_APP_ENV:-production_like}
+      ORGANIZATION_TIMEZONE: Europe/Rome
+      SALUS_TEST_DATABASE: ${SALUS_TEST_DATABASE:-}
+      DATABASE_URL_FILE: /run/secrets/migration_database_url
+    volumes:
+      - ${SALUS_RETENTION_LOG_DIRECTORY:?SALUS_RETENTION_LOG_DIRECTORY mancante}:/var/log/salus-retention
+    secrets:
+      - migration_database_url
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - backend
+    restart: "no"
+
+secrets:
+  migration_database_url:
+    file: ${SALUS_MIGRATION_DATABASE_URL_FILE:?set SALUS_MIGRATION_DATABASE_URL_FILE}
+
+networks:
+  backend:
+    external: true
+    name: ${SALUS_RETENTION_NETWORK:?SALUS_RETENTION_NETWORK mancante}

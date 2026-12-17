@@ -36,9 +36,9 @@ class ExpectedCounts(BaseModel):
 
 
 class LifecycleInput(BaseModel):
-    """reason_code: closed lists for the deactivation of a practitioner (and of a StaffMember linked to one) and for the
-    archive of a practitioner or a StaffMember (422 REASON_NOT_ALLOWED). expected_counts: required for those deactivations,
-    checked when sent for a StaffMember without a practitioner, refused (422) for every other operation."""
+    """reason_code: closed lists for the deactivation of a practitioner (and of a StaffMember linked to one, or of a Nurse) and
+    for the archive, restore and activation of a practitioner or a StaffMember (422 REASON_NOT_ALLOWED). expected_counts:
+    required for those deactivations, checked when sent for any other StaffMember, refused (422) for every other operation."""
     reason_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Z0-9_]+$")
     expected_counts: ExpectedCounts | None = None
 

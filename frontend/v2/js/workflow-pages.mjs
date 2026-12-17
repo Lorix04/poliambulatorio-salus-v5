@@ -558,7 +558,7 @@ export function reasonDialog({ title, message, contextRows = [], consequences = 
   const confirm = h("button", { className: `button${danger ? " button--danger" : ""}`, type: "submit", text: confirmLabel });
   form.lastChild.append(cancel, confirm);
   form.onsubmit = async (event) => {
-    event.preventDefault(); if (validationSummary(form)) return; setBusy(confirm, true);
+    event.preventDefault(); if (validationSummary(form)) return; setBusy(confirm, true); cancel.disabled = true;
     try { await onConfirm(form.elements.reason.value); dialog.close(); }
     catch (error) {
       // C05.1 A11Y-C051-02: errorMessage may return { text, tone, settled } for a write that may already be applied; then
@@ -568,7 +568,7 @@ export function reasonDialog({ title, message, contextRows = [], consequences = 
       if (settled) confirm.remove();
     }
     finally {
-      setBusy(confirm, false);
+      setBusy(confirm, false); cancel.disabled = false;
       // Round-4 review S2 (as A1): disabling the focused confirm moved focus to <body>; after a failure the error takes it.
       if (dialog.open && !dialog.contains(document.activeElement)) form.querySelector(".alert")?.focus();
     }

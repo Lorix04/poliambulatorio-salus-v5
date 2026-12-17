@@ -251,3 +251,34 @@ body:has(.administration-shell) .state-dialog__summary dd { overflow-wrap: anywh
   .administration-main .admin-info-banner .admin-symbol { width: 2rem; height: 2rem; }
   .administration-main .admin-info-banner p { font-size: .86rem; }
 }
+
+/* C08 — overview figures, security events and account commands. */
+.administration-main .admin-card h2 { margin-block-start: 0; }
+.admin-figures { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,11rem),1fr)); gap: .75rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+.admin-figure__link {
+  display: grid;
+  gap: .2rem;
+  min-block-size: 44px;
+  padding: .8rem .95rem;
+  border: 1px solid var(--salus-border);
+  border-radius: var(--radius-md);
+  color: var(--salus-admin-ink);
+  text-decoration: none;
+}
+.admin-figure__link:hover { background: var(--salus-admin-soft); }
+.admin-figure__link:hover .admin-figure__label { text-decoration: underline; }
+.admin-figure__label { color: var(--salus-admin-muted); }
+.admin-figure__value { font-size: 1.35rem; overflow-wrap: anywhere; }
+.admin-figures__read-at, .admin-security-count { margin: 0 0 1rem; color: var(--salus-admin-muted); }
+.administration-main--overview .admin-card + .admin-card { margin-block-start: 1rem; }
+.administration-main .admin-security-filters { grid-template-columns: repeat(auto-fit,minmax(min(100%,11rem),1fr)); }
+.administration-main .admin-security-filters .field { min-width: 0; }
+.administration-main .admin-security-filters :is(input,select) { min-width: 0; width: 100%; }
+.admin-security-feedback:not(:empty) { margin-block-end: 1rem; }
+.admin-status-reason { min-width: min(100%,14rem); }
+.admin-security-events { margin: 1rem 0 0; }
+.admin-invitation .summary-list { margin-block: .5rem 1rem; }
+#admin-account-notice { margin-block-end: 1rem; }
+.admin-form-error { display: grid; gap: .6rem; justify-items: start; }
+.admin-form-error .alert { width: 100%; }
+@media (min-width:64rem) { .administration-main--detail #admin-account-notice { margin-block-start: 1rem; } }

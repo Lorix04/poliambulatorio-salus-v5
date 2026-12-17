@@ -4,6 +4,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 from playwright.sync_api import expect, sync_playwright
@@ -37,11 +38,13 @@ def collect_screens(test, page, path, config):
             ("account", path, ".admin-detail-heading"),
             ("nuovo", "/administration/users/new", "#staff-organization option[value]:not([value=''])"),
             ("ruoli", "/administration/roles", ".admin-data-table"),
-            ("sessioni", "/administration/sessions", ".administration-main--sessions h1"),
+            ("sessioni", "/administration/sessions", ".admin-user-table a[href$='?view=sessions']"),
             ("sicurezza", "/administration/security", ".administration-main--security h1"),
         ):
             test.go(page, route)
             expect(page.locator(ready).first).to_have_count(1)
+            if name == "sessioni":
+                expect(page.get_by_role("heading", name="Sessioni per account", level=1)).to_be_visible()
             assert_reflow(page)
             shot(page, name, width)
         test.go(page, path + "/assignment")
@@ -107,7 +110,7 @@ def premium_assignment(test, page, path, user, former, config):
     assigned = test.action(page, "/roles", lambda: button(form, "Conferma riassegnazione").click(), 201)
     expect(page).to_have_url(test.origin + path)
     page.reload()
-    expect(page.get_by_text("Sede B sintetica", exact=True).first).to_be_visible()
+    expect(page.get_by_role("cell", name=re.compile(r"Sede B sintetica · MACRO-B$"))).to_be_visible()
     new_data = data(test.get(page, endpoint))["assignment"]
     assert (new_data["role_code"], new_data["organization_public_id"], new_data["location_public_id"]) == (
         "RECEPTION", config["org"], config["alternate"])
@@ -147,6 +150,7 @@ def check_remaining(test, page, target, account, endpoint, config):
     assert revoked.ok and revoked.json()["items"]
 
     restored = test.open("MANAGED", role="RECEPTION")
+    page.get_by_label("Motivo della modifica").select_option("ADMIN_REQUEST")
     button(page, "Sospendi account").click()
     status_dialog = page.get_by_role("dialog", name="Sospendi account?")
     expect(status_dialog).to_contain_text(account)
@@ -155,6 +159,7 @@ def check_remaining(test, page, target, account, endpoint, config):
     assert test.get(restored, "/auth/session").status == 401
     page.reload()
     expect(page.locator(".admin-detail-title")).to_contain_text("Sospeso")
+    page.get_by_label("Motivo della modifica").select_option("ADMIN_REQUEST")
     button(page, "Riattiva account").click()
     status_dialog = page.get_by_role("dialog", name="Riattiva account?")
     expect(status_dialog).to_contain_text(account)
@@ -200,6 +205,7 @@ def check_remaining(test, page, target, account, endpoint, config):
     button_route = f"/administration/users/{created['public_id']}"
     page.get_by_role("link", name="Apri", exact=True).click()
     expect(page).to_have_url(test.origin + button_route)
+    page.get_by_label("Motivo della modifica").select_option("ADMIN_REQUEST")
     button(page, "Disabilita account").click()
     disable = page.get_by_role("dialog", name="Disabilita account?")
     expect(disable).to_contain_text("fase54-nuovo-account@demo.example.com")

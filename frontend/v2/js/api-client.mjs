@@ -150,7 +150,7 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     listRooms: (page = 1, pageSize = 100) => request(`/api/v2/rooms?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listPractitioners: (page = 1, pageSize = 100) => request(`/api/v2/practitioners?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listSpecialties: (page = 1, pageSize = 25) => request(`/api/v2/specialties?page=${page}&page_size=${pageSize}`, { unwrap: false }),
-    listStaff: (page = 1, pageSize = 25) => request(`/api/v2/staff?page=${page}&page_size=${pageSize}`, { unwrap: false }),
+    listStaff: (page = 1, pageSize = 25, filters = {}) => request(`/api/v2/staff?${query({ page, page_size: pageSize, ...filters })}`, { unwrap: false }),
     firstAvailable: (values) => request(`/api/v2/availability/first?${query(values)}`),
     // C04.1 F61: across the offering sites (no location); not unwrapped, the response also states the searched range
     firstAvailableAcross: (values) => request(`/api/v2/availability/first?${query(values)}`, { unwrap: false }),
@@ -234,7 +234,7 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     governanceLocations: (page = 1) => request(`/api/v2/governance/locations?page=${page}`, { unwrap: false }),
     governanceRooms: (page = 1) => request(`/api/v2/governance/rooms?page=${page}`, { unwrap: false }),
     governanceServices: (page = 1, filters = {}) => request(`/api/v2/governance/services?${query({ page, ...filters })}`, { unwrap: false }),
-    governancePractitioners: (page = 1) => request(`/api/v2/governance/practitioners?page=${page}`, { unwrap: false }),
+    governancePractitioners: (page = 1, filters = {}) => request(`/api/v2/governance/practitioners?${query({ page, ...filters })}`, { unwrap: false }),
     createAvailabilityTemplate: (body) => request("/api/v2/admin/availability-templates", { method: "POST", authenticated: true, body }),
     createAvailabilityException: (body) => request("/api/v2/admin/availability-exceptions", { method: "POST", authenticated: true, body }),
     createClosureDay: (body) => request("/api/v2/admin/closure-days", { method: "POST", authenticated: true, body }),
@@ -246,6 +246,11 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     // C07 DEC-C07-06: counts-only preview, then the lifecycle transition with the ETag of the preview.
     lifecycleImpact: (resource, id) => request(`/api/v2/admin/lifecycle/${resource}/${id}/impact`, { unwrap: false }),
     changeLifecycle: (resource, id, action, etag, body) => request(`/api/v2/admin/lifecycle/${resource}/${id}/${action}`, { method: "POST", authenticated: true, unwrap: false, extraHeaders: { "If-Match": etag }, body }),
+    // C08-E: creation of the structure and activation of a draft service (existing contracts).
+    createLocation: (body) => request("/api/v2/admin/locations", { method: "POST", authenticated: true, body }),
+    createRoom: (body) => request("/api/v2/admin/rooms", { method: "POST", authenticated: true, body }),
+    createService: (body) => request("/api/v2/admin/services", { method: "POST", authenticated: true, body }),
+    changeServiceStatus: (id, etag, status) => request(`/api/v2/admin/services/${id}/status`, { method: "PATCH", authenticated: true, unwrap: false, extraHeaders: { "If-Match": etag }, body: { status } }),
     governancePrivacyNotices: (page = 1) => request(`/api/v2/governance/privacy-notices?page=${page}`, { unwrap: false }),
     governanceCareRelationships: (page = 1) => request(`/api/v2/governance/care-relationships?page=${page}`, { unwrap: false }),
     // C07 DEC-C07-17: server-side aggregates (counts only).

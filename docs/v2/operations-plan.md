@@ -339,3 +339,73 @@ Il worker F12 è un processo separato (`python -m app.v2.notifications.worker`,
 con `--once` per job/smoke). Usa batch da 25, lease di 30 secondi e backoff
 esponenziale con jitter deterministico e limite di un'ora. Logga soltanto public
 event ID, tipo, tentativo, risultato e categoria di errore: mai payload o body.
+
+## Conservazione dei token operativi (C08, OT-01)
+
+`python -m app.v2.operations.retention` rimuove i token operativi oltre i 30 giorni. Richiede il proprietario dello schema: il ruolo dell'applicazione non ha `DELETE` su queste tabelle ed è rifiutato. Con Compose si usa il servizio delle migrazioni, che ha già quella credenziale. `COMPOSE` indica qui sotto il comando abituale dell'installazione, con i suoi `--env-file`, `-p` e `-f`.
+
+1. **Verifica.** Backup recente e integro; nome del database confermato.
+2. **Simulazione (predefinita).** `COMPOSE run --rm migrate python -m app.v2.operations.retention --target-database NOME`: stampa i soli conteggi, per stato, e non modifica nulla.
+3. **Autorizzazione.** Chi gestisce il servizio approva il conteggio. La prima esecuzione su un ambiente condiviso va autorizzata a parte.
+4. **Esecuzione.** `COMPOSE run --rm -e SALUS_RETENTION_CONFIRM=NOME migrate python -m app.v2.operations.retention --target-database NOME --apply`. La conferma si scrive ogni volta nel comando, mai in un file Compose o di ambiente. Opzioni: `--batch-size` (500, massimo 5000), `--max-batches` (200), `--pause-ms`, `--grace-minutes` (60), `--rows`. Il margine copre la differenza tra l'orologio del database e quello dell'applicazione: non va ridotto sotto di essa.
+5. **Controllo.** Esito e conteggi finali; una nuova simulazione deve dare zero, salvo righe in uso. Il comando non lascia tracce nel database: la riga finale va conservata nel registro delle attività.
+
+| Codice | Esito | Azione |
+|---|---|---|
+| 0 | completato | nessuna |
+| 1 | errore | leggere la categoria; i lotti già confermati restano |
+| 2 | rifiutato (ambiente, nome, ruolo) | correggere la richiesta |
+| 3 | un'altra esecuzione è in corso | attendere |
+| 4 | incompleto (interruzione o limite di lotti) | ripetere: riprende da dove è arrivato |
+
+- Ogni lotto è una transazione breve. Una riga tenuta da una richiesta in corso è saltata, mai attesa. Una sola esecuzione per volta per database.
+- L'uscita contiene solo conteggi, durata ed esito.
+- **Limite delle conferme.** Il nome ripetuto protegge da un errore di battitura, non dalla scelta dell'ambiente sbagliato: per quello serve l'autorizzazione del passo 3.
+- **`--rows idempotency-records`** va autorizzato a parte. Rimuove le chiavi cliniche semplici (senza prefisso `op_`) dopo 24 ore: se un client ripetesse la stessa richiesta più tardi, il server la registrerebbe di nuovo. L'interfaccia Salus usa solo token `op_`, che non hanno questo limite.
+- **Downgrade.** La migrazione dei token rifiuta di tornare indietro finché resta una riga. Il processo rimuove solo quelle scadute: non è un modo per forzare un downgrade.
+- **Limite di emissione.** `SALUS_OPERATION_TOKENS_MAX_OPEN` (token ancora utilizzabili) e `SALUS_OPERATION_TOKENS_MAX_PER_HOUR` (emissioni nell'ultima ora), per utente.
+  - Nello stack QA `compose.work-test.yml` imposta le soglie iniziali approvate in C08.1: **50** e **300**. In `compose.v2.yml` restano vuote, cioè nessun limite: le soglie di produzione non sono decise.
+  - Il conteggio è nel database condiviso e le soglie vengono dallo stesso file per ogni istanza: vanno cambiate lì, mai su una sola istanza.
+  - Una soglia raggiunta ferma solo la preparazione di una nuova operazione (`429`). Esecuzione, ripetizione, lettura dell'esito, conferma e annullamento di quelle già emesse non sono limitati. Una soglia troppo bassa blocca le registrazioni cliniche.
+
+### Esecuzione giornaliera (C08.1) — predisposta, NON pianificata
+
+Orario previsto: ogni giorno alle **03:30, Europe/Rome**. La pianificazione e la prima cancellazione su un ambiente condiviso vanno autorizzate a parte.
+
+- **Cosa parte.** `Pulizia_Token_Salus_V5.ps1` avvia il servizio `token-retention` di `compose.retention.yml`, che esegue `app.v2.operations.retention_job` e termina. È un progetto Compose separato: usa la rete esistente ma non la gestisce, quindi non può ricreare reti, volumi o container dell'applicazione. Finché il container è in corso, la rete risulta occupata.
+- **Identità.** Il servizio usa la credenziale del proprietario dello schema, già usata dalle migrazioni, e non quella dell'applicazione, che è rifiutata. Nell'installazione Compose quel proprietario è l'utente iniziale di PostgreSQL, quindi anche amministratore del server di database. Non è stato creato alcun ruolo né concesso alcun privilegio. Il proprietario può fare più di quanto serve (lo stesso servizio, avviato a mano con un altro comando, potrebbe cancellare anche altre righe): un ruolo con il solo `DELETE` su `operation_tokens` sarebbe più stretto, ma è un nuovo privilegio da decidere.
+- **Controlli, nell'ordine.** Log scrivibile; ambiente uguale a quello dichiarato; database uguale a quello dichiarato; simulazione; poi, solo con `-Apply`, conferma, ruolo, esecuzione unica e cancellazione. I record di idempotenza non sono raggiungibili da questo comando.
+
+```powershell
+# simulazione: conta e registra, non cancella
+.\Pulizia_Token_Salus_V5.ps1 -LogDirectory C:\SalusLog\retention
+# pianificazione, DA ESEGUIRE SOLO DOPO AUTORIZZAZIONE (computer con fuso di Roma)
+$azione = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy RemoteSigned -File "PERCORSO\Pulizia_Token_Salus_V5.ps1" -LogDirectory "C:\SalusLog\retention" -Apply'
+$orario = New-ScheduledTaskTrigger -Daily -At 03:30
+$regole = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 4)
+Register-ScheduledTask -TaskName 'Salus - pulizia token operativi' -Action $azione -Trigger $orario -Settings $regole
+```
+
+Da sapere prima di attivarla:
+
+- l’immagine usata è quella indicata da `SALUS_IMAGE_TAG`, letto dalla shell o, in sua assenza, dal file di ambiente. Deve essere la stessa dell’applicazione installata e va aggiornata a ogni rilascio; con un’immagine senza il comando non si cancella nulla e resta l’avviso;
+- così definita, l'attività parte solo con l'utente collegato e Docker Desktop avviato. L'account Windows che la esegue, diverso da chi usa l'applicazione, va scelto con l'autorizzazione (`-Principal`);
+- con `-StartWhenAvailable` un'esecuzione saltata parte appena possibile, anche di giorno;
+- il limite di tempo chiude lo script, non il container. È più lungo della durata massima prevista (200 lotti). Se un container resta in corso, la volta successiva l'esito è `INCOMPLETE` per esecuzione già in corso: cercarlo con `docker ps --filter name=retention`.
+
+Su Linux l'equivalente è una riga di cron con `CRON_TZ=Europe/Rome` e `30 3 * * *`; non tutte le versioni di cron leggono `CRON_TZ`, va verificato. I cambi d'ora italiani avvengono tra le 02:00 e le 03:00: le 03:30 esistono una volta sola ogni giorno. Lo script si ferma se il fuso del computer non è quello di Roma.
+
+| Esito nel log | Codice | Significato |
+|---|---|---|
+| `SUCCESS` | 0 | nulla è rimasto da cancellare; con `"apply": false` è riuscita la sola simulazione e nulla è stato cancellato |
+| `INCOMPLETE` | 3, 4 | un'altra esecuzione è in corso, interruzione, limite di lotti o righe in uso: riprende alla prossima |
+| `FAILURE` | 1, 2 | errore o rifiuto: serve una verifica |
+
+- **Conferma.** Con lo script la conferma è lo stesso nome passato come database: l'unica scelta vera è `-Apply`, che va autorizzata. Il nome è comunque confrontato con il database collegato.
+- **Log.** `token-retention.jsonl` nella cartella indicata, fuori dal progetto: una riga per passo, scritta subito su disco, con soli conteggi. Se il log non è scrivibile non si cancella nulla. La sua conservazione segue quella degli altri log operativi. La cartella va creata con accesso in scrittura al solo account che esegue la pulizia.
+- **Avviso all'amministratore tecnico.** Per ogni esito diverso da `SUCCESS`, e quando un'esecuzione precedente non si era conclusa, resta un file in `notices`. Se il container non parte o non arriva in fondo, il file lo scrive lo script. Il codice di uscita diverso da zero è visibile nell'Utilità di pianificazione. **Nessun messaggio viene inviato:** Salus non ha un canale di posta; il recapito va scelto prima di attivare la pianificazione. Un computer spento o un'attività disattivata non producono avvisi: va controllato anche che il log sia di oggi.
+- **Interruzione e ripresa.** Una richiesta di arresto conclude il lotto in corso ed esce come `INCOMPLETE`. Dopo un arresto forzato i lotti già confermati restano, il database libera il blocco quando rileva la connessione caduta e l'esecuzione successiva riprende e lo segnala (`unfinished_before`).
+
+## Attese sui lock (C08, Q05)
+
+`LOCK_WAIT_TIMEOUT` ripetuti sulla stessa risorsa indicano una transazione lunga. Vanno cercate le sessioni in attesa in `pg_stat_activity` e `pg_blocking_pids()`. Non si aumenta il limite e non si modifica `lock_timeout` a livello di ruolo o di server.

@@ -20,6 +20,7 @@ from app.v2.identity.service import (
     SessionContext,
 )
 from app.v2.platform.config import AppEnvironment, Settings
+from app.v2.shared.lock_wait import answered_lock_waits, bound_request
 
 
 router = APIRouter(prefix="/api/v2/auth", tags=["Identity V2"])
@@ -68,7 +69,7 @@ class TokenPasswordRequest(BaseModel):
 
 
 def _db(request: Request) -> Generator[DbSession, None, None]:
-    with request.app.state.session_factory() as session:
+    with request.app.state.session_factory() as session, answered_lock_waits(session):
         yield session
 
 
@@ -210,8 +211,14 @@ def authenticated_session(
     return authenticated
 
 
+def bounded_write(db: DbSession = Depends(_db)) -> None:
+    """C08 Q05: every authenticated write of V2 waits a bounded time for each lock."""
+    bound_request(db)
+
+
 def authenticated_mutation(
     request: Request,
+    _bounded: None = Depends(bounded_write),  # first: the check of the session is already a possible wait (RV3-1)
     authenticated: AuthenticatedSession = Depends(authenticated_session),
     _origin: None = Depends(enforce_origin),
 ) -> AuthenticatedSession:

@@ -3,13 +3,20 @@ assignment. Public answer: 403 FORBIDDEN, like ForbiddenError. The refusal is au
 transaction, after the write rolled back, with constant metadata and the requested identifier only (no free text)."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
-from app.v2.identity.errors import ForbiddenError
+from app.v2.identity.errors import ForbiddenError, ResourceNotFoundError
 
 
 class SiteScopeDenied(ForbiddenError):
     """Raised only by the site-scope checks of administrative writes, never by validation, state or conflict errors."""
+
+
+class OutsidePerimeter(ResourceNotFoundError):
+    """C08 Q03: the practitioner named by a site-bound manager is not pertinent to the site. Public answer: the same 404 as an
+    identifier that does not exist (permission-matrix.md, Matrice 403/404)."""
 
 
 def require_site_scope(principal, location_id: int | None) -> None:
@@ -26,6 +33,19 @@ def audit_site_scope_denial(audit, db, principal, *, permission_code: str, targe
                      actor_session_id=principal.session_id, active_role_code=principal.active_role_code,
                      target_type=target_type, target_public_id=target_public_id, request_id=request_id,
                      metadata={"permission_code": permission_code, "reason_code": "OUT_OF_SCOPE"})
+
+
+@contextmanager
+def audited_denials(audit, db, principal, *, permission_code: str, target_type: str, target_public_id: UUID | None,
+                    request_id: str | None) -> Iterator[None]:
+    """``with audited_denials(...), db.begin():`` — the transaction is the inner block, so the refused write has already been
+    rolled back when the refusal is audited."""
+    try:
+        yield
+    except (SiteScopeDenied, OutsidePerimeter):
+        audit_site_scope_denial(audit, db, principal, permission_code=permission_code, target_type=target_type,
+                                target_public_id=target_public_id, request_id=request_id)
+        raise
 
 
 def deny_outside_perimeter(audit, db, principal, *, permission_code: str, target_type: str,

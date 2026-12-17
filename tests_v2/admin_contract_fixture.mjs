@@ -21,7 +21,7 @@ export async function setupAdmin() {
     resetAdminUserMfa:async(id,body)=>{contract.calls.push({method:'mfaReset',id,body});if(contract.mfaReset==='reauth')throw Object.assign(Error('stale'),{status:403,code:'REAUTHENTICATION_REQUIRED'});}
   };
   contract.api=api;
-  const session={active_role:{role_code:'SYSADMIN',role_display_name:'Amministratore',user_role_public_id:'qa-role'},principal:{display_name:'QA Administrator',email:'qa@demo.example.com'},account_context:'ADMINISTRATION',capabilities:['identity.user.read','identity.user.manage','identity.role.read','identity.session.manage']};
+  const session={active_role:{role_code:'SYSADMIN',role_display_name:'Amministratore',user_role_public_id:'qa-role'},principal:{display_name:'QA Administrator',email:'qa@demo.example.com'},account_context:'ADMINISTRATION',capabilities:['identity.user.read','identity.user.manage','identity.role.read','identity.session.manage','audit.read.security']};
   contract.session=session;
   contract.mount=name=>{
     const content=name==='users'?admin.administrationUsers({api}):name==='detail'?admin.administrationUserDetail({api,id:'u1'}):admin.administrationNewAccount({api,navigate:()=>{}});

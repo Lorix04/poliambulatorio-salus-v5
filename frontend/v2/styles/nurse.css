@@ -7,7 +7,7 @@
 .nurse-main h1{font-size:clamp(1.8rem,2.3vw,2.4rem);font-weight:800}
 .nurse-main h2{font-size:1.25rem;font-weight:750}
 .nurse-main h3{font-size:1rem;font-weight:750}
-.nurse-dashboard-body{display:grid;gap:.95rem}
+.nurse-dashboard-body,.nurse-dashboard-summary{display:grid;gap:.95rem}
 .nurse-heading{display:grid;gap:.14rem;margin:.18rem 0 0}
 .nurse-heading p{margin:0;color:#536d9a;font-size:1.05rem}
 .nurse-summary-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(17.8rem,26%);align-items:start;gap:1.15rem}

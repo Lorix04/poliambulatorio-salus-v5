@@ -297,6 +297,27 @@ def test_a_booking_racing_a_deactivation_waits_and_then_finds_no_slot(identity_d
         assert db.scalar(select(func.count()).select_from(Appointment)) == 0
 
 
+def test_two_deactivations_of_the_same_rule_leave_one_effect(identity_database, monkeypatch):
+    """C08 RV3-6: the second one re-reads the rule after its wait instead of trusting the copy loaded before it."""
+    fixture = build_scheduling_fixture(identity_database)
+    first, _ = _services()
+    second, _ = _services()
+    template = _template(identity_database, fixture)
+    reached, go, pid = _pause_after_audit(first, monkeypatch, "AVAILABILITY_TEMPLATE_DEACTIVATED")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        holder = pool.submit(lambda: _deactivate(first, identity_database, _manager(fixture), "template", template.public_id, 1, 0))
+        assert reached.wait(10)
+        waiting = pool.submit(lambda: _deactivate(second, identity_database, _manager(fixture), "template", template.public_id, 1, 0))
+        try:
+            assert _wait_for_lock_wait(identity_database, pid["holder"])
+        finally:
+            go.set()
+        assert holder.result(timeout=15).version == 2
+        assert isinstance(waiting.exception(timeout=15), PreconditionFailedError)
+    with identity_database() as db:
+        assert db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.event_code == "AVAILABILITY_TEMPLATE_DEACTIVATED")) == 1
+
+
 def test_a_deactivation_racing_a_booking_waits_and_then_sees_the_new_conflict(identity_database, monkeypatch):
     fixture = build_scheduling_fixture(identity_database)
     scheduling, appointments = _services()

@@ -1502,3 +1502,13 @@ html:has(.patient-shell) .notification-drawer h2 {
 .button.doctor-invalidate-action { border-color: var(--salus-danger); color: var(--salus-danger-text); background: var(--salus-surface); }
 .button.doctor-invalidate-action:hover { background: var(--salus-danger-surface); }
 .doctor-next__late { justify-self: start; display: inline-flex; align-items: center; gap: .3rem; }
+
+/* R01-BL-26: a window no taller than 20rem (zoom 400%, small phones on their side) has no room for a fixed header. It scrolls
+   with the page; the identity of the patient stays in view (CS-07), at the top. */
+@media (max-height: 20rem) {
+  :is(.app-header, .patient-header) { position: relative; }
+  .clinical-patient-context { top: 0; }
+  html { scroll-padding-top: .5rem; }
+  html:has(.clinical-patient-context) { scroll-padding-top: 4.75rem; }
+  :where(a, button, input, select, textarea, [tabindex]) { scroll-margin-block: .25rem; }
+}

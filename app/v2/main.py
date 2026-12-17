@@ -151,12 +151,12 @@ def create_app(
     authorization_service = AuthorizationService(identity_service.audit, active_clock)
     scheduling_locks = SchedulingLockManager()
     organization_service = OrganizationService(
-        active_clock, identity_service.audit, scheduling_locks
+        active_clock, identity_service.audit, scheduling_locks, organization_timezone=validated_settings.organization_timezone
     )
     scheduling_service = SchedulingService(
-        active_clock, identity_service.audit, scheduling_locks
+        active_clock, identity_service.audit, scheduling_locks, organization_timezone=validated_settings.organization_timezone
     )
-    care_relationship_service = CareRelationshipService(active_clock, identity_service.audit)
+    care_relationship_service = CareRelationshipService(active_clock, identity_service.audit, validated_settings.organization_timezone)
     product_outbox = ProductOutbox(active_clock)
     appointment_service = AppointmentService(
         active_clock,
@@ -222,7 +222,9 @@ def create_app(
     application.state.report_service = report_service
     application.state.document_service = document_service
     # C05.2-final ADR-049: server-issued operation tokens (identity of a logical clinical operation, read-only reconciliation).
-    application.state.operation_token_service = OperationTokenService(active_clock, encounter_service, document_service)
+    application.state.operation_token_service = OperationTokenService(
+        active_clock, encounter_service, document_service,
+        max_open=validated_settings.operation_tokens_max_open, max_per_hour=validated_settings.operation_tokens_max_per_hour)
     application.state.document_storage = document_storage
     application.state.audit_query_service = AuditQueryService(active_clock, identity_service.audit)
     application.state.notification_service = NotificationService(active_clock)

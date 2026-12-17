@@ -6,9 +6,10 @@ import { createDraftSession, draftStatusText, reportEditState } from "./report-e
 import { nurseAssignmentPanel } from "./doctor-nurse-assignments.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
 import { allergyAlerts, allergyOverview, allergyTier, isCurrentAssertion, allergyStatementText, assertionStatusCode, isSourceInvalidated, historicalValueProvenance, lastValidHistoricalValue, missingCurrentValues, missingValueNotice, summaryObservations, observationStatusCode, preferredReport, reportLabel, reportViewKind } from "./clinical-projections.mjs";
-import { ENCOUNTER_INVALIDATION_REASONS, OBSERVATION_CORRECTION_REASONS, amendmentOutcome, REPORT_AMENDMENT_REASONS, accessesQuery, allergyCodeRequired, announceStatus, assertionFailure, createServerOperation, dialogOutcome, performWrite, serverOperationNotice, refreshFailed, replayNotice, doctorNextAccess, encounterCommandFailure, outcomeText, reasonLabel, recordMutationFailure, reportBodySections, reportMutationFailure, reportListIdentity, reportStatusLabel, todayWorklistQuery, worklistWhen } from "./doctor-logic.mjs";
+import { REPORT_BODY_LIMIT_TEXT, ENCOUNTER_INVALIDATION_REASONS, OBSERVATION_CORRECTION_REASONS, amendmentOutcome, REPORT_AMENDMENT_REASONS, accessesQuery, allergyCodeRequired, announceStatus, assertionFailure, createServerOperation, dialogOutcome, performWrite, serverOperationNotice, refreshFailed, replayNotice, doctorNextAccess, encounterCommandFailure, outcomeText, reasonLabel, recordMutationFailure, reportBodySections, reportMutationFailure, reportListIdentity, reportStatusLabel, todayWorklistQuery, worklistWhen } from "./doctor-logic.mjs";
 // C05.1: the Start/Complete classifier moved to doctor-logic (pure, with the EXT-C05-01 taxonomy); re-exported for callers.
 export { encounterCommandFailure };
+import { isConflict } from "./manager-logic.mjs";
 import { reasonDialog } from "./workflow-pages.mjs";
 import { ACTION_LABELS, ACTION_PATHS, ASSERTION_CORRECTION_REASONS, ASSERTION_INVALIDATION_REASONS, ASSERTION_VERIFICATION_METHODS, assertionActions, assertionEtag, assertionProvenance, allergyChainReviewNotice, assessmentFailure, assessmentReconcile, historyEntryText, RECONCILE_RELOAD_KINDS, pendingAllergyNotice, resolveDateMax } from "./doctor-assertion-logic.mjs";
 // C05.1 BR-02 option C: the Q-F05 notice stays as is; the last valid value follows it as a separate, labelled HISTORY
@@ -111,12 +112,16 @@ function showAccessLost(region, { unsaved = false, last = null } = {}) {
   if (unsaved && last !== "save-uncertain") lines.push(`Le modifiche ${last === "saved" ? "successive" : "non salvate"} non sono state registrate né conservate.`);
   const box = failureAlert({ kind: "gone", message: "Referto o accesso non più disponibile.", detail: lines.filter(Boolean).join(" ") });
   region.replaceChildren(h("div", { className: "stack" }, h("h1", { text: "Pagina non più accessibile" }), box, link("/app/doctor/today", "Torna a Oggi", "arrow-left")));
-  focusSafely(box); announceStatus(document.querySelector("#route-status"), "");
+  focusSafely(box); announceFrom(currentPageRegion(), "");   // R01-BL-21: never erases what the next page announces
 }
 const PAGE_REFUSED = ["INVALID_CSRF", "INVALID_ORIGIN"];   // the request was refused, not the access
 const lostAccess = (error) => Number(error?.status) === 404 || (Number(error?.status) === 403 && !PAGE_REFUSED.includes(error?.code));
 /** C05.2 EXT-C051-01: the signed-in principal of the current Doctor page; operation keys are bound to it (memory only). */
 let activePrincipal = () => null;
+/** C08 (R01-BL-19): while `work` runs, leaving the page asks first. From the check of the earlier submissions to the outcome
+ * shown: what the Doctor is told in between is nothing. The hold belongs to the route that started it. */
+let holdLeave = () => () => {};
+async function whileWriting(work) { const done = holdLeave(); try { return await work(); } finally { done(); } }
 /** C05.2: outcome of a keyed create (FE-50) once `performWrite` has settled. */
 function showKeyedOutcome(form, out, written, page) {
   if (!out.outcome) { settleAfterWrite(replayNotice(out.result, written), null, page); return; }
@@ -288,7 +293,7 @@ export function doctorAccessesPage(args) { return doctorTodayPage({ ...args, tod
 
 export function doctorPatientsPage({ api }) {
   const node = main("doctor-patients-page");
-  const body = loadingState("Caricamento pazienti assegnati…"); node.append(body);
+  const body = h("div", {}, loadingState("Caricamento pazienti assegnati…")); node.append(body);   // the placeholder goes, the container stays
   const load = async () => {
     try {
       const result = await collectAllPages((page, size) => api.listEncounters(page, size));
@@ -478,7 +483,7 @@ function doctorObservationForm(api, encounter, reload) {
     categories: ["OBSERVATION", "VITAL"], id: "doctor-observation-catalog" });
   // C05.2-final ADR-049: one server operation token per logical submission (server-side reconciliation, memory only).
   const ops = createServerOperation({ api, operation: "clinical.observation.create", targetType: "Encounter", targetId: encounter.public_id });
-  const send = async (options = {}) => {
+  const send = (options = {}) => whileWriting(async () => {
     const page = currentPageRegion(); const button = form.querySelector('[type="submit"]'); setBusy(button, true); let key = null;
     try {
       const payload = { clinical_code_public_id: select.value, value_type: "QUANTITY", value_numeric: Number(form.elements.value_numeric.value), unit_code: form.elements.unit_code.value || null, status: "FINAL" };
@@ -488,7 +493,7 @@ function doctorObservationForm(api, encounter, reload) {
         refresh: () => { form.reset(); return reload(); }, keys: ops, classify: (error) => assertionFailure(error, "observations"), written: "Parametro registrato." });
       showKeyedOutcome(form, out, "Parametro registrato.", page);
     } finally { ops.release(key); setBusy(button, false); }
-  };
+  });
   form.onsubmit = (event) => { event.preventDefault(); if (select.disabled || validationSummary(form)) return; send(); };
   return form;
 }
@@ -509,14 +514,15 @@ function observationCorrectionDialog({ api, row, reload }) {
     h("div", { className: "dialog__actions" }));
   const dialog = h("dialog", { "aria-label": `Correggi ${row.display}` }, form);
   const confirm = h("button", { className: "button", type: "submit", text: "Registra correzione" });
-  form.lastChild.append(h("button", { className: "button button--secondary", type: "button", text: "Indietro", onClick: () => dialog.close() }), confirm);
+  const back = h("button", { className: "button button--secondary", type: "button", text: "Indietro", onClick: () => dialog.close() });
+  form.lastChild.append(back, confirm);
   form.onsubmit = async (event) => {
-    event.preventDefault(); if (validationSummary(form)) return; setBusy(confirm, true);
+    event.preventDefault(); if (validationSummary(form)) return; setBusy(confirm, true); back.disabled = true;
     try {
-      await api.correctObservation(row.public_id, { reason_code: form.elements.reason_code.value, value_type: "QUANTITY", value_numeric: Number(form.elements.value_numeric.value), unit_code: form.elements.unit_code.value || null }, observationEtag(row));
+      await whileWriting(() => api.correctObservation(row.public_id, { reason_code: form.elements.reason_code.value, value_type: "QUANTITY", value_numeric: Number(form.elements.value_numeric.value), unit_code: form.elements.unit_code.value || null }, observationEtag(row)));
       dialog.close();
     } catch (error) { replaceAlert(form.firstChild, failureAlert(recordMutationFailure(error, "observation"))); return; }
-    finally { setBusy(confirm, false); }
+    finally { setBusy(confirm, false); back.disabled = false; }
     await refreshAfterWrite(reload, "Correzione registrata.");  // C05.2 EXT-C051-02: after the dialog closed, never inside it
   };
   mountDialog(dialog); form.elements.value_numeric.focus(); return dialog;
@@ -534,7 +540,7 @@ function observationActions({ api, row, encounter, reload }) {
       contextRows: [["Valore", `${valueOf(row)}${row.unit_code ? ` ${row.unit_code}` : ""}`], ["Rilevato", doctorDate(row.effective_at, { dateStyle: "medium", timeStyle: "short" })]],
       reasons: ENCOUNTER_INVALIDATION_REASONS, confirmLabel: "Invalida valore", danger: true,
       errorMessage: (error) => dialogOutcome(recordMutationFailure(error, "observation")),
-      onConfirm: async (reason) => { await api.enterObservationInError(row.public_id, reason, observationEtag(row)); refreshAfterWrite(reload, "Valore invalidato."); },
+      onConfirm: async (reason) => { await whileWriting(() => api.enterObservationInError(row.public_id, reason, observationEtag(row))); refreshAfterWrite(reload, "Valore invalidato."); },
     }) });
   return h("div", { className: "doctor-row-actions" }, correct, invalidate);
 }
@@ -600,7 +606,7 @@ function doctorAssertionForm(api, encounter, kind, reload, loadCodes) {
     const sync = () => { select.required = allergyCodeRequired(assertion.value); };
     assertion.addEventListener("change", sync); sync();
   }
-  const send = async (options = {}) => { const page = currentPageRegion(); const button = form.querySelector('[type="submit"]'); setBusy(button, true); let key = null; try { let payload; if (kind === "allergies") payload = { clinical_code_public_id: select.value || null, assertion: form.elements.assertion.value, clinical_status: "ACTIVE", note: form.elements.note.value || null }; else if (kind === "medications") payload = { clinical_code_public_id: select.value, status: "ACTIVE", dosage_text: form.elements.note.value || null }; else payload = { clinical_code_public_id: select.value, status: "ACTIVE", note: form.elements.note.value || null }; key = await readyOperation(form, ops, send, options); if (!key) return; const out = await performWrite({ mutate: () => api.createClinicalAssertion(encounter.public_id, kind, payload, key), refresh: reload, keys: ops, classify: (error) => assertionFailure(error, kind), written: "Voce registrata." }); showKeyedOutcome(form, out, "Voce registrata.", page); } finally { ops.release(key); setBusy(button, false); } };
+  const send = (options = {}) => whileWriting(async () => { const page = currentPageRegion(); const button = form.querySelector('[type="submit"]'); setBusy(button, true); let key = null; try { let payload; if (kind === "allergies") payload = { clinical_code_public_id: select.value || null, assertion: form.elements.assertion.value, clinical_status: "ACTIVE", note: form.elements.note.value || null }; else if (kind === "medications") payload = { clinical_code_public_id: select.value, status: "ACTIVE", dosage_text: form.elements.note.value || null }; else payload = { clinical_code_public_id: select.value, status: "ACTIVE", note: form.elements.note.value || null }; key = await readyOperation(form, ops, send, options); if (!key) return; const out = await performWrite({ mutate: () => api.createClinicalAssertion(encounter.public_id, kind, payload, key), refresh: reload, keys: ops, classify: (error) => assertionFailure(error, kind), written: "Voce registrata." }); showKeyedOutcome(form, out, "Voce registrata.", page); } finally { ops.release(key); setBusy(button, false); } });
   form.onsubmit = (event) => { event.preventDefault(); if (select.disabled || validationSummary(form)) return; send(); };
   return { form, focusCatalog, label: cfg[0] };
 }
@@ -643,7 +649,8 @@ function assertionDialog({ api, encounter, patient, kind, row, action, reload, l
     h("div", { className: "dialog__actions" }));
   const dialog = h("dialog", { "aria-label": title }, form);
   const confirm = h("button", { className: "button", type: "submit", text: ACTION_LABELS[action] });
-  form.lastChild.append(h("button", { className: "button button--secondary", type: "button", text: "Indietro", onClick: () => dialog.close() }), confirm);
+  const back = h("button", { className: "button button--secondary", type: "button", text: "Indietro", onClick: () => dialog.close() });
+  form.lastChild.append(back, confirm);
   const focusCatalog = form.elements.clinical_code_public_id
     ? mountClinicalCatalog({ form, loadCodes, categories: [{ allergies: "ALLERGY", problems: "PROBLEM", medications: "MEDICATION" }[kind]], id: id("catalog") }) : null;
   const body = () => {
@@ -664,10 +671,10 @@ function assertionDialog({ api, encounter, patient, kind, row, action, reload, l
     catch { return undefined; }
   };
   form.onsubmit = async (event) => {
-    event.preventDefault(); if (validationSummary(form)) return; setBusy(confirm, true);
+    event.preventDefault(); if (validationSummary(form)) return; setBusy(confirm, true); back.disabled = true;
     const sent = body();
     try {
-      await api.assessAssertion(encounter.public_id, kind, row.public_id, ACTION_PATHS[action], sent, assertionEtag(kind, row));
+      await whileWriting(() => api.assessAssertion(encounter.public_id, kind, row.public_id, ACTION_PATHS[action], sent, assertionEtag(kind, row)));
       dialog.close();
     } catch (error) {
       let outcome = assessmentFailure(error);
@@ -681,7 +688,7 @@ function assertionDialog({ api, encounter, patient, kind, row, action, reload, l
       // §16 a11y review A3: the version read is stale (or the outcome unknown): no second confirm with it, only reload or back.
       if (RECONCILE_RELOAD_KINDS.includes(outcome.kind)) confirm.remove();
       return;
-    } finally { setBusy(confirm, false); }
+    } finally { setBusy(confirm, false); back.disabled = false; }
     await refreshAfterWrite(reload, `${ACTION_LABELS[action]}: operazione registrata.`);
   };
   mountDialog(dialog);
@@ -747,13 +754,13 @@ function doctorNewReportDraft({ api, encounter, setLeaveGuard = () => {}, naviga
     setBusy(submit, true); lock(true); let key = null;
     try {
       let result, blocked = false;
-      await state.run(async () => {
+      await whileWriting(() => state.run(async () => {
         const payload = { report_type: form.elements.report_type.value, body: form.elements.body.value };
         key = await readyOperation(form, ops, send, options); if (!key) { blocked = true; return; }
         result = await api.createReport(encounter.public_id, payload, key);
         ops.settle("done");
         state.saved(JSON.stringify([payload.report_type, payload.body]));
-      });
+      }));
       if (blocked) return;
       const id = result?.payload?.data?.public_id;
       if (id) navigate(`/app/doctor/reports/${id}`);
@@ -776,8 +783,8 @@ function doctorNewReportDraft({ api, encounter, setLeaveGuard = () => {}, naviga
   );
 }
 
-export function doctorEncounterPage({ api, session = null, id, section = "summary", setLeaveGuard = () => {}, navigate = (path) => location.assign(path), signal }) {
-  activePrincipal = () => session?.principal?.public_id ?? null;  // C05.2 EXT-C051-01: keys bound to the signed-in account
+export function doctorEncounterPage({ api, session = null, id, section = "summary", setLeaveGuard = () => {}, holdLeave: hold = () => () => {}, navigate = (path) => location.assign(path), signal }) {
+  holdLeave = hold; activePrincipal = () => session?.principal?.public_id ?? null;  // C05.2 EXT-C051-01: keys bound to the signed-in account
   const node = main("doctor-encounter-page"); const body = h("div", {}, loadingState("Caricamento contesto clinico…")); node.append(body);
   const mobileQuery = window.matchMedia("(max-width:63.99rem)");
   let placeCompactContent = () => {};
@@ -797,11 +804,10 @@ export function doctorEncounterPage({ api, session = null, id, section = "summar
           actionFeedback.replaceChildren();
           let stale = false;
           try {
-            if (isCompletable) await api.completeEncounter(encounter.public_id, etag);
-            else await api.startEncounter(encounter.public_id, etag);
+            await whileWriting(() => (isCompletable ? api.completeEncounter : api.startEncounter)(encounter.public_id, etag));
           } catch (error) {
             const failure = encounterCommandFailure(error, { completing: isCompletable });
-            stale = failure.kind !== "failed";
+            stale = !["failed", "busy"].includes(failure.kind);   // busy: refused without a change, the same command may be repeated
             const notice = failureAlert(failure);
             if (failure.kind === "gone") {
               // R9: the patient context loaded before the rectification must not stay on screen.
@@ -841,12 +847,12 @@ export function doctorEncounterPage({ api, session = null, id, section = "summar
           contextRows: [["Paziente", encounter.patient.display_name], ["Prestazione", encounter.appointment.service_name]],
           consequences: ["L’accesso passa a «Invalidato» e non accetta nuove registrazioni.", "Le attività infermieristiche terminano.", "Le bozze restano conservate e non modificabili."],
           reasons: ENCOUNTER_INVALIDATION_REASONS, confirmLabel: "Invalida accesso", danger: true,
-          errorMessage: (error) => Number(error?.status) === 409 ? "L’accesso non può essere invalidato nel suo stato attuale (ad esempio perché ha un referto finalizzato)." : dialogOutcome(recordMutationFailure(error, "encounter")),
+          errorMessage: (error) => isConflict(error) ? "L’accesso non può essere invalidato nel suo stato attuale (ad esempio perché ha un referto finalizzato)." : dialogOutcome(recordMutationFailure(error, "encounter")),
           // RV-CS CS-C05-06: the invalidation revokes this doctor's relationship, so the encounter is no longer readable:
           // confirm the outcome here instead of reloading into «Contenuto non trovato».
           onConfirm: async (reason) => {
             const page = currentPageRegion();
-            await api.enterEncounterInError(encounter.public_id, reason, etag);
+            await whileWriting(() => api.enterEncounterInError(encounter.public_id, reason, etag));
             const heading = h("h1", { tabindex: "-1", text: "Accesso invalidato" });
             body.replaceChildren(h("section", { className: "card doctor-card stack doctor-invalidated-confirmation" }, heading,
               alertBox(`L’accesso di ${encounter.patient.display_name} è stato invalidato. Motivo: ${reasonLabel(reason)}.`, "success"),
@@ -891,7 +897,7 @@ export function doctorEncounterPage({ api, session = null, id, section = "summar
         else {
           content = doctorSummary({ api, encounter, dossier, report, encounterEtag: etag, reload: load });
           if (["PLANNED", "IN_PROGRESS"].includes(encounter.status)) {
-            const assignments = nurseAssignmentPanel(api, encounter.public_id, () => activePrincipal());
+            const assignments = nurseAssignmentPanel(api, encounter.public_id, whileWriting);
             const title = assignments.querySelector("h2");
             content.querySelector(".doctor-content-stack").append(assignments);
             top.append(h("a", { className: "button button--secondary doctor-assignment-jump", href: "#nurse-assignments-title",
@@ -975,7 +981,7 @@ function doctorUploadForm(api, current, onUploaded) {
   // C05.2-final ADR-049: one server operation token per upload (the server fingerprint covers the bytes; memory only).
   const ops = createServerOperation({ api, operation: "document.upload", targetType: "ReportVersion", targetId: current.public_id });
   let uploading = false;
-  const send = async (data, options = {}) => {
+  const send = (data, options = {}) => whileWriting(async () => {
     const page = currentPageRegion(); const button = form.querySelector(".doctor-file-button");
     uploading = true;
     setBusy(button, true, "Caricamento…");
@@ -986,14 +992,18 @@ function doctorUploadForm(api, current, onUploaded) {
       const out = await performWrite({ mutate: () => api.uploadDocument(data, key), refresh: async () => { input.value = ""; return onUploaded(); },
         keys: ops, classify: (error) => reportMutationFailure(error, "upload"), written });
       if (!out.outcome) { form.querySelector(":scope > .alert")?.remove(); settleAfterWrite(replayNotice(out.result, written), button, page); }
-      else if (out.outcome.kind === "refresh-failed") replaceAlert(form, failureAlert({ ...out.outcome, message: "File caricato, ma l’elenco degli allegati non si è aggiornato.", detail: "Ricarica la pagina per vederlo: non caricarlo di nuovo." }));
+      else if (out.outcome.kind === "refresh-failed") {
+        const stored = { ...out.outcome, message: "File caricato, ma l’elenco degli allegati non si è aggiornato.", detail: "Ricarica la pagina per vederlo: non caricarlo di nuovo." };
+        // R01-BL-18: on a final report the failed re-read replaced the whole page, this form included: the outcome goes on top.
+        if (form.isConnected) replaceAlert(form, failureAlert(stored)); else showOutcomeOnTop(stored, page);
+      }
       else replaceAlert(form, failureAlert(out.outcome));
     } finally {
       ops.release(key);
       setBusy(button, false);
       uploading = false;
     }
-  };
+  });
   input.addEventListener("change", () => {
     if (uploading || !input.files?.length) return;
     // Capture the file before setBusy temporarily detaches the label's children.
@@ -1020,6 +1030,7 @@ function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload
   const form = h("form", { className: "doctor-report-editor" },
     h("label", { className: "doctor-report-editor__label" }, "Testo del referto", area), status,
     h("div", { className: "doctor-report-editor__meta" }, count, savedLine));
+  const stateBadge = h("span", { className: "badge badge--warning" }, icon("pencil"), "Bozza");
   const actionNote = h("small");   // next to the buttons: why one is not available, otherwise the standing warning
   form.addEventListener("submit", (event) => event.preventDefault());
   // R01-A (DR-DRAFT-WINDOW): the editor node is never rebuilt after a save. Confirmed content, sent snapshot and current
@@ -1045,7 +1056,8 @@ function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload
     finalize.setAttribute("aria-disabled", String(!draft.canFinalize(text())));
     const refresh = form.querySelector(":scope > .doctor-draft-refresh button"); if (refresh) refresh.disabled = phase !== "idle";
     area.readOnly = phase === "finalizing" || phase === "locked" || (phase === "uncertain" && kind === "finalize");
-    count.textContent = `Caratteri: ${text().length}`;
+    count.textContent = `Caratteri: ${text().length.toLocaleString("it-IT")} di ${REPORT_BODY_LIMIT_TEXT}`;
+    if (phase === "locked") stateBadge.replaceChildren("Non modificabile");   // R01-BL-11
     status.textContent = draftStatusText({ phase, kind, dirty: draft.dirty(text()), editedSinceSent: draft.editedSinceSent(text()), saved, blank: text().trim() === "" });
     actionNote.textContent = draft.canFinalize(text()) ? "Dopo la finalizzazione il contenuto non potrà essere modificato direttamente." : status.textContent;
   };
@@ -1193,7 +1205,7 @@ function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload
     clearNotices(); render(); announce("Salvataggio della bozza in corso…");
     let result;
     try {
-      result = await api.changeReport(report.public_id, "draft", { body: sent.snapshot }, sent.etag);
+      result = await whileWriting(() => api.changeReport(report.public_id, "draft", { body: sent.snapshot }, sent.etag));
       if (!result?.payload?.data?.version || !result.headers?.get("ETag")) throw Object.assign(new Error("unreadable"), { status: 200 });
     } catch (error) { failed(error, sent, "draft"); return; }
     if (!form.isConnected) return;
@@ -1211,7 +1223,7 @@ function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload
     if (!sent && draft.phase() === "locked") { closedNotice("Referto non finalizzato: non è più una bozza modificabile."); return; }
     if (!sent) { notice({ message: "Referto non finalizzato: ci sono modifiche non salvate o un’operazione in corso.", detail: "Salva la bozza, poi finalizza.", tone: "danger" }); return; }
     reading += 1; clearNotices(); render();
-    try { await api.changeReport(report.public_id, "finalize", {}, sent.etag); } catch (error) { failed(error, sent, "finalize"); return; }
+    try { await whileWriting(() => api.changeReport(report.public_id, "finalize", {}, sent.etag)); } catch (error) { failed(error, sent, "finalize"); return; }
     if (!form.isConnected) return;
     draft.lock(); render();
     refreshAfterWrite(reload, "Referto finalizzato.");
@@ -1224,7 +1236,7 @@ function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload
   // C05 CS-06: an upload refreshes the attachment list only; the editor and its unsaved text stay untouched.
   const attachmentsBody=h("div",{className:"doctor-attachments"}, docs.documents.length ? docs.list : h("p", { className:"muted", text:"Nessun allegato." }));
   const refreshAttachments=async()=>{ const fresh=(await api.getReport(report.public_id)).payload.data; const next=reportDocumentRows(api,fresh,{ onSourceInvalidated }); attachmentsBody.replaceChildren(next.documents.length ? next.list : h("p", { className:"muted", text:"Nessun allegato." })); }; const versions=h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("clock"), "Versioni")), report.versions?.some(v=>["FINAL","AMENDED"].includes(v.status)) ? doctorVersionTimeline(report) : emptyState("Nessuna versione finalizzata", "Le versioni del referto appariranno qui dopo la finalizzazione."));
-  return h("div", { className:"doctor-report-page doctor-report-page--draft" }, h("div", { className:"doctor-report-title-row" }, h("div", {}, backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"), h("div", { className:"doctor-report-title" }, h("h1", { text:"Referto" }), h("span", { className:"badge badge--warning" }, icon("pencil"), "Bozza"))), h("div")), h("section", { className:"doctor-report-context" }, h("div", {}, h("strong", { text:reportLabel(report.report_type) }), contextLine), h("div", {}, icon("file-text"), h("span", { text:"Stai modificando il referto di questa visita. Completa le informazioni e finalizza il referto." }))), h("div", { className:"doctor-report-layout" }, h("section", { className:"card doctor-card" }, form), h("aside", { className:"doctor-side-stack" }, h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("external-link"), "Allegati")), attachmentsBody, doctorUploadForm(api,current,refreshAttachments)), versions)), h("div", { className:"doctor-sticky-actions" }, save, finalize, actionNote));
+  return h("div", { className:"doctor-report-page doctor-report-page--draft" }, h("div", { className:"doctor-report-title-row" }, h("div", {}, backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"), h("div", { className:"doctor-report-title" }, h("h1", { text:"Referto" }), stateBadge)), h("div")), h("section", { className:"doctor-report-context" }, h("div", {}, h("strong", { text:reportLabel(report.report_type) }), contextLine), h("div", {}, icon("file-text"), h("span", { text:"Stai modificando il referto di questa visita. Completa le informazioni e finalizza il referto." }))), h("div", { className:"doctor-report-layout" }, h("section", { className:"card doctor-card" }, form), h("aside", { className:"doctor-side-stack" }, h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("external-link"), "Allegati")), attachmentsBody, doctorUploadForm(api,current,refreshAttachments)), versions)), h("div", { className:"doctor-sticky-actions" }, save, finalize, actionNote));
 }
 
 // FE-40 / ADR-037: an invalidated report stays in the history for authorized staff, clearly marked as invalid,
@@ -1272,7 +1284,7 @@ function doctorFinalReport({ api, report, encounter, etag, reload }) {
       contextRows: [["Paziente", encounter.patient.display_name], ["Referto", reportLabel(report.report_type)], ["Versione corrente", `v${current?.version_no}`]],
       reasons: ENCOUNTER_INVALIDATION_REASONS, confirmLabel: "Invalida referto", danger: true,
       errorMessage: (error) => dialogOutcome(reportMutationFailure(error, "entered-in-error")),
-      onConfirm: async (reason) => { await api.changeReport(report.public_id, "entered-in-error", { reason_code: reason }, etag); refreshAfterWrite(reload, "Referto invalidato."); },
+      onConfirm: async (reason) => { await whileWriting(() => api.changeReport(report.public_id, "entered-in-error", { reason_code: reason }, etag)); refreshAfterWrite(reload, "Referto invalidato."); },
     }) }, icon("triangle-alert"), h("span", { text: "Invalida referto" }));
   return h("div", { className:"doctor-report-page doctor-report-page--final" }, backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"), h("div", { className:"doctor-report-final-layout" }, h("div", { className:"doctor-content-stack" }, h("div", { className:"doctor-report-title doctor-report-title--final" }, h("div", {}, h("h1", { text:reportLabel(report.report_type) }), h("p", { text:`${label} ${doctorDate(current?.provenance?.recorded_at, { dateStyle:"medium", timeStyle:"short" })}` })), h("span", { className:"badge badge--success" }, icon("circle-check-big"), label)), report.versions?.length>1 ? alertBox(`Stai visualizzando la versione più recente del referto (v${current.version_no}).`,"info") : null, h("article", { className:"card doctor-card doctor-report-paper" }, ...sections.map(section=>h("section", { className:"doctor-report-section" }, h("h2", { text:section.title }), ...reportParagraphs(section))))), h("aside", { className:"doctor-side-stack" }, h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("clock"), "Versioni")), doctorVersionTimeline(report), link(`/app/doctor/reports/${report.public_id}/amend`, "Crea correzione", "file-text", "button button--block"), alertBox("Le versioni precedenti restano conservate. La correzione creerà una nuova versione del referto.","info"), invalidate), h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("external-link"), "Documenti")), docs.documents.length?docs.list:h("p",{className:"muted",text:"Nessun documento."}),doctorUploadForm(api,current,reload)))));
 }
@@ -1336,10 +1348,10 @@ function doctorAmendReport({ api, report, encounter, etag, setLeaveGuard, naviga
     const sent = { reason_code: form.elements.reason_code.value, body: form.elements.body.value };
     lock(true);
     try {
-      await state.run(async () => {
+      await whileWriting(() => state.run(async () => {
         await api.changeReport(report.public_id, "amendments", { ...sent, base_version: current.version_no }, etag);
         state.saved(JSON.stringify([sent.reason_code, sent.body]));
-      });
+      }));
       navigate(`/app/doctor/reports/${report.public_id}`);
     } catch (error) {
       // C05.2 §9: a refusal is explained with the verified current state (re-read; nothing is claimed if unreadable).
@@ -1392,8 +1404,8 @@ function doctorAmendReport({ api, report, encounter, etag, setLeaveGuard, naviga
     )
   );
 }
-export function doctorReportDetailPage({ api, session = null, id, amendment = false, setLeaveGuard = () => {}, navigate = (path) => location.assign(path) }) {
-  activePrincipal = () => session?.principal?.public_id ?? null;  // C05.2 EXT-C051-01
+export function doctorReportDetailPage({ api, session = null, id, amendment = false, setLeaveGuard = () => {}, holdLeave: hold = () => () => {}, navigate = (path) => location.assign(path) }) {
+  holdLeave = hold; activePrincipal = () => session?.principal?.public_id ?? null;  // C05.2 EXT-C051-01
   const node = main("doctor-report-detail-page");
   const body = h("div", {}, loadingState("Caricamento referto…"));
   node.append(body);
@@ -1441,7 +1453,7 @@ export function doctorReportDetailPage({ api, session = null, id, amendment = fa
 
 export function doctorReportsPage({ api }) {
   const node = main("doctor-reports-page");
-  const body = loadingState("Caricamento referti…");
+  const body = h("div", {}, loadingState("Caricamento referti…"));
   node.append(body);
 
   const status = h("select", { id: "doctor-report-status" },

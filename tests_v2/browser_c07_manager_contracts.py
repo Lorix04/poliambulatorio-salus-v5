@@ -676,13 +676,16 @@ def case(p, key):
         expect(d.get_by_role("button", name="Conferma revoca")).to_be_disabled()
         assert len(calls(p, "revokeCareRelationship")) == 1
         return {"alert": alert.inner_text()}
-    if key == "C07F.DEACTIVATE_COMMITTED_UNREADABLE":
-        out = {}
+    if key in ("C07F.DEACTIVATE_COMMITTED_UNREADABLE", "C07F.RULE_COMMITTED_UNREADABLE", "C07F.PRACTITIONER_COMMITTED_UNREADABLE"):
+        out = {}   # R02-11: the two commands also have a case each, so that a failure names the command
+        only = {"C07F.RULE_COMMITTED_UNREADABLE": "availability", "C07F.PRACTITIONER_COMMITTED_UNREADABLE": "practitioners"}.get(key)
         for view, opts, row_button, dialog, reason, confirm in (
                 ("availability", {"failCommitted": {"deactivateAvailabilityRule": "unreadable:200"}}, "Disattiva Template ricorrente",
                  "dialog.gov-availability-deactivate", "SCHEDULE_CHANGED", "Disattiva regola"),
                 ("practitioners", {"orgWide": True, "failCommitted": {"changeLifecycle": "unreadable:200"}}, "Disattiva professionista",
                  "Disattivare Daria Dimostrativa?", "LEFT_ORGANIZATION", "Disattiva professionista")):
+            if only and view != only:
+                continue
             p.evaluate("()=>{document.querySelector('#app').replaceChildren();document.querySelectorAll('dialog').forEach(d=>d.remove())}")
             mount(p, view, opts)
             if view == "availability":

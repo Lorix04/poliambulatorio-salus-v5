@@ -192,7 +192,7 @@ def test_unique_index_violation_is_mapped_by_the_service_not_the_global_handler(
         one = privacy.create_notice(db, manager, version_code="2026.U1", title="Uno", body="Testo")
     with identity_database() as db:
         two = privacy.create_notice(db, manager, version_code="2026.U2", title="Due", body="Testo")
-    monkeypatch.setattr(privacy, "_lock_publication", lambda db, organization_id: None)
+    monkeypatch.setattr("app.v2.privacy.service.lock_publication", lambda db, organization_id: None)
     first, second_error, waited = _race_first_publication(identity_database, privacy, manager, one, two, monkeypatch)
     assert first.status == "PUBLISHED"
     assert getattr(second_error, "code", None) == "PRIVACY_NOTICE_CURRENT_CHANGED"

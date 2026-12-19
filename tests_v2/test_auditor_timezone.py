@@ -1,5 +1,5 @@
 """Audit dates: Chromium, real FastAPI routes and disposable PostgreSQL."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -20,6 +20,7 @@ import uvicorn
 
 from app.v2.identity.models import AuditEvent, UserRole
 from app.v2.main import create_app
+from app.v2.shared.clock import FrozenClock
 from app.v2.organization.models import Location, Organization
 from tests_v2.identity_support import NOW, PASSWORD, create_user
 from tests_v2.test_identity_api import ORIGIN, identity_app, login
@@ -93,7 +94,8 @@ def audit_calendar(identity_database):
 
 
 def test_api_preserves_aware_half_open_bounds_and_scope(audit_calendar, runtime_settings):
-    with TestClient(identity_app(runtime_settings)) as client:
+    # C09: every reading stops at the instant of the server (as_of): the clock of the application follows the dated events.
+    with TestClient(identity_app(runtime_settings, clock=FrozenClock(datetime(2026, 12, 1, tzinfo=timezone.utc)))) as client:
         assert client.get("/api/v2/audit-events").status_code == 401
         for email, expected_scope in (("audit-9b@example.com", "primary"), ("other-audit-9b@example.com", "other")):
             result = login(client, email=email)

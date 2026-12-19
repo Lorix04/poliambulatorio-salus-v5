@@ -144,7 +144,7 @@ asincrona.
 | `GET /encounters/{id}/participants` | Responsible Doctor with `encounter.manage` | page → active Nurse `public_id`, `display_name`, `task_scope`, `version` | same encounter guard as options; use version for the existing participant `If-Match` | 200; 403/404 |
 | `POST /encounter-participants/{id}/end` | responsible Doctor with `encounter.manage` | If-Match version → ended participation | C05: any other role 403 before the lookup; a Doctor who cannot see the encounter gets the same masked 404 as an unknown id (SEC-F5, C05-S3) | 200; 403, masked 404, 409, 412 |
 | `POST /encounters/{id}/start` | responsible Doctor; authorized participant | If-Match → Encounter | PLANNED; started/history/audit | 200; 409 |
-| `POST /encounters/{id}/complete` | responsible Doctor | completion fields + If-Match → Encounter+Appointment | IN_PROGRESS; fulfill appointment, FOLLOW_UP, audit same tx | 200; 409/422 |
+| `POST /encounters/{id}/complete` | responsible Doctor | completion fields + If-Match → Encounter+Appointment | IN_PROGRESS; fulfill appointment, FOLLOW_UP, audit same tx. C09.1 (C09-Q07): a Nurse who sees the encounter gets 403 with one `ACCESS_DENIED`, after the masked 404 of the perimeter and before version and state | 200; 403, 404, 409, 412, 422 |
 | `POST /encounters/{id}/entered-in-error` | responsible Doctor only (ADR-037; Nurse/Health Manager 403) | reason + If-Match → Encounter; C05 (ADR-047): `reason_code` ∈ {`WRONG_PATIENT`, `WRONG_ENCOUNTER`, `DATA_ENTRY_ERROR`, `DUPLICATE_RECORD`} | state/report preconditions (FINAL/AMENDED → 409 `INVALID_STATE_TRANSITION`); participants ended; appointment cancelled only when the encounter never started (otherwise CHECKED_IN kept, `clinical_access_invalidated` derived); audit | 200; 403, 404, 409, 412, 422, 428 |
 | `POST /care-relationships/longitudinal` | Health Manager `care_relationship.manage` | Patient, Practitioner, bounded interval, reason → CareRelationship + ETag | manual LONGITUDINAL only; no clinical access for actor | 201; 403,404,422 |
 | `POST /care-relationships/{id}/revoke` | Health Manager `care_relationship.manage` | reason + If-Match → CareRelationship + ETag | active manual LONGITUDINAL only; revoke/audit atomically | 200; 404,409,412,428 |
@@ -205,8 +205,8 @@ flag and no clinical export in Core.
 
 | Method/path | Auth/role/permission | Input → output | Precondition/side effect/audit | Status/errori |
 |---|---|---|---|---|
-| `GET /api/v2/audit-events` | Auditor `audit.read` / SysAdmin `audit.read.security` | actor/event/resource/time/outcome/request/page → metadata | no clinical body; exactly one `AUDIT_QUERY` | 200; 403,422 |
-| `POST /api/v2/audit-exports` | Auditor `audit.export` | bounded filters, reason → JSON result/manifest | max 1000; one `AUDIT_EXPORT_CREATED`; no Outbox/Document | 200; 403,422 |
+| `GET /api/v2/audit-events` | Auditor `audit.read` / SysAdmin `audit.read.security` | actor/event/resource/time/outcome/request/page → metadata | no clinical body; exactly one `AUDIT_QUERY`; C09: righe e totale della stessa lettura, `as_of` (istante della lettura; ogni pagina, la prima compresa, si ferma a questo istante, e inviato come `occurred_to` dà alle pagine successive lo stesso limite. Un evento già datato ma confermato dopo la prima lettura può comparire in una pagina successiva: la stabilità vale per gli eventi già confermati), proiezione per lettore (`audit-policy.md`, C09) | 200; 403,422 |
+| `POST /api/v2/audit-exports` | Auditor `audit.export` | bounded filters, reason → JSON result/manifest | max 1000; one `AUDIT_EXPORT_CREATED`; no Outbox/Document; C09: il manifesto dichiara `limit`, `total_matching`, `truncated`; il rifiuto senza `audit.export` è registrato | 200; 403,422 |
 | `GET /api/v2/notifications` | own session + `notification.read` | state/q/sort/page → own inbox | recipient scope, max page 100; filter and order precede pagination | 200; 403,422 |
 | `POST /api/v2/notifications/read-all` | own session + CSRF + notification.read | updated count | atomic unread-to-read per recipient; leaves archived/read rows unchanged | 200; 401,403 |
 | `POST /api/v2/notifications/{id}/read` | own session + `notification.read` | If-Match → Notification | own-only unread/read optimistic transition | 200; 404,412,428 |
@@ -351,8 +351,7 @@ DTO delle asserzioni (C05.2-final, EXT-C052-01): `clinical_code_public_id`; `his
   - Restano esclusi per scelta documentata (revisione C061-SEC-03), quindi nessun evento:
     - il replay di una chiave o di un token già consumato rifiutato dalla ri-autorizzazione del replay (404 mascherato);
     - `OPERATION_UNKNOWN`, `OPERATION_EXPIRED`, `OPERATION_CANCELLED`, risolti prima dell'autorizzazione e limitati all'utente che possiede il token.
-  - Restano fuori da BQ-08 e sono domande aperte per l'utente: i rifiuti di un'azione A–D (`assess`) e dell'avvio dell'accesso.
-  - I rifiuti del Doctor restano invariati (revisione globale in C09).
+  - I rifiuti del Doctor, quelli di una valutazione (`assess`) e dell'avvio dell'accesso sono registrati da C09 (`audit-policy.md`, C09).
 - **PD-06.** `POST /encounters/{id}/start` da parte di un NURSE richiede l'assegnazione ACTIVE (qualsiasi `task_scope`) e la relazione di cura valida del medico responsabile con professionista attivo (C06-AUTH-01, PD-02a).
   - La verifica avviene nella stessa transazione, con l'ordine di lock delle scritture Nurse: accesso, relazioni FOR SHARE, professionista FOR SHARE.
   - Una revoca o disattivazione concorrente attende l'avvio oppure lo vede (404 mascherato).
@@ -365,7 +364,7 @@ DTO delle asserzioni (C05.2-final, EXT-C052-01): `clinical_code_public_id`; `his
   - `POST /api/v2/admin/closure-days` omette `location_public_id` (la chiusura varrebbe per l'intera organizzazione);
   - `POST /api/v2/admin/schedule-blocks` omette `room_public_id` oppure indica `practitioner_public_id`: occupazione e calcolo degli slot legano il blocco al professionista senza sede, quindi varrebbe in ogni sede anche con una stanza della propria sede (RV02-01); un principal limitato a una sede blocca soltanto stanze della propria sede (come già fa l'interfaccia «Blocco di una stanza»). Un blocco senza professionista né stanza resta `409 INVALID_STATE_TRANSITION` per ogni principal;
   - `POST /api/v2/admin/practitioner-roles` o `/practitioner-services` omette la sede o indica un'altra sede (per `/practitioner-services` il caso «altra sede» passa da `201` a `403`: prima non esisteva alcun controllo di sede).
-  Un principal dell'intera organizzazione mantiene il comportamento precedente. Per `closure-days` e `schedule-blocks` una sede o stanza di un'altra sede indicata esplicitamente resta `404` come prima, senza `ACCESS_DENIED` (asimmetria documentata, decisione DEC-C07-01).
+  Un principal dell'intera organizzazione mantiene il comportamento precedente. Per `closure-days` e `schedule-blocks` una sede o stanza di un'altra sede indicata esplicitamente resta `404`; da C09 il rifiuto è registrato come `ACCESS_DENIED` (sezione C09 sotto).
 - **Transizioni dell'Encounter** (`/encounters/{id}/start|complete|entered-in-error`): permesso richiesto soltanto `encounter.manage`. Il Health Manager riceve `403` dal controllo del permesso, con `ACCESS_DENIED` (`permission-matrix.md:61`), per qualsiasi identificativo e anche senza If-Match (prima: 404/409 mascherati per start e complete, 428 senza If-Match).
 - **`POST /care-relationships/longitudinal`**: intervallo vuoto, invertito o superiore a 365 giorni → `422 VALIDATION_ERROR` (prima `409 INVALID_STATE_TRANSITION`); il limite di 365 giorni è quello di `care-relationship-policy.md:41` (365 giorni esatti sono accettati). La validazione del corpo precede il controllo del permesso, come per ogni altro campo.
 - **F41 (difetto preesistente, corretto).** Un errore di dominio con codice `VALIDATION_ERROR` sollevato dal servizio (per esempio il catalogo clinico) produceva `500` per un messaggio pubblico mancante; ora risponde `422 VALIDATION_ERROR`. Un test verifica che ogni codice di errore di dominio abbia un messaggio pubblico.
@@ -458,7 +457,7 @@ Nessuna migrazione, nessun nuovo grant, nessun nuovo tipo di evento di audit.
   - Il limite è 5 secondi per **ogni** lock advisory o di riga atteso nella transazione, controllo di autorizzazione compreso (`lock_timeout` locale alla transazione: nessuna impostazione globale di PostgreSQL, del ruolo o del pool). Superato il limite: rollback, poi `409 LOCK_WAIT_TIMEOUT`; nessuna riga, nessun evento di successo, nessun reinvio automatico. La stessa richiesta, ripetuta esplicitamente dopo il rilascio, segue tutti i controlli.
   - Non è un limite della richiesta: attese su più lock si sommano e possono superare i 15 secondi dopo i quali il client interrompe la lettura. In quel caso il client mostra un esito non confermato, come per ogni risposta persa. La lettura della sessione, in una transazione precedente, non aveva il limite (da C08 lo ha).
   - Operation token (ADR-049): dopo `LOCK_WAIT_TIMEOUT` il token resta `NOT_EXECUTED` e riutilizzabile. Se l'attesa riguarda il token o la chiave di idempotenza, chi li tiene può essere la stessa operazione in corso: la risposta è `409 IDEMPOTENCY_REQUEST_IN_PROGRESS`, esito incerto da riconciliare.
-- **`GET /governance/practitioners` per l'Health Manager di sede (F24).** L'Auditor mantiene la lettura precedente (con in più `valid_from` in `roles[]` e `services[]`), esclusi gli archiviati dall'elenco ordinario. F24 riduce i dati letti: non è un confine di autorizzazione per le scritture.
+- **`GET /governance/practitioners` per l'Health Manager di sede (F24).** Da C09.1 (decisione C09-Q02) vale anche per l'Auditor di sede, con la stessa proiezione minima. L'Auditor di organizzazione mantiene la lettura precedente (con in più `valid_from` in `roles[]` e `services[]`), esclusi gli archiviati dall'elenco ordinario; i numeri di iscrizione e di credenziale che riceve restano una decisione aperta (registro C09.1). F24 riduce i dati letti: non è un confine di autorizzazione per le scritture.
   - Contiene i professionisti con almeno un legame vivo, in vigore o futuro, con la sede: `PractitionerRole` della sede o dell'intera organizzazione, `PractitionerService` della sede, template di disponibilità non concluso, eccezione `ADD` non passata, assegnazione DOCTOR della sede o dell'intera organizzazione. Legami scaduti, revocati o storici e relazioni di cura non danno appartenenza.
   - Campi: `public_id`, `display_name`, `employee_code`, `status`, `staff_status`, `credentials[] {status, verified, valid_until}`, `roles[]` e `services[]` vivi della sede o senza sede (con `valid_from`, anche futuro), `membership` (`CURRENT` | `FUTURE`), `membership_from` (primo giorno, solo se `FUTURE`), `also_at_other_sites` (booleano: legame in vigore con un'altra sede, senza indicarla). Nessun numero di iscrizione o di credenziale, nessun ente, nessun identificativo dello staff.
   - Un principal dell'intera organizzazione mantiene la proiezione completa, con in più `valid_from` in `roles[]` e `services[]`.
@@ -503,3 +502,35 @@ Nessuna migrazione, nessun nuovo permesso, nessuna nuova rotta.
 - **Ciclo di vita delle sedi (C08-Q10).** `POST /admin/lifecycle/locations/{id}/{azione}` spetta all'Health Manager di organizzazione, per ogni azione. L'Health Manager di sede riceve `403 FORBIDDEN` anche sulla propria sede; il rifiuto è registrato come `ACCESS_DENIED` (`reason_code=OUT_OF_SCOPE`). Come per ogni comando del ciclo di vita, un `If-Match` assente o malformato è rifiutato prima (`428`, `412`), senza registrazione e senza dire se la risorsa esiste. Le stanze della propria sede restano sue.
 - **Profilo del paziente (C08-Q12).** Due `PATCH` simultanei del proprio profilo con lo stesso `If-Match`: uno riesce, l'altro riceve `412 PRECONDITION_FAILED` e non scrive nulla. Prima uno dei due poteva ricevere `500`. Un salvataggio contemporaneo alla revoca del portale o al nuovo collegamento è ordinato con essi: o precede ed è valido, o è rifiutato. La revoca di un invito appena attivato risponde `409 INVALID_STATE_TRANSITION`.
 - **Cambi di ruolo durante una scrittura (EXT-C08-01).** Le scritture dell’Health Manager di sede su un professionista già pertinente (incarichi, prestazioni, regole ed eccezioni di disponibilità), la disattivazione del personale e l'assegnazione di un Nurse trattengono l'account della persona (`users`, poi `user_roles`) per tutta la transazione: un'altra riassegnazione attende. Vale lo stesso limite di 5 secondi per lock.
+
+## C09 — risposte cambiate dalla regola unica dei rifiuti
+
+Un identificativo estraneo e uno inesistente ricevono la stessa risposta e lo stesso `ACCESS_DENIED` (`audit-policy.md`, C09). Rispetto a C08.1 cambiano:
+
+| Chi | Richiesta | Prima | Da C09 |
+|---|---|---|---|
+| Health Manager di organizzazione | organizzazione di un'altra organizzazione in `POST /admin/locations`, `/admin/services`, `/admin/clinical-codes`, `/admin/staff`; `PATCH /admin/services/{id}/status` su una prestazione estranea | 403 | 404 |
+| Health Manager di organizzazione | sede di un'altra organizzazione in `POST /admin/rooms` | 403 | 404 |
+| Health Manager di sede | organizzazione estranea in `POST /admin/staff` | 403 | 404 |
+| Health Manager di sede | sede inesistente, estranea o di un'altra sede in `POST /admin/rooms`, `/admin/staff`, `/admin/practitioner-roles`, `/admin/practitioner-services` | 404 | 403 |
+| Health Manager | `POST /admin/clinical-codes` per la propria organizzazione non `ACTIVE` | 201 | 404 (come `POST /admin/services`) |
+| Reception | `POST /patients` con l'organizzazione di un'altra struttura | 403 senza evento | 403 con `ACCESS_DENIED` |
+| Health Manager di sede | stanza di un'altra sede in `POST /admin/closure-days` | 404 senza evento | 404 con `ACCESS_DENIED` |
+| Auditor o altro ruolo con `identity.user.read` | `GET /admin/users?q=` o `?role_code=` senza `identity.user.manage` | 403 senza evento | 403 con `ACCESS_DENIED` |
+
+`GET /api/v2/audit-events`: ogni pagina si ferma all'istante `as_of` dichiarato (prima la sola pagina 1 non era limitata).
+
+## C09.1 — risposte cambiate (decisioni C09-Q07, C09-Q08, C09-Q09)
+
+| Chi | Richiesta | Prima | Da C09.1 |
+|---|---|---|---|
+| Nurse | `POST /encounters/{id}/complete` su un accesso visibile in corso | 409 `INVALID_STATE_TRANSITION` senza evento | 403 `FORBIDDEN` con un `ACCESS_DENIED` (`encounter.manage`, nessun `reason_code`) |
+| Doctor responsabile | `POST /encounters/{id}/participants` su un accesso concluso | 403 `FORBIDDEN` senza evento | 409 `INVALID_STATE_TRANSITION` senza evento |
+| Health Manager | `POST /admin/staff` con `user_public_id` di un account di un'altra organizzazione | 409 `INVALID_STATE_TRANSITION` | 404 con `ACCESS_DENIED` (target `User`, `staff.manage`, `OUT_OF_SCOPE`), uguale a un account inesistente |
+| Health Manager | `POST /admin/staff` con `user_public_id` inesistente | 404 senza evento | 404 con `ACCESS_DENIED` (stesso evento dell'account estraneo: le due risposte non si distinguono) |
+| Reception, Health Manager, Patient | `GET /appointments/{id}`, `POST /appointments/{id}/reschedule`, `/cancel`, `/no-show`, `/administrative-closure` su un appuntamento di un'altra sede, di un'altra organizzazione o di un altro paziente, oppure su un identificativo inesistente | 404 senza evento | 404 con `ACCESS_DENIED` (target `Appointment` con l'identificativo richiesto, `OUT_OF_SCOPE`); ogni richiesta, anche ripetuta, registra un evento (volume: decisione C09-Q06 aperta) |
+| Reception | `POST /appointments/{id}/check-in`, `/check-in-rectification` fuori perimetro o su un identificativo inesistente | 404 senza evento | 404 con `ACCESS_DENIED` (`appointment.check_in`, `OUT_OF_SCOPE`) |
+
+- `permission_code` degli appuntamenti è il grant usato: `appointment.create` per il Patient; per il personale `appointment.manage` (lettura, spostamento, annullamento, chiusura amministrativa) o `appointment.check_in` (assenza, check-in, rettifica).
+- Un account della propria organizzazione con un ruolo diverso da quello richiesto resta 409 `INVALID_STATE_TRANSITION`, senza evento: è uno stato.
+- Fuori ambito: la prenotazione `POST /appointments` per un paziente estraneo o di un altro account resta com'è (403/404 senza evento); il bersaglio è il paziente, non un appuntamento.

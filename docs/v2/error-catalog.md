@@ -32,7 +32,7 @@ delle altre redemption non utilizzabili, senza rivelare la collisione.
 | `INVALID_CSRF` | 403 | token CSRF assente/non valido | nessun dettaglio; non retry automatico |
 | `INVALID_ORIGIN` | 403 | Origin/Referer/Fetch Metadata non ammesso o assente quando richiesto | nessun origin atteso nel body |
 | `FORBIDDEN` | 403 | capability nota negata o azione vietata su record già visibile | `required_capability` solo se non rivela risorsa |
-| `RESOURCE_NOT_FOUND` | 404 | direct-object Patient/Encounter/Report/Document assente o invisibile | `resource_type`; non distinguere denied |
+| `RESOURCE_NOT_FOUND` | 404 | direct-object Patient/Encounter/Report/Document assente o invisibile; da C09.1 anche appuntamento fuori perimetro e account di un'altra organizzazione nella creazione del personale (stessa risposta di un identificativo inesistente) | `resource_type`; non distinguere denied |
 | `VALIDATION_ERROR` | 422 | input semanticamente/formalmente invalido | `fields[] {name, reason}` |
 | `INVALID_STATE_TRANSITION` | 409 | transizione fuori FSM. C04.2 (ADR-046): anche ricollegamento non applicabile (nessun account precedente, link vivo, account non ricollegabile, invito di prima attivazione in sospeso) e riscatto di un ricollegamento con la password precedente o su un link non più ricollegabile (il riscatto non distingue i due casi); revoca che trova un account attivato dopo la sua lettura iniziale (nessuna modifica, ripetere) | `resource_state`, `requested_action` se visibili |
 | `SLOT_ALREADY_BOOKED` | 409 | exclusion/rivalidazione fallita | `retryable:true`, search link opzionale |

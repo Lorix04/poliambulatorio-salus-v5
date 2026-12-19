@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Mapping, NoReturn
 from uuid import UUID
 
 from sqlalchemy import select
@@ -14,6 +14,7 @@ from app.v2.identity.errors import ForbiddenError
 from app.v2.identity.models import Permission, Role, RolePermission, UserRole
 from app.v2.identity.service import AuthenticatedSession
 from app.v2.shared.clock import Clock
+from app.v2.shared.scope_denial import record_denial
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +100,12 @@ class AuthorizationService:
             location_id=None if authenticated.role.code == "PATIENT" else active_link.location_id,
         )
 
+    def _refuse(self, db: DbSession, principal: Principal, permission_code: str, request_id: str | None) -> NoReturn:
+        """The refusal comes first: it stays the same 403 when its event cannot be written (scope_denial.py, Delivery)."""
+        record_denial(self.audit, db, principal, permission_code=permission_code, target_type=None, target_public_id=None,
+                      request_id=request_id, reason_code=None)
+        raise ForbiddenError()
+
     def require(
         self,
         db: DbSession,
@@ -107,23 +114,10 @@ class AuthorizationService:
         *,
         request_id: str | None = None,
     ) -> Principal:
-        denied = False
         with db.begin():
             principal = self.principal(db, authenticated)
-            if not principal.has(permission):
-                self.audit.append(
-                    db,
-                    event_code="ACCESS_DENIED",
-                    outcome="DENIED",
-                    actor_user_id=principal.user_id,
-                    actor_session_id=principal.session_id,
-                    active_role_code=principal.active_role_code,
-                    request_id=request_id,
-                    metadata={"permission_code": permission},
-                )
-                denied = True
-        if denied:
-            raise ForbiddenError()
+        if not principal.has(permission):
+            self._refuse(db, principal, permission, request_id)
         db.info["salus_required_permissions"] = frozenset({permission})
         return principal
 
@@ -135,23 +129,10 @@ class AuthorizationService:
         *,
         request_id: str | None = None,
     ) -> Principal:
-        denied = False
         with db.begin():
             principal = self.principal(db, authenticated)
-            if not principal.permissions.intersection(permissions):
-                self.audit.append(
-                    db,
-                    event_code="ACCESS_DENIED",
-                    outcome="DENIED",
-                    actor_user_id=principal.user_id,
-                    actor_session_id=principal.session_id,
-                    active_role_code=principal.active_role_code,
-                    request_id=request_id,
-                    metadata={"permission_code": "|".join(sorted(permissions))},
-                )
-                denied = True
-        if denied:
-            raise ForbiddenError()
+        if not principal.permissions.intersection(permissions):
+            self._refuse(db, principal, "|".join(sorted(permissions)), request_id)
         db.info["salus_required_permissions"] = permissions
         return principal
 

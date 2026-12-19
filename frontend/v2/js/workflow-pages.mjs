@@ -1443,7 +1443,9 @@ export function notificationsPage({ api, session, signal }) {
           }
           list.append(article);
         }
-        body.replaceChildren(data.items.length ? list : emptyState("Nessuna notifica", "Non ci sono nuove comunicazioni."), pageControls(data, load));
+        body.replaceChildren(data.items.length ? list : emptyState("Nessuna notifica", role === "AUDITOR"
+          // C09: no event of the outbox is addressed to the Auditor (app/v2/notifications/worker.py), so the page says why it is empty.
+          ? "Per il ruolo Auditor non sono previste notifiche automatiche: gli eventi si consultano nel Registro audit." : "Non ci sono nuove comunicazioni."), pageControls(data, load));
       } catch (error) { body.replaceChildren(serviceError(error, () => load(page))); }
     };
     node.append(body);

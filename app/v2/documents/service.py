@@ -8,7 +8,7 @@ from app.v2.patients.models import PatientAccountLink
 from app.v2.reports.models import Report, ReportVersion
 from app.v2.clinical.models import Encounter
 from app.v2.shared.idempotency import IdempotencyGuard
-from app.v2.shared.scope_denial import deny_outside_perimeter
+from app.v2.shared.scope_denial import OutOfScope, audited_denials, deny_outside_perimeter, replayed_result
 
 
 class DocumentService:
@@ -21,12 +21,12 @@ class DocumentService:
             version = db.scalar(select(ReportVersion).where(ReportVersion.public_id == public_id))
             report = db.get(Report, version.report_id) if version else None
             if report is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             self.reports.authorized(db, principal, report.public_id, write=upload)
             if upload and report.status == "ENTERED_IN_ERROR":
                 raise InvalidStateError()  # ADR-037: an invalidated report accepts no new documents
             if principal.active_role_code == "PATIENT" and (report.status not in {"FINAL", "AMENDED"} or version.status not in {"FINAL", "AMENDED"}):
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if kind != "CLINICAL":
                 raise InvalidStateError()
             return report.organization_id, {"report_version_id": version.id}
@@ -38,14 +38,14 @@ class DocumentService:
         if target_type == "Patient":
             patient = db.scalar(select(Patient).where(Patient.public_id == public_id))
             if patient is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if principal.active_role_code == "RECEPTION" and kind == "ADMINISTRATIVE" and patient.organization_id == principal.organization_id:
                 return patient.organization_id, {"patient_id": patient.id}
             if principal.active_role_code == "PATIENT" and not upload:
                 binding = db.scalar(select(PatientAccountLink.id).where(PatientAccountLink.user_id == principal.user_id, PatientAccountLink.patient_id == patient.id, PatientAccountLink.status == "ACTIVE"))
                 if binding is not None:
                     return patient.organization_id, {"patient_id": patient.id}
-            raise ResourceNotFoundError()
+            raise OutOfScope()
         raise ResourceNotFoundError()
 
     def upload(self, db, principal, *, target_type, target_public_id, kind, category, data, filename, declared_mime, request_id=None, idempotency=None):
@@ -53,7 +53,8 @@ class DocumentService:
             raise ForbiddenError()
         stored = None
         try:
-            with db.begin():
+            with audited_denials(self.audit, db, principal, permission_code="document.upload", target_type=target_type,
+                                 target_public_id=target_public_id, request_id=request_id), db.begin():
                 # C05.1 FE-50: the key is claimed before any byte is stored, so a replay never writes a second file.
                 replay = self.idempotency.claim(db, principal, idempotency, resource_type="Document")
                 if replay is not None:
@@ -76,7 +77,8 @@ class DocumentService:
 
     def _replayed_upload(self, db, principal, public_id, target_type, target_public_id, kind):
         """C05.1 FE-50: re-authorized like a read of the target; the document must still be linked to it (masked 404)."""
-        _organization_id, link_values = self.target(db, principal, target_type, target_public_id, kind)
+        with replayed_result():
+            _organization_id, link_values = self.target(db, principal, target_type, target_public_id, kind)
         row = db.scalar(select(Document).where(Document.public_id == public_id))
         link = None if row is None else db.scalar(select(DocumentLink.id).where(
             DocumentLink.document_id == row.id, DocumentLink.status == "ACTIVE",
@@ -88,15 +90,10 @@ class DocumentService:
     def download(self, db, principal, public_id, *, request_id=None, acknowledge_invalidated=False):
         if not principal.has("document.read"):
             raise ForbiddenError()
-        try:
+        # Lotto 2 / B6: a refused sensitive read is audited, no clinical content
+        with audited_denials(self.audit, db, principal, permission_code="document.read", target_type="Document",
+                             target_public_id=public_id, request_id=request_id):
             return self._download(db, principal, public_id, request_id=request_id, acknowledge_invalidated=acknowledge_invalidated)
-        except ResourceNotFoundError:
-            with db.begin():  # Lotto 2 / B6: refused sensitive read audited, no clinical content
-                self.audit.append(db, event_code="ACCESS_DENIED", outcome="DENIED", actor_user_id=principal.user_id,
-                                  actor_session_id=principal.session_id, active_role_code=principal.active_role_code,
-                                  target_type="Document", target_public_id=public_id, request_id=request_id,
-                                  metadata={"permission_code": "document.read", "reason_code": "OUT_OF_SCOPE"})
-            raise
 
     def _invalidated_source(self, db, links):
         """Lotto 2 / MB-15: lock (FOR SHARE) the reports behind the document's ReportVersion links and tell whether one is
@@ -125,7 +122,7 @@ class DocumentService:
         with db.begin():
             row = db.scalar(select(Document).where(Document.public_id == public_id).with_for_update())
             if row is None or row.status != "AVAILABLE" or self.storage is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             links = list(db.scalars(select(DocumentLink).where(DocumentLink.document_id == row.id, DocumentLink.status == "ACTIVE")))
             # review S-F3: lock the linked reports (FOR SHARE) BEFORE deciding visibility, so authorization, the invalidation
             # status and the bytes served all belong to the same state (a concurrent invalidation waits).
@@ -141,7 +138,7 @@ class DocumentService:
                 except ResourceNotFoundError:
                     continue
             if not visible:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if invalidated and not acknowledge_invalidated:
                 # ordinary open of an attachment whose report is now ENTERED_IN_ERROR (e.g. a stale page): refused
                 self._audit(db, principal, "DOCUMENT_DOWNLOAD", row, request_id, outcome="DENIED", reason="SOURCE_INVALIDATED")
@@ -185,10 +182,11 @@ class DocumentService:
             # of a site-bound Health Manager: the lifecycle is refused and audited.
             deny_outside_perimeter(self.audit, db, principal, permission_code="document.lifecycle.manage",
                                    target_type="Document", target_public_id=public_id, request_id=request_id)
-        with db.begin():
+        with audited_denials(self.audit, db, principal, permission_code="document.lifecycle.manage", target_type="Document",
+                             target_public_id=public_id, request_id=request_id), db.begin():
             row = db.scalar(select(Document).where(Document.public_id == public_id).with_for_update())
             if row is None or row.organization_id != principal.organization_id:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if row.version != expected_version:
                 raise PreconditionFailedError()
             if action == "archive":

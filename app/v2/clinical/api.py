@@ -215,7 +215,7 @@ def list_encounters(request:Request,page:int=Query(1,ge=1),page_size:int=Query(2
                     location_public_id:UUID|None=Query(None,description="C05.1 FE-69: narrows to one site, never widens"),
                     order:Literal["created","starts_at","-starts_at"]=Query("created",description="C05.1 FE-69: default unchanged"),
                     db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_session)):
-    principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage","clinical.dossier.read"})); rows,total=request.app.state.encounter_service.list(db,principal,page=page,page_size=page_size,local_date=local_date,statuses=tuple(status) if status else None,location_public_id=location_public_id,order=order,timezone_name=request.app.state.settings.organization_timezone); headers=_preload_encounter_headers(db,rows); items=[_encounter(x,db,principal) for x in rows]; del headers; return page_response(request,items,page=page,page_size=page_size,total=total)
+    principal=_db_principal(request,db,authenticated,frozenset({"encounter.manage","clinical.dossier.read"})); rows,total=request.app.state.encounter_service.list(db,principal,page=page,page_size=page_size,local_date=local_date,statuses=tuple(status) if status else None,location_public_id=location_public_id,order=order,timezone_name=request.app.state.settings.organization_timezone,request_id=request.headers.get("X-Request-ID")); headers=_preload_encounter_headers(db,rows); items=[_encounter(x,db,principal) for x in rows]; del headers; return page_response(request,items,page=page,page_size=page_size,total=total)
 
 @router.get("/encounters/{public_id}")
 def get_encounter(public_id:UUID,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_session)):
@@ -236,11 +236,11 @@ def error(public_id:UUID,payload:ClinicalInvalidationInput,request:Request,respo
 
 @router.post("/care-relationships/longitudinal",status_code=201)
 def longitudinal(payload:LongitudinalInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
-    principal=_db_principal(request,db,authenticated,frozenset({"care_relationship.manage"})); row=request.app.state.care_relationship_service.create_longitudinal(db,principal,**payload.model_dump()); response.headers["ETag"]=strong_etag("care-relationship",row.public_id,row.version); return {"data":{"public_id":str(row.public_id),"scope":row.scope,"status":row.status,"version":row.version}}
+    principal=_db_principal(request,db,authenticated,frozenset({"care_relationship.manage"})); row=request.app.state.care_relationship_service.create_longitudinal(db,principal,**payload.model_dump(),request_id=request.headers.get("X-Request-ID")); response.headers["ETag"]=strong_etag("care-relationship",row.public_id,row.version); return {"data":{"public_id":str(row.public_id),"scope":row.scope,"status":row.status,"version":row.version}}
 
 @router.post("/care-relationships/{public_id}/revoke")
 def revoke_longitudinal(public_id:UUID,payload:LongitudinalRevokeInput,request:Request,response:Response,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_mutation)):
-    principal=_db_principal(request,db,authenticated,frozenset({"care_relationship.manage"})); row=request.app.state.care_relationship_service.revoke_longitudinal(db,principal,public_id=public_id,expected_version=require_if_match(request.headers.get("If-Match"),"care-relationship",public_id),reason_code=payload.reason_code); response.headers["ETag"]=strong_etag("care-relationship",row.public_id,row.version); return {"data":{"public_id":str(row.public_id),"scope":row.scope,"status":row.status,"version":row.version}}
+    principal=_db_principal(request,db,authenticated,frozenset({"care_relationship.manage"})); row=request.app.state.care_relationship_service.revoke_longitudinal(db,principal,public_id=public_id,expected_version=require_if_match(request.headers.get("If-Match"),"care-relationship",public_id),reason_code=payload.reason_code,request_id=request.headers.get("X-Request-ID")); response.headers["ETag"]=strong_etag("care-relationship",row.public_id,row.version); return {"data":{"public_id":str(row.public_id),"scope":row.scope,"status":row.status,"version":row.version}}
 
 @router.get("/patients/{patient_public_id}/dossier")
 def dossier(patient_public_id:UUID,request:Request,db:DbSession=Depends(_db),authenticated:AuthenticatedSession=Depends(authenticated_session)):
@@ -252,6 +252,7 @@ def nurse_participant_options(public_id: UUID, request: Request, pagination: Pag
     principal = _db_principal(request, db, authenticated, frozenset({"encounter.manage"}))
     items, total = request.app.state.clinical_record_service.nurse_options(
         db, principal, public_id=public_id, page=pagination.page, page_size=pagination.page_size,
+        request_id=request.headers.get("X-Request-ID"),
     )
     return page_response(request, items, page=pagination.page, page_size=pagination.page_size, total=total)
 
@@ -262,6 +263,7 @@ def list_nurse_participants(public_id: UUID, request: Request, pagination: PageP
     principal = _db_principal(request, db, authenticated, frozenset({"encounter.manage"}))
     items, total = request.app.state.clinical_record_service.nurse_assignments(
         db, principal, public_id=public_id, page=pagination.page, page_size=pagination.page_size,
+        request_id=request.headers.get("X-Request-ID"),
     )
     return page_response(request, items, page=pagination.page, page_size=pagination.page_size, total=total)
 

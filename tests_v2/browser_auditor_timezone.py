@@ -7,6 +7,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+from browser_mfa import complete_mfa
+
 
 def test_browser(browser, origin, zone, scenarios, password):
     context = browser.new_context(timezone_id=zone, accept_downloads=True)
@@ -20,6 +22,9 @@ def test_browser(browser, origin, zone, scenarios, password):
         with page.expect_response(lambda r: r.url.endswith("/api/v2/auth/login")) as login:
             page.get_by_role("button", name="Accedi", exact=True).click()
         assert login.value.status == 200
+        # C09: since C02 (ADR-042) the Auditor's password opens only a pending session; before this step the page stayed on the
+        # setup of the second factor and the assertions below were never reached. They are unchanged.
+        assert complete_mfa(page, origin, "audit-9b@example.com")
         errors = []
         for scenario in scenarios:
             for route in ("audit", "exports"):

@@ -461,8 +461,10 @@ def test_stale_doctor_screen_gets_404_and_an_audited_denial(identity_database) -
     with identity_database() as db:
         with pytest.raises(ResourceNotFoundError):
             world.encounters.read(db, world.doctor, encounter.public_id, request_id=None)
-        assert db.scalar(select(func.count()).select_from(AuditEvent).where(
-            AuditEvent.event_code == "ACCESS_DENIED", AuditEvent.target_public_id == encounter.public_id)) == 1
+        # C09: the refused start is recorded like the refused read (before: the read only); one event for each request.
+        assert db.scalars(select(AuditEvent.metadata_json["permission_code"].astext).where(
+            AuditEvent.event_code == "ACCESS_DENIED", AuditEvent.target_public_id == encounter.public_id).order_by(AuditEvent.id)).all() == [
+                "encounter.manage", "clinical.dossier.read"]
 
 
 def test_rectified_appointment_is_neither_invalidated_nor_to_close(identity_database, runtime_settings) -> None:
@@ -582,7 +584,8 @@ def test_rectification_racing_with_another_command_has_one_consistent_winner(ide
           lambda: _run(results, "other", identity_database, _second_operation(world, other, appointment, encounter)),
           locked, release)
     assert results["rectify"] == "ok", results
-    assert results["other"] in {"InvalidStateError", "PreconditionFailedError", "ResourceNotFoundError", "ForbiddenError"}, results
+    # C09: OutOfScope is the ResourceNotFoundError (same 404, same code) of an authorization refusal.
+    assert results["other"] in {"InvalidStateError", "PreconditionFailedError", "ResourceNotFoundError", "OutOfScope", "ForbiddenError", "RoleRefused"}, results
     row, encounters, relationships, history, occupancy = _state(identity_database, appointment.id)
     assert row.status == "BOOKED" and encounters == [("CANCELLED", 2)] and occupancy is True
     assert history == ["BOOKED", "CHECKED_IN", "CHECK_IN_RECTIFIED"]

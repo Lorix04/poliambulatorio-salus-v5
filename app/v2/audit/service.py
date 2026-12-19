@@ -5,12 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 
-from sqlalchemy import func, select
+from sqlalchemy import false, func, select
 
+from app.v2.audit import projection
+from app.v2.audit.scope import auditor_scope
 from app.v2.identity.errors import ForbiddenError
 from app.v2.identity.models import AuditEvent, User
-from app.v2.audit.scope import auditor_scope
 
+EXPORT_LIMIT = 1000
 
 SECURITY_EVENT_CODES = frozenset(
     {
@@ -55,6 +57,11 @@ class AuditQueryService:
             statement = statement.where(AuditEvent.event_code.in_(SECURITY_EVENT_CODES))
             if principal.organization_id is not None:
                 statement = statement.where(auditor_scope(principal))
+            # C09: a filter never answers a question about a value the projection withholds.
+            if filters.get("target_public_id") is not None:
+                statement = statement.where(AuditEvent.target_type.in_(projection.TECHNICAL_TARGETS))
+            if filters.get("request_id") is not None and not projection.is_server_request_id(filters["request_id"]):
+                statement = statement.where(false())
         else:
             raise ForbiddenError()
         mapping = {
@@ -78,30 +85,24 @@ class AuditQueryService:
         return statement
 
     @staticmethod
-    def _output(row):
-        return {
-            "public_id": str(row.public_id),
-            "occurred_at": row.occurred_at.isoformat(),
-            "event_code": row.event_code,
-            "outcome": row.outcome,
-            "actor_public_id": str(row.actor_public_id) if row.actor_public_id else None,
-            "active_role_code": row.active_role_code,
-            "target_type": row.target_type,
-            "target_public_id": str(row.target_public_id) if row.target_public_id else None,
-            "request_id": row.request_id,
-            "metadata": dict(row.metadata_json),
-            "schema_version": row.schema_version,
-        }
+    def _read(db, principal, statement, *, offset, limit):
+        """Rows and total of ONE statement, so of one snapshot: an event committed meanwhile is in both or in neither."""
+        total = select(func.count()).select_from(statement.subquery()).scalar_subquery()
+        rows = db.execute(
+            statement.add_columns(total.label("total_matching"))
+            .order_by(AuditEvent.occurred_at.desc(), AuditEvent.public_id.desc())
+            .offset(offset).limit(limit)
+        ).all()
+        if rows:
+            matching = rows[0].total_matching
+        else:
+            matching = (db.scalar(select(total)) or 0) if offset else 0      # a page after the last one
+        security_only = not principal.has("audit.read")
+        return [projection.event(row, security_only=security_only) for row in rows], matching
 
     def search(self, db, principal, *, page=1, page_size=50, audit_request_id=None, **filters):
         with db.begin():
-            statement = self._base(principal, filters)
-            total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
-            rows = db.execute(
-                statement.order_by(AuditEvent.occurred_at.desc(), AuditEvent.public_id.desc())
-                .offset((page - 1) * page_size)
-                .limit(page_size)
-            ).all()
+            items, total = self._read(db, principal, self._base(principal, filters), offset=(page - 1) * page_size, limit=page_size)
             self.audit.append(
                 db,
                 event_code="AUDIT_QUERY",
@@ -111,23 +112,22 @@ class AuditQueryService:
                 active_role_code=principal.active_role_code,
                 request_id=audit_request_id,
             )
-        return [self._output(row) for row in rows], total
+        return items, total
 
     def export(self, db, principal, *, reason_code, audit_request_id=None, **filters):
         if not principal.has("audit.export"):
             raise ForbiddenError()
         with db.begin():
-            rows = db.execute(
-                self._base(principal, filters)
-                .order_by(AuditEvent.occurred_at.desc(), AuditEvent.public_id.desc())
-                .limit(1000)
-            ).all()
-            items = [self._output(row) for row in rows]
+            items, total = self._read(db, principal, self._base(principal, filters), offset=0, limit=EXPORT_LIMIT)
             canonical = json.dumps(items, sort_keys=True, separators=(",", ":")).encode()
             manifest = {
                 "format": "SALUS_AUDIT_JSON_V1",
                 "created_at": self.clock.now().isoformat(),
                 "row_count": len(items),
+                # C09: an export that stops at the limit says so (the most recent events are kept).
+                "limit": EXPORT_LIMIT,
+                "total_matching": total,
+                "truncated": total > len(items),
                 "sha256": hashlib.sha256(canonical).hexdigest(),
                 "filters": {
                     key: value.isoformat() if hasattr(value, "isoformat") else str(value)

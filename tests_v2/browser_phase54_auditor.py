@@ -119,7 +119,7 @@ def verify(browser, chromium, config):
                    if key not in {"page", "page_size"}}
         assert {key: val for key, val in request.value.request.post_data_json.items() if key != "reason_code"} == payload
         assert [row["public_id"] for row in exported["items"]] == config["wanted"]
-        assert all(set(row) == KEYS and row["metadata"]["reason_code"] == "QA_LOCATION" for row in exported["items"])
+        assert all(set(row) == KEYS and row["metadata"]["reason_code"] == "CREATED_IN_ERROR" for row in exported["items"])
         manifest = exported["manifest"]
         assert manifest["format"] == "SALUS_AUDIT_JSON_V1" and manifest["row_count"] == 12
         assert manifest["sha256"] == sha256(json.dumps(exported["items"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()

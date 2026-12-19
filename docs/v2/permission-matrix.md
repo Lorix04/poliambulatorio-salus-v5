@@ -89,7 +89,7 @@ una capability implicita.
 
 | Campo/categoria | Patient | Reception | Doctor | Nurse | Health Manager | Auditor | SysAdmin |
 |---|---|---|---|---|---|---|---|
-| Patient identifiers/contact | proprio; alcuni non editabili | read/write necessari | read nello scope C | minimo nello scope C | aggregato/metadata | public ID in audit | public ID tecnico |
+| Patient identifiers/contact | proprio; alcuni non editabili | read/write necessari | read nello scope C | minimo nello scope C | aggregato/metadata | public ID in audit | solo il tipo di risorsa; public ID di utenti, sessioni e assegnazioni di ruolo (C09) |
 | codice fiscale completo | proprio | necessario | solo se giustificato dal workflow | masked | masked | masked | masked |
 | privacy/consent | proprio storico | raccolta e stato | stato minimo se richiesto | stato minimo | governance | audit metadata | metadata tecnico |
 | appuntamento: orario/servizio/stato | proprio | completo amministrativo | C | worklist | aggregato/completo gestione | metadata | metadata tecnico |
@@ -168,10 +168,10 @@ Nessuna capability è stata aggiunta né tolta alla matrice. Le restrizioni segu
 | Inviti `POST /admin/staff-accounts` | solo RECEPTION, DOCTOR, NURSE | solo RECEPTION, DOCTOR, NURSE | HEALTH_MANAGER e AUDITOR: SysAdmin (`identity.user.manage`) |
 | Anteprima e disattivazione delle regole di disponibilità (DEC-C07-05) | solo regole della propria sede; regole di organizzazione 403 | intera organizzazione (`organization.manage`) | — |
 | Anteprima d'impatto della disattivazione di professionisti e staff (DEC-C07-06) | 403 `FORBIDDEN` | consentita (`staff.manage`), soli conteggi | — |
-| Elenco dei professionisti `GET /governance/practitioners` (`staff.read`, R01 F24) | soli professionisti con un legame vivo con la propria sede, proiezione minima senza numeri di iscrizione o credenziale | intera organizzazione, proiezione completa | — |
+| Elenco dei professionisti `GET /governance/practitioners` (`staff.read`, R01 F24) | soli professionisti con un legame vivo con la propria sede, proiezione minima senza numeri di iscrizione o credenziale | intera organizzazione, proiezione completa | C09.1 (C09-Q02): l'Auditor di sede ha le letture dell'Health Manager di sede (personale, professionisti, sedi e stanze della propria sede; prestazioni e specialità comuni); l'Auditor di organizzazione quelle di organizzazione. Nessun grant cambiato |
 | Filtro di sede degli aggregati (DEC-C07-10) | solo la propria sede (altre 404) | qualsiasi sede della propria organizzazione | sottoinsiemi arbitrari: C08 |
 | Aggregati della Panoramica: credenziali (`staff.read`) e struttura (`organization.read`) (C07 chiusura definitiva, EXT-C07-05) | struttura limitata alla propria sede per sedi, stanze e professionisti; credenziali sui soli professionisti pertinenti alla sede (R01, F24); prestazioni dell'organizzazione | intera organizzazione | — (soli conteggi, nessun nuovo grant) |
 
 Nell'interfaccia il comando «Pubblica questa bozza» è offerto solo a chi ha `privacy.notice.manage` e nessuna sede di lavoro (C07-F60); il rifiuto 403 del servizio per il Health Manager di sede resta la regola.
 
-I rifiuti di questa tabella sono auditati come `ACCESS_DENIED` con `permission_code` e `reason_code=OUT_OF_SCOPE`. Eccezioni note: creazione di stanze e di staff in un'altra sede, template ed eccezioni su una sede altrui, relazioni di cura dell'Health Manager di sede (uniformità rinviata a C09). Le guardie di pagina del frontend (INT-06) nascondono le pagine senza la capability necessaria; restano cosmetiche, il server resta l'unica autorità.
+I rifiuti di questa tabella sono auditati come `ACCESS_DENIED` con `permission_code` e `reason_code=OUT_OF_SCOPE`. Da C09 vale anche per creazione di stanze e di staff in un'altra sede, template ed eccezioni su una sede altrui e relazioni di cura. Un Health Manager di sede che nomina un'altra sede riceve la stessa risposta per una sede della propria organizzazione, di un'altra organizzazione o inesistente; un Health Manager di organizzazione riceve 404 per una risorsa estranea e per una inesistente. Le guardie di pagina del frontend (INT-06) nascondono le pagine senza la capability necessaria; restano cosmetiche, il server resta l'unica autorità.

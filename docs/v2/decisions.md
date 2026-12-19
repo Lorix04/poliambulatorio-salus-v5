@@ -204,3 +204,23 @@ La revisione pre-implementazione del 2026-08-23 ha corretto ambiguità e contrad
 - **C08-Q12, EXT-C08-01.** Ordine dei lock: account (`users`), assegnazione di ruolo, sessioni; nel portale il paziente è l'unico punto che ordina le scritture sul profilo, e nessuna lettura condivisa viene poi innalzata a esclusiva.
 - **OT-01.** Soglie iniziali solo per la QA: 50 token utilizzabili e 300 emissioni l'ora per utente. Esecuzione giornaliera predisposta, non pianificata (`operations-plan.md`).
 - **EXT-C08-03, rinviata a C09.** Le pagine dell'Auditor e del SysAdmin mostrano poche colonne degli eventi, ma l'API restituisce anche identificativi, metadati e versione dello schema: ciò che la pagina nasconde non è protetto. Il contratto dell'Auditor non è stato modificato.
+
+## C09 — 2026-12-17 (Auditor)
+
+- **Rifiuti.** Un solo meccanismo registra ogni rifiuto autorizzativo, una volta per richiesta (`audit-policy.md`, C09). Nessun nuovo permesso, codice evento, vincolo o migrazione.
+- **EXT-C08-03, chiusa per la parte del server.** Il SysAdmin non riceve più l'identificativo di risorse cliniche o amministrative; motivi digitati a mano e valori fuori forma sono sostituiti per entrambi i lettori.
+- **Esportazione.** Il troncamento è dichiarato nel manifesto; la pagina protegge l'invio, non ripete da sola e ricalcola l'impronta nel browser.
+- **Motivi.** Il registro mostra soltanto i motivi noti all'applicazione (`KNOWN_REASONS`); ogni altro valore è `UNCODED_REASON` per Auditor e SysAdmin. Gli eventi conservati non cambiano.
+- **Tipi di risorsa dei rifiuti.** Il tipo registrato è quello dell'identificativo registrato (per esempio `Practitioner` per template, eccezioni e ruoli del professionista; `Organization` per creazioni a livello di organizzazione).
+- **Prima pagina del registro.** Anche la prima pagina si ferma all'istante `as_of` che dichiara.
+- **Risposte cambiate.** Elenco in `api-contracts.md`, sezione «C09 — risposte cambiate dalla regola unica dei rifiuti».
+- **In attesa di decisione.** Le domande C09-Q01… sono nel registro della consegna C09: perimetro dei tipi amministrativi, letture organizzative dell'Auditor di sede, motivi digitati dalla Reception, attribuzione alla sede dell'attore, migrazione 0028.
+
+### C09.1 — esiti delle decisioni C09 (approvate dal proprietario il 19/12/2026)
+
+- **Q01, opzione B.** L'Auditor legge gli eventi amministrativi il cui target dimostra per tipo l'organizzazione o la sede (`audit-policy.md`, sezione C09.1); identità e catalogo globale restano esclusi. Filtri dell'interfaccia allineati.
+- **Q02.** L'Auditor di sede ha le letture di governance dell'Health Manager di sede (`governance/membership.py` `site_of`, `organization/service.py`). Nessun grant rimosso.
+- **Q03.** Le liste chiuse approvate esistono solo per rettifica del check-in e spostamento dopo l'inizio; annullamento, assenza, chiusura amministrativa e spostamento prima dell'inizio restano a testo libero: PARTIAL, lista da decidere dal proprietario.
+- **Q07, Q08, Q09.** Nurse sul completamento: 403 con evento; assegnazione su accesso concluso: 409; appuntamenti, check-in e account estranei: regola unica dei rifiuti (`api-contracts.md`, sezione C09.1).
+- **Motivo dell'esportazione (EXT-C09-03).** `VERIFICA_ACCESSI` è riconosciuto per il solo `AUDIT_EXPORT_CREATED` (`EVENT_REASONS`).
+- **Q04, Q05, Q06, Q10, Q11.** Nessun cambiamento: 0028 resta una proposta, nessuna politica temporale nuova, nessun limite di volume, comportamento dei clinici invariato, funzioni facoltative rinviate.

@@ -1,6 +1,6 @@
 """Auditor metadata query/export HTTP contracts."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -38,11 +38,11 @@ class ExportInput(BaseModel):
     request_id: str | None = Field(None, max_length=128)
 
 
-def _principal(request, db, authenticated):
+def _principal(request, db, authenticated, permissions=frozenset({"audit.read", "audit.read.security"})):
     return request.app.state.authorization_service.require_any(
         db,
         authenticated,
-        frozenset({"audit.read", "audit.read.security"}),
+        permissions,
         request_id=request.headers.get("X-Request-ID"),
     )
 
@@ -68,7 +68,12 @@ def search(
     filters = locals().copy()
     for key in ("request", "page", "page_size", "db", "authenticated", "principal"):
         filters.pop(key, None)
-    rows, total = request.app.state.audit_query_service.search(
+    service = request.app.state.audit_query_service
+    # Every page, the first one included, stops at this instant: sent back as occurred_to it gives the next pages the same end.
+    # An event already dated but not yet committed may still appear in a later page (api-contracts.md).
+    as_of = service.clock.now() + timedelta(microseconds=1)      # the bound is exclusive: what is dated now is included
+    filters["occurred_to"] = min(occurred_to, as_of) if occurred_to else as_of
+    rows, total = service.search(
         db,
         principal,
         page=page,
@@ -76,7 +81,7 @@ def search(
         audit_request_id=request.headers.get("X-Request-ID"),
         **filters,
     )
-    return page_response(request, rows, page=page, page_size=page_size, total=total)
+    return {**page_response(request, rows, page=page, page_size=page_size, total=total), "as_of": as_of.isoformat()}
 
 
 @router.post("/audit-exports")
@@ -86,7 +91,7 @@ def export(
     db: Session = Depends(_db),
     authenticated: AuthenticatedSession = Depends(authenticated_mutation),
 ):
-    principal = _principal(request, db, authenticated)
+    principal = _principal(request, db, authenticated, frozenset({"audit.export"}))     # C09: a refused export is audited
     data = payload.model_dump()
     reason = data.pop("reason_code")
     return {

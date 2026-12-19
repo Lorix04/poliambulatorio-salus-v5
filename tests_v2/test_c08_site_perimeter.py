@@ -95,19 +95,56 @@ def test_the_site_manager_reads_only_the_pertinent_staff_and_total_and_pages_fol
     assert {"REC-A2", "NUR-A2", "PRA-A2", "REC-ORG"} <= other and not {"REC-A1", "NUR-A1", "PRA-A1", "DOC-1"} & other
 
 
-def test_the_organization_manager_and_the_auditor_keep_the_whole_staff(world, runtime_settings):
-    populate(world)
-    auditor = "c08-auditor@example.com"
-    user_id = create_user(world.factory, email=auditor, roles=("AUDITOR",))
+def _auditor(world, email, location):
+    user_id = create_user(world.factory, email=email, roles=("AUDITOR",))
     with world.factory.begin() as db:
         row = db.scalar(select(UserRole).where(UserRole.user_id == user_id))
-        row.organization_id, row.location_id = world.org, world.a1
+        row.organization_id, row.location_id = world.org, location
+    return email
+
+
+def test_the_organization_manager_and_the_organization_auditor_keep_the_whole_staff(world, runtime_settings):
+    """C09.1 Q02: before C09.1 this test used an Auditor bound to A1; the whole organization is now the read of the
+    organization Auditor only (the site Auditor is in the next test). Same assertions as before."""
+    populate(world)
+    auditor = _auditor(world, "c08-auditor@example.com", None)
     expected = {code for code in PEOPLE if code not in ("NUR-B1", "ARCHIVED")} | {"DOC-1"}
     with TestClient(identity_app(runtime_settings)) as client:
         for email in (HM["org"], auditor):
             found, body = codes(client, email)
             assert found == expected and body["total"] == len(expected), email
         assert codes(client, HM["b1"])[0] == {"NUR-B1"}
+
+
+def test_the_site_auditor_reads_the_staff_and_the_directory_of_the_site_manager(world, runtime_settings):
+    """C09.1 Q02: the Auditor of a site has the perimeter of the Health Manager of the same site, on totals and pages too.
+    Mutation N16 (C09.1 review) survived the first version: PRA-A2 had no enabled service, so the directory left it out
+    whatever the site filter. It now has an organization-wide service (not pertinent to A1, R01 «SERV-ORG») and the
+    organization manager's directory is the positive control."""
+    populate(world)
+    role(world, person(world, "PRA-A1"), world.a1)
+    pra_a2 = person(world, "PRA-A2")
+    role(world, pra_a2, world.a2)
+    service(world, pra_a2, None)
+    auditor = _auditor(world, "c08-auditor-a1@example.com", world.a1)
+    expected = {code for code, (_, visible) in PEOPLE.items() if visible} | {"PRA-A1", "DOC-1"}
+    with TestClient(identity_app(runtime_settings)) as client:
+        found, body = codes(client, auditor)
+        assert found == expected and body["total"] == len(expected)
+        paged = set()
+        for page in range(1, 10):
+            part = client.get(f"{STAFF}?page_size=2&page={page}", headers=ORIGIN).json()
+            assert part["total"] == len(expected)
+            paged |= {row["employee_code"] for row in part["items"]}
+            if not part["items"]:
+                break
+        assert paged == expected
+        assert not {"REC-A2", "NUR-A2", "PRA-A2", "NUR-B1", "ARCHIVED"} & found
+        directory = codes(client, auditor, url=DIRECTORY, key="last_name")[0]
+        assert codes(client, HM["a1"])[0] == found
+        assert codes(client, HM["a1"], url=DIRECTORY, key="last_name")[0] == directory
+        assert "PRA-A2" not in directory
+        assert "PRA-A2" in codes(client, HM["org"], url=DIRECTORY, key="last_name")[0]      # positive control
 
 
 def test_the_archived_staff_is_a_separate_list_in_the_same_perimeter(world, runtime_settings):
@@ -240,7 +277,7 @@ def test_a_practitioner_of_another_organization_is_the_same_404_for_every_manage
     role(world, pid, world.b1)
     target = public(world, pid)
     with TestClient(identity_app(runtime_settings)) as client:
-        for email, events in ((HM["a1"], 1), (HM["org"], 0)):
+        for email, events in ((HM["a1"], 1), (HM["org"], 1)):      # C09: one event for either manager (before: 0 for the organization's)
             headers = signed_in(client, email)
             rows, denied = state(world, target)
             url, payload = request_of(world, kind, target, world.a1)

@@ -69,8 +69,11 @@ def test_the_organization_manager_keeps_the_whole_cycle(world, runtime_settings)
             public_id = site(world, world.a2)[0]
             answer = command(client, headers, "locations", public_id, action, version)
             assert answer.status_code == 200 and site(world, world.a2)[1] == status, answer.text
+        assert events(world, "ACCESS_DENIED") == []
         assert command(client, headers, "locations", site(world, world.b1)[0], "inactivate", 1).status_code == 404
-    assert events(world, "ACCESS_DENIED") == []
+    # C09: the site of another organization is refused with the same 404 and is now recorded (before: no event).
+    assert events(world, "ACCESS_DENIED") == [
+        ("Location", site(world, world.b1)[0], "DENIED", {"permission_code": "organization.manage", "reason_code": "OUT_OF_SCOPE"})]
 
 
 def test_the_rooms_of_the_own_site_stay_under_its_manager(world, runtime_settings):  # noqa: F811

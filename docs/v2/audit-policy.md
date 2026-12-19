@@ -141,10 +141,10 @@ C06.1 (BQ-08): le scritture cliniche del NURSE rifiutate per autorizzazione prod
   - il replay rifiutato di una chiave o di un token già consumato;
   - `OPERATION_UNKNOWN`, `OPERATION_EXPIRED`, `OPERATION_CANCELLED`.
 - Restano a C09:
-  - lo StaffMember inattivo con sessione valida, sui percorsi che passano da `_staff_id` (letture e avvio): 404 non registrato (SEC-04). Per una scrittura clinica del Nurse il rifiuto è già un `ACCESS_DENIED` con `OUT_OF_SCOPE`;
+  - ~~lo StaffMember inattivo con sessione valida (SEC-04)~~: registrato da C09 su tutti i percorsi clinici;
   - la visibilità per l'Auditor del sito dell'attore (SEC-05);
   - la limitazione del volume di eventi (SEC-08).
-- I rifiuti delle scritture del Doctor restano invariati fino alla revisione globale dell'audit (C09).
+- I rifiuti delle scritture del Doctor sono registrati da C09 con le stesse regole (sezione C09 sotto).
 
 ## C08 — eventi e rifiuti amministrativi
 
@@ -155,3 +155,64 @@ C06.1 (BQ-08): le scritture cliniche del NURSE rifiutate per autorizzazione prod
 - `PASSWORD_CHANGED` e `PASSWORD_CHANGE_FAILED` fanno parte degli eventi di sicurezza leggibili con `audit.read.security`.
 - Il cambio di ruolo ha come target l'assegnazione (`UserRole`), non l'utente.
 - La pulizia dei token operativi è un'operazione tecnica fuori dall'applicazione: lascia un esito con i soli conteggi sullo standard output, non un AuditEvent.
+
+## C09 — rifiuti autorizzativi, proiezioni ed esportazione
+
+### Regola unica dei rifiuti
+
+- Ogni comando o lettura rifiutato per autorizzazione nell'ambito sotto produce un solo `ACCESS_DENIED`/`DENIED` per richiesta, in una transazione separata dopo il rollback dell'operazione rifiutata (`record_denial` in `app/v2/shared/scope_denial.py`). Lo stesso percorso è usato dal controllo del permesso di ogni endpoint (`AuthorizationService.require`) e dai rifiuti sugli account (`/admin/users/...`).
+- `permission_code` indica l'operazione richiesta. `reason_code=OUT_OF_SCOPE` accompagna i rifiuti di perimetro (404 mascherato o 403 di sede); un rifiuto di ruolo non ha `reason_code`.
+- Il target è il tipo e l'identificativo richiesto, uguali per una risorsa inesistente e per una estranea: il registro non conferma l'esistenza di nulla che la risposta non confermi.
+- `permission_code` nomina l'operazione richiesta: per le scritture cliniche è il nome dell'operazione (per esempio `clinical.observation.create`), non un grant del catalogo dei permessi; per il controllo dei permessi e per i token è il grant (per esempio `observation.create`).
+- Nuovi `permission_code` per le voci cliniche: `clinical.assertion.verify`, `clinical.assertion.correct`, `clinical.assertion.enter_in_error`, `clinical.assertion.resolve`. La verifica e l'esclusione (`CONFIRMED`, `REFUTED`) condividono `clinical.assertion.verify`. Il target è l'accesso da cui si agisce.
+- Ambito: scritture cliniche di Doctor e Nurse, avvio, completamento e invalidazione dell'accesso, assegnazioni, referti, documenti, emissione dei token, anagrafica (creazione in un'altra organizzazione compresa) e portale, consensi, strutture, catalogo, personale, disponibilità, chiusure e blocchi, relazioni di cura, lifecycle, filtro di sede degli aggregati, ricerca degli account senza `identity.user.manage`, export richiesto senza `audit.export`.
+- Visibilità all'Auditor: un rifiuto è leggibile solo se il suo target ha un perimetro dimostrabile (`audit/scope.py`). Non sono leggibili da nessun Auditor i rifiuti senza target (controllo del permesso) e quelli sui tipi senza prova di appartenenza (sezione C09.1 sotto); restano leggibili dal SysAdmin, con il solo tipo, quando sono nel catalogo di sicurezza.
+- `REAUTHENTICATION_REQUIRED` (finestra di autenticazione forte scaduta per un comando amministrativo, C02.1) resta registrato come `ACCESS_DENIED`: è il rifiuto di un comando privilegiato, non la scadenza della sessione.
+- Dal C09.1 rientrano nella regola (decisioni C09-Q07 e C09-Q09): il completamento dell'accesso da parte del Nurse (403 di ruolo), gli appuntamenti fuori perimetro (lettura, spostamento, annullamento, assenza, chiusura amministrativa), il check-in e la sua rettifica, l'account di un'altra organizzazione nella creazione del personale. L'assegnazione a un accesso concluso è uno stato (409, C09-Q08), non un rifiuto. Un'organizzazione o una sede inesistente in un'assegnazione di ruolo del SysAdmin, che non ha perimetro, è soltanto inesistente.
+- Eccezione: il download di un documento non disponibile (archiviato, o senza archivio) è registrato come rifiuto anche quando il documento è della propria organizzazione, come prima di C09.
+- Non sono `ACCESS_DENIED`: dato non valido, riferimento di catalogo ignoto, risorsa propria ma inattiva, stato, versione, conflitto, token ignoto, scaduto o annullato, ripetizione rifiutata di una chiave già consumata (C061-SEC-03), richiesta senza sessione.
+
+### Limite della registrazione
+
+Se l'evento di rifiuto non può essere scritto (database non disponibile, attesa di lock oltre il limite, sessione chiusa nel frattempo) la richiesta resta rifiutata con la stessa risposta e l'evento è perso. Il log tecnico riporta `access_denied_not_recorded` con la sola categoria dell'errore. Non esiste una garanzia di consegna. Le operazioni riuscite non cambiano: senza il loro evento non vengono confermate.
+
+Limiti residui noti (non misurati in produzione): l'inserimento dell'evento prende un lock di chiave sulle righe dell'utente e della sessione; se nello stesso istante un comando dello stesso account le tiene bloccate (reimpostazione MFA, revoca di sessioni), PostgreSQL può interrompere una delle due transazioni per deadlock: se è il rifiuto, l'evento è perso come sopra; se è il comando, quel comando risponde come un'attesa esaurita. Per una risorsa della propria organizzazione ma inattiva la risposta non scrive nulla, per una estranea scrive l'evento: la risposta è identica, il tempo di risposta può differire di pochi millisecondi.
+
+### C09.1 — appartenenza degli eventi amministrativi (decisione C09-Q01, opzione B)
+
+Un evento è leggibile dall'Auditor solo se il suo target dimostra, per tipo, l'organizzazione o la sede. La prova è la riga del target, mai l'attore né i suoi legami attuali; i casi dubbi restano esclusi. La stessa proiezione vale per ricerca, dettaglio, totali, paginazione ed esportazione (`AuditQueryService._base`).
+
+| Tipo del target | Prova | Auditor di organizzazione | Auditor di sede |
+|---|---|---|---|
+| `ReportVersion`, `EncounterParticipant` | accesso clinico di origine | sì | sede dell'accesso |
+| `AvailabilityTemplate`, `AvailabilityException` | sede della regola | sì | propria sede |
+| `PractitionerRole`, `PractitionerService` | personale del professionista (organizzazione) e sede scritta sulla riga | sì | ruoli e servizi con la propria sede; quelli senza sede no |
+| `ClosureDay` | sede o organizzazione della chiusura | sì | solo le chiusure della propria sede |
+| `ScheduleBlock` | organizzazione scritta sulla riga; per la sede, la stanza del blocco | sì | soltanto i blocchi con una stanza della propria sede e senza professionista; un blocco che nomina un professionista resta all'Auditor di organizzazione, anche se ha una stanza della sede |
+| `Practitioner`, `ProfessionalCredential`, `PatientAccountLink`, `ClinicalCode` dell'organizzazione | organizzazione | sì | no |
+| `ClinicalCode` globale, `Specialty`, `User`, `Session`, `UserRole` | nessuna | no | no |
+
+Gli eventi precedenti a C09 sul collegamento al portale con tipo `Patient` e identificativo del collegamento non dimostrano il paziente: restano esclusi. Nessun evento storico è modificato.
+
+### Ciò che riceve chi legge il registro
+
+Il server applica la stessa proiezione (`app/v2/audit/projection.py`) alla consultazione e all'esportazione. Gli eventi conservati non cambiano.
+
+| Campo | Auditor (`audit.read`) | SysAdmin (`audit.read.security`) |
+|---|---|---|
+| tipo della risorsa | sì | sì |
+| identificativo della risorsa | sì, nel perimetro | solo per `User`, `Session`, `UserRole`; altrimenti `null` |
+| Request ID | sì | solo se ha la forma di un UUID; altrimenti `null`. Un client può inviare il proprio `X-Request-ID`: la forma non prova che l'abbia generato il server |
+| metadati | valori validati per chiave | valori validati per chiave |
+
+- È mostrato soltanto un motivo noto all'applicazione (`KNOWN_REASONS` in `projection.py`: codici scritti dal codice, liste chiuse delle API e motivi offerti dalle liste chiuse dell'interfaccia), oppure un motivo riconosciuto per un solo tipo di evento (`EVENT_REASONS`, C09.1 EXT-C09-03: `VERIFICA_ACCESSI` per `AUDIT_EXPORT_CREATED`, il codice suggerito dalla pagina di esportazione). Ogni altro valore, digitato da un operatore o sconosciuto, è sostituito da `UNCODED_REASON` per entrambi i lettori e in ogni evento: un cognome o un codice fiscale in maiuscolo ha la forma di un codice (RV-C09-02-1). Un test confronta l'elenco con i codici letterali del backend (scritture, `Literal` e alias `…Reason = Literal[…]`) e con le liste `…REASONS` dei moduli dell'interfaccia; non vede i motivi passati per variabile.
+- Un valore che non ha la forma prevista per la sua chiave è sostituito da `UNRECOGNIZED_VALUE`.
+- Per il SysAdmin un filtro su un valore che la proiezione non mostra non trova nulla: il totale non risponde a una domanda che la riga nasconde.
+
+### Esportazione
+
+Il manifesto dichiara `limit`, `total_matching` e `truncated`: un file fermo a 1000 eventi contiene i più recenti ed è dichiarato incompleto. L'impronta SHA-256 si ricalcola da `items` con chiavi ordinate, senza spazi e con i caratteri non ASCII in forma `\uXXXX`. Dimostra che l'elenco è quello del suo manifesto; non prova chi ha prodotto il file né ha valore di firma.
+
+### INVITATION_CREATED
+
+L'invito al portale ha per target il collegamento (`PatientAccountLink`), come gli altri eventi del collegamento. Gli eventi precedenti a C09 con tipo `Patient` e identificativo del collegamento restano come sono.

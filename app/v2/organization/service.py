@@ -30,7 +30,7 @@ from app.v2.patients.models import PatientAccountLink
 from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.shared.clock import Clock
 from app.v2.shared.lock_wait import bounded_lock_waits
-from app.v2.shared.scope_denial import OutsidePerimeter, SiteScopeDenied, audited_denials, deny_outside_perimeter, require_site_scope
+from app.v2.shared.scope_denial import OutOfScope, OutsidePerimeter, SiteScopeDenied, absent, audited_denials, deny_outside_perimeter, require_site_scope
 
 UNSET = object()  # sentinel: field not supplied in a partial update (BE-02)
 
@@ -59,6 +59,32 @@ class OrganizationService:
             and location_id != principal.location_id
         ):
             raise ForbiddenError()
+
+    def _refusals(self, db, principal, permission_code, target_type, target_public_id, request_id):
+        return audited_denials(self.audit, db, principal, permission_code=permission_code, target_type=target_type,
+                               target_public_id=target_public_id, request_id=request_id)
+
+    @staticmethod
+    def _own_organization(db, principal, public_id: UUID) -> Organization:
+        """C09 (permission-matrix.md, Matrice 403/404): an unknown organization and another one are the same audited 404."""
+        row = db.scalar(select(Organization).where(Organization.public_id == public_id))
+        if row is None or row.id != principal.organization_id:
+            raise OutOfScope(target=("Organization", public_id))
+        if row.status != "ACTIVE":
+            raise ResourceNotFoundError()
+        return row
+
+    @staticmethod
+    def _site_of_command(db, principal, public_id: UUID) -> Location:
+        """The site named by an administrative write. A site-bound principal naming anything but its own site gets the same
+        403 whether it exists or not; an organization-wide one gets the same 404 for an unknown and a foreign site."""
+        target = ("Location", public_id)
+        row = db.scalar(select(Location).where(Location.public_id == public_id, Location.organization_id == principal.organization_id))
+        if principal.location_id is not None and (row is None or row.id != principal.location_id):
+            raise SiteScopeDenied(target=target)
+        if row is None:
+            raise OutOfScope(target=target)
+        return row
 
     def _audit(
         self, db: DbSession, principal: Principal, code: str, target_type: str,
@@ -106,6 +132,8 @@ class OrganizationService:
                 raise ForbiddenError()
             organization = db.scalar(organization_query)
             if organization is None:
+                if principal.organization_id is not None:
+                    self._own_organization(db, principal, organization_public_id)   # unknown or foreign: audited 404
                 raise ResourceNotFoundError()
             location_id = None
             if principal.location_id is not None and location_public_id is None:
@@ -122,9 +150,19 @@ class OrganizationService:
                     principal.location_id is not None
                     and location.id != principal.location_id
                 ):
-                    raise OutsidePerimeter() if principal.location_id is not None else ResourceNotFoundError()
+                    raise self._absent_site(db, principal, location_public_id)
                 location_id = location.id
         return organization.id, location_id
+
+    @staticmethod
+    def _absent_site(db, principal, public_id: UUID) -> ResourceNotFoundError:
+        # A principal without organization (SysAdmin) has no perimeter to leave: an unknown site is only unknown.
+        if principal.organization_id is None:
+            return ResourceNotFoundError()
+        if principal.location_id is None:
+            return absent(db, Location, public_id, principal.organization_id)
+        own = db.scalar(select(Location.id).where(Location.public_id == public_id, Location.id == principal.location_id))      # inactive: a state
+        return ResourceNotFoundError() if own is not None else OutsidePerimeter(target=("Location", public_id))
 
     @staticmethod
     def list_organizations(db: DbSession, principal: Principal, page: int, page_size: int):
@@ -281,8 +319,9 @@ class OrganizationService:
                     service_exists,
                 )
         )
-        if principal.active_role_code == "HEALTH_MANAGER" and principal.location_id is not None:
-            # C08 Q04: only the directory read by a site manager; Reception, Doctor and Patient keep the booking contract.
+        if principal.active_role_code in ("HEALTH_MANAGER", "AUDITOR") and principal.location_id is not None:
+            # C08 Q04 / C09.1 Q02: the directory read by a site manager or a site auditor; Reception, Doctor and Patient keep
+            # the booking contract.
             statement = statement.where(*practitioner_scope(principal, Moment.at(now, organization_timezone)))
         total = db.scalar(
             select(func.count()).select_from(statement.order_by(None).subquery())
@@ -337,7 +376,7 @@ class OrganizationService:
         patient_public_id: UUID,
         request_id: str | None,
     ) -> Patient:
-        with db.begin():
+        with self._refusals(db, principal, "patient.read.demographics", "Patient", patient_public_id, request_id), db.begin():
             row = db.scalar(
                 select(Patient).where(
                     Patient.public_id == patient_public_id,
@@ -345,7 +384,7 @@ class OrganizationService:
                 )
             )
             if row is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             self._audit(
                 db,
                 principal,
@@ -375,23 +414,20 @@ class OrganizationService:
     def create_location(self, db: DbSession, principal: Principal, *, organization_public_id: UUID, code: str, name: str, address: str | None, request_id: str | None) -> Location:
         if principal.location_id is not None:
             # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
-            deny_outside_perimeter(self.audit, db, principal, permission_code="organization.manage", target_type="Location",
+            deny_outside_perimeter(self.audit, db, principal, permission_code="organization.manage", target_type="Organization",
                                    target_public_id=organization_public_id, request_id=request_id)
         now = self.clock.now()
-        with db.begin():
-            organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id, Organization.status == "ACTIVE"))
-            if organization is None: raise ResourceNotFoundError()
-            self._scope(principal, organization.id)
+        with self._refusals(db, principal, "organization.manage", "Organization", organization_public_id, request_id), db.begin():
+            organization = self._own_organization(db, principal, organization_public_id)
             row = Location(organization_id=organization.id, code=code.strip().upper(), name=name.strip(), address=address, status="ACTIVE", created_at=now, updated_at=now)
             db.add(row); db.flush(); self._audit(db, principal, "LOCATION_CREATED", "Location", row.public_id, request_id)
         return row
 
     def create_room(self, db: DbSession, principal: Principal, *, location_public_id: UUID, code: str, name: str, room_type: str, capacity: int, request_id: str | None) -> Room:
         now = self.clock.now()
-        with db.begin():
-            location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.status == "ACTIVE"))
-            if location is None: raise ResourceNotFoundError()
-            self._scope(principal, location.organization_id, location.id)
+        with self._refusals(db, principal, "organization.manage", "Location", location_public_id, request_id), db.begin():
+            location = self._site_of_command(db, principal, location_public_id)
+            if location.status != "ACTIVE": raise ResourceNotFoundError()
             row = Room(location_id=location.id, code=code.strip().upper(), name=name.strip(), room_type=room_type.strip().upper(), capacity=capacity, status="ACTIVE", created_at=now, updated_at=now)
             db.add(row); db.flush(); self._audit(db, principal, "ROOM_CREATED", "Room", row.public_id, request_id)
         return row
@@ -410,14 +446,13 @@ class OrganizationService:
     def create_service(self, db: DbSession, principal: Principal, *, organization_public_id: UUID, specialty_public_id: UUID, code: str, name: str, duration_minutes: int, buffer_before_minutes: int, buffer_after_minutes: int, required_room_type: str | None, price_amount: Decimal | None, request_id: str | None) -> HealthcareService:
         if principal.location_id is not None:
             # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
-            deny_outside_perimeter(self.audit, db, principal, permission_code="catalog.manage", target_type="HealthcareService",
+            deny_outside_perimeter(self.audit, db, principal, permission_code="catalog.manage", target_type="Organization",
                                    target_public_id=organization_public_id, request_id=request_id)
         now = self.clock.now()
-        with db.begin():
-            organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id, Organization.status == "ACTIVE"))
+        with self._refusals(db, principal, "catalog.manage", "Organization", organization_public_id, request_id), db.begin():
+            organization = self._own_organization(db, principal, organization_public_id)
             specialty = db.scalar(select(Specialty).where(Specialty.public_id == specialty_public_id, Specialty.status == "ACTIVE"))
-            if organization is None or specialty is None: raise ResourceNotFoundError()
-            self._scope(principal, organization.id)
+            if specialty is None: raise ResourceNotFoundError()
             row = HealthcareService(
                 organization_id=organization.id, specialty_id=specialty.id,
                 code=code.strip().upper(), name=name.strip(), duration_minutes=duration_minutes,
@@ -431,14 +466,14 @@ class OrganizationService:
 
     def create_patient(self, db: DbSession, principal: Principal, *, organization_public_id: UUID | None, first_name: str, last_name: str, date_of_birth: date, fiscal_code: str | None, email: str | None, phone: str | None, address: str | None, request_id: str | None) -> Patient:
         now = self.clock.now()
-        with db.begin():
+        with self._refusals(db, principal, "patient.create", "Organization", organization_public_id, request_id), db.begin():
             if principal.organization_id is None:
                 raise ForbiddenError()
             organization = db.get(Organization, principal.organization_id)
             if organization_public_id is not None and (
                 organization is None or organization.public_id != organization_public_id
             ):
-                raise ForbiddenError()
+                raise SiteScopeDenied()
             if organization is None or organization.status != "ACTIVE": raise ResourceNotFoundError()
             self._scope(principal, organization.id)
             row = Patient(
@@ -463,7 +498,7 @@ class OrganizationService:
         request_id: str | None,
     ) -> Patient:
         now = self.clock.now()
-        with db.begin():
+        with self._refusals(db, principal, "patient.update", "Patient", patient_public_id, request_id), db.begin():
             row = db.scalar(
                 select(Patient)
                 .where(
@@ -473,7 +508,7 @@ class OrganizationService:
                 .with_for_update()
             )
             if row is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if row.version != expected_version:
                 raise PreconditionFailedError()
             if row.status != "ACTIVE":
@@ -538,19 +573,19 @@ class OrganizationService:
             raise InvalidStateError()
         with audited_denials(self.audit, db, principal, permission_code="staff.manage", target_type="Location",
                              target_public_id=location_public_id, request_id=request_id), db.begin():
-            organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id, Organization.status == "ACTIVE"))
-            if organization is None: raise ResourceNotFoundError()
-            self._scope(principal, organization.id)
+            organization = self._own_organization(db, principal, organization_public_id)
             location = None
             if location_public_id:
-                location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == organization.id, Location.status == "ACTIVE"))
-                if location is None: raise ResourceNotFoundError()
-            if principal.location_id is not None and (
-                location is None or location.id != principal.location_id
-            ):
-                raise SiteScopeDenied()
-            user = db.scalar(select(User).where(User.public_id == user_public_id).with_for_update()) if user_public_id else None
-            if user_public_id and user is None: raise ResourceNotFoundError()
+                location = self._site_of_command(db, principal, location_public_id)
+                if location.status != "ACTIVE": raise ResourceNotFoundError()
+            require_site_scope(principal, location.id if location else None)
+            # C09.1 decision C09-Q09: only an account whose current role belongs to this organization can be linked. An unknown
+            # account and an account of another organization are the same audited 404, so the answer never reveals that an
+            # account exists elsewhere; the row of a foreign account is never locked.
+            user = db.scalar(select(User).join(UserRole, (UserRole.user_id == User.id) & UserRole.is_current.is_(True)
+                                               & (UserRole.organization_id == organization.id))
+                             .where(User.public_id == user_public_id).with_for_update(of=User)) if user_public_id else None
+            if user_public_id and user is None: raise OutOfScope(target=("User", user_public_id))
             row = StaffMember(
                 organization_id=organization.id, user_id=user.id if user else None,
                 employee_code=employee_code.strip().upper(), first_name=first_name.strip(),
@@ -574,16 +609,16 @@ class OrganizationService:
     def create_practitioner(self, db: DbSession, principal: Principal, *, staff_public_id: UUID, registration_scheme: str, registration_number: str, request_id: str | None) -> Practitioner:
         if principal.location_id is not None:
             # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
-            deny_outside_perimeter(self.audit, db, principal, permission_code="staff.manage", target_type="Practitioner",
+            deny_outside_perimeter(self.audit, db, principal, permission_code="staff.manage", target_type="StaffMember",
                                    target_public_id=staff_public_id, request_id=request_id)
         now = self.clock.now()
-        with bounded_lock_waits(db), db.begin():
+        with self._refusals(db, principal, "staff.manage", "StaffMember", staff_public_id, request_id), bounded_lock_waits(db), db.begin():
             # R01-B: FOR SHARE, so a deactivation of this StaffMember either waits for the new practitioner (and then applies the
             # rules of a linked StaffMember) or is seen here (404).
             # R01-BL-04: a StaffMember of another organization is the same 404, and its row is never locked.
             staff = db.scalar(select(StaffMember).where(StaffMember.public_id == staff_public_id, StaffMember.status == "ACTIVE",
                                                         StaffMember.organization_id == principal.organization_id).with_for_update(read=True))
-            if staff is None: raise ResourceNotFoundError()
+            if staff is None: raise absent(db, StaffMember, staff_public_id, principal.organization_id)
             row = Practitioner(staff_member_id=staff.id, registration_scheme=registration_scheme.strip().upper(), registration_number=registration_number.strip(), status="ACTIVE", created_at=now, updated_at=now)
             db.add(row); db.flush(); self._audit(db, principal, "PRACTITIONER_CREATED", "Practitioner", row.public_id, request_id)
         return row
@@ -597,15 +632,12 @@ class OrganizationService:
         if valid_from and valid_until and valid_from >= valid_until:
             raise InvalidStateError()
         now = self.clock.now()
-        with audited_denials(self.audit, db, principal, permission_code="staff.manage", target_type="PractitionerRole",
-                             target_public_id=practitioner_public_id, request_id=request_id), db.begin():
-            practitioner, staff = self._practitioner_of_organization(db, principal, practitioner_public_id)
+        with self._refusals(db, principal, "staff.manage", "Practitioner", practitioner_public_id, request_id), db.begin():
+            practitioner, _ = self._practitioner_of_organization(db, principal, practitioner_public_id)
             specialty = db.scalar(select(Specialty).where(Specialty.public_id == specialty_public_id)) if specialty_public_id else None
             if specialty_public_id and specialty is None:
                 raise ResourceNotFoundError()
-            location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == staff.organization_id)) if location_public_id else None
-            if location_public_id and location is None:
-                raise ResourceNotFoundError()
+            location = self._site_of_command(db, principal, location_public_id) if location_public_id else None
             # C07 (permission-matrix.md:108): a site-bound principal assigns roles only at its own site, never org-wide.
             require_site_scope(principal, location.id if location else None)
             self.locks.acquire(db, {("practitioner", practitioner.id, "global")})
@@ -629,17 +661,17 @@ class OrganizationService:
             .where(Practitioner.public_id == practitioner_public_id, StaffMember.organization_id == principal.organization_id)
         ).one_or_none()
         if found is None:
-            raise ResourceNotFoundError()
+            raise OutOfScope(target=("Practitioner", practitioner_public_id))
         return found
 
     def create_credential(self, db: DbSession, principal: Principal, *, practitioner_public_id: UUID, issuer: str, credential_number: str, valid_from: date, valid_until: date, verified: bool, request_id: str | None) -> ProfessionalCredential:
         if principal.location_id is not None:
             # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
-            deny_outside_perimeter(self.audit, db, principal, permission_code="staff.manage", target_type="ProfessionalCredential",
+            deny_outside_perimeter(self.audit, db, principal, permission_code="staff.manage", target_type="Practitioner",
                                    target_public_id=practitioner_public_id, request_id=request_id)
         if valid_from >= valid_until: raise InvalidStateError()
         now = self.clock.now()
-        with db.begin():
+        with self._refusals(db, principal, "staff.manage", "Practitioner", practitioner_public_id, request_id), db.begin():
             practitioner, _ = self._practitioner_of_organization(db, principal, practitioner_public_id)
             self.locks.acquire(db, {("practitioner", practitioner.id, "global")})
             row = ProfessionalCredential(practitioner_id=practitioner.id, issuer=issuer.strip(), credential_number=credential_number.strip(), valid_from=valid_from, valid_until=valid_until, verified_at=now if verified else None, status="VALID" if verified else "PENDING", created_at=now, updated_at=now)
@@ -649,16 +681,12 @@ class OrganizationService:
     def create_practitioner_service(self, db: DbSession, principal: Principal, *, practitioner_public_id: UUID, service_public_id: UUID, location_public_id: UUID | None, valid_from: datetime | None, valid_until: datetime | None, request_id: str | None) -> PractitionerService:
         if valid_from and valid_until and valid_from >= valid_until: raise InvalidStateError()
         now = self.clock.now()
-        with audited_denials(self.audit, db, principal, permission_code="staff.manage", target_type="PractitionerService",
-                             target_public_id=practitioner_public_id, request_id=request_id), db.begin():
+        with self._refusals(db, principal, "staff.manage", "Practitioner", practitioner_public_id, request_id), db.begin():
             practitioner, staff = self._practitioner_of_organization(db, principal, practitioner_public_id)
             service = db.scalar(select(HealthcareService).where(HealthcareService.public_id == service_public_id,
                                                                HealthcareService.organization_id == staff.organization_id))
             if service is None: raise ResourceNotFoundError()
-            location = None
-            if location_public_id:
-                location = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == staff.organization_id))
-                if location is None: raise ResourceNotFoundError()
+            location = self._site_of_command(db, principal, location_public_id) if location_public_id else None
             # C07 (permission-matrix.md:108): a site-bound principal assigns services only at its own site, never org-wide.
             require_site_scope(principal, location.id if location else None)
             self.locks.acquire(
@@ -686,11 +714,11 @@ class OrganizationService:
             "ACTIVE": {"INACTIVE", "ARCHIVED"},
             "INACTIVE": {"ACTIVE", "ARCHIVED"},
         }
-        with db.begin():
-            row = db.scalar(select(HealthcareService).where(HealthcareService.public_id == service_public_id).with_for_update())
+        with self._refusals(db, principal, "catalog.manage", "HealthcareService", service_public_id, request_id), db.begin():
+            row = db.scalar(select(HealthcareService).where(HealthcareService.public_id == service_public_id,
+                                                           HealthcareService.organization_id == principal.organization_id).with_for_update())
             if row is None:
-                raise ResourceNotFoundError()
-            self._scope(principal, row.organization_id)
+                raise OutOfScope()
             if row.version != expected_version:
                 raise PreconditionFailedError()
             self.locks.acquire(db, {("service", row.id, "global")})
@@ -709,17 +737,13 @@ class OrganizationService:
     ) -> ClinicalCode:
         if principal.location_id is not None:
             # C07 DEC-C07-01: effects beyond the site of a site-bound Health Manager.
-            deny_outside_perimeter(self.audit, db, principal, permission_code="catalog.manage", target_type="ClinicalCode",
+            deny_outside_perimeter(self.audit, db, principal, permission_code="catalog.manage", target_type="Organization",
                                    target_public_id=organization_public_id, request_id=request_id)
         now = self.clock.now()
-        with db.begin():
+        with self._refusals(db, principal, "catalog.manage", "Organization", organization_public_id, request_id), db.begin():
             organization_id = None
             if organization_public_id is not None:
-                organization = db.scalar(select(Organization).where(Organization.public_id == organization_public_id))
-                if organization is None:
-                    raise ResourceNotFoundError()
-                self._scope(principal, organization.id)
-                organization_id = organization.id
+                organization_id = self._own_organization(db, principal, organization_public_id).id
             elif principal.organization_id is None:
                 raise ForbiddenError()
             row = ClinicalCode(

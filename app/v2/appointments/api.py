@@ -312,7 +312,7 @@ def reception_agenda_projection(
 @router.get("/{appointment_public_id}")
 def get_appointment(appointment_public_id: UUID, request: Request, response: Response, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)) -> dict[str, object]:
     principal = _principal(request, db, authenticated, frozenset({"appointment.manage", "appointment.create"}))
-    row = _service(request).read(db, principal, appointment_public_id)
+    row = _service(request).read(db, principal, appointment_public_id, request_id=request.headers.get("X-Request-ID"))
     response.headers["ETag"] = strong_etag("appointment", row.public_id, row.version)
     return {"data": _detail(db, row, principal, _service(request))}
 

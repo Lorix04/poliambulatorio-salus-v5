@@ -36,6 +36,7 @@ from app.v2.privacy.models import PrivacyNoticeVersion
 from app.v2.scheduling.read import AvailabilityRulePage, AvailabilityRuleQuery, read_availability_rules
 from app.v2.shared.http import require_if_match, strong_etag
 from app.v2.shared.pagination import page_response
+from app.v2.shared.scope_denial import OutOfScope, audited_denials
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -169,7 +170,7 @@ def _moment(request: Request) -> Moment:
 
 
 def _site_practitioner_data(db: DbSession, principal: Principal, practitioner: Practitioner, staff: StaffMember, moment: Moment) -> dict[str, object]:
-    """R01-E: the minimum a site-bound Health Manager needs. No registration, credential number, issuer or staff identifier; only
+    """R01-E: the minimum a site-bound Health Manager (and, since C09.1 Q02, a site Auditor) needs. No registration, credential number, issuer or staff identifier; only
     live roles and services of the site or without a site; another site is never named."""
     def pertinent(model):
         return (model.practitioner_id == practitioner.id, not_ended(model, moment.now),
@@ -185,8 +186,8 @@ def _site_practitioner_data(db: DbSession, principal: Principal, practitioner: P
 
 @router.get("/governance/practitioners")
 def practitioners_projection(request: Request, archived: bool = Query(False), page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)):
-    """Practitioners of the organization, or (R01-E, F24) those with a live link to the site of a site-bound Health Manager, with
-    the minimal site projection. Archived professionals are left out; `archived=true` lists only them, in the same perimeter."""
+    """Practitioners of the organization, or (R01-E, F24) those with a live link to the site of a site-bound Health Manager or
+    (C09.1 Q02) of a site Auditor, with the minimal site projection. Archived professionals are left out; `archived=true` lists only them, in the same perimeter."""
     principal = _require(request, db, authenticated, "staff.read")
     moment = _moment(request)
     statement = select(Practitioner, StaffMember).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(*practitioner_scope(principal, moment, archived=archived))
@@ -213,11 +214,11 @@ def care_relationships_projection(request: Request, page: int = Query(1, ge=1), 
     return _paged(request, db, statement, lambda result: {"public_id": str(result[0].public_id), "patient": {"public_id": str(result[1].public_id), "display_name": f"{result[1].first_name} {result[1].last_name}", "date_of_birth": result[1].date_of_birth.isoformat()}, "practitioner": {"public_id": str(result[2].public_id), "display_name": f"{result[3].first_name} {result[3].last_name}"}, "scope": result[0].scope, "scope_level": result[0].scope_level, "location_public_id": str(result[4].public_id) if result[4] else None, "source": result[0].source, "status": result[0].status, "valid_from": result[0].valid_from.isoformat(), "valid_until": result[0].valid_until.isoformat() if result[0].valid_until else None, "version": result[0].version}, page, page_size, (CareRelationship.created_at.desc(), CareRelationship.public_id))
 
 
-def _narrowing_site(db: DbSession, principal: Principal, location_public_id: UUID | None) -> int | None:
+def _narrowing_site(request: Request, db: DbSession, principal: Principal, location_public_id: UUID | None, permission_code: str) -> int | None:
     """C07 DEC-C07-10: optional site filter that can only narrow the principal's perimeter.
 
     A site of another organization, an unknown site, or (for a site-bound principal) any site other than its own is
-    404, so the filter never widens the scope nor reveals which sites exist elsewhere.
+    404, so the filter never widens the scope nor reveals which sites exist elsewhere. C09: the refusal is audited.
     """
     if location_public_id is None:
         return None
@@ -225,7 +226,9 @@ def _narrowing_site(db: DbSession, principal: Principal, location_public_id: UUI
                                                       Location.organization_id == principal.organization_id))
     if location_id is None or principal.organization_id is None or (
             principal.location_id is not None and location_id != principal.location_id):
-        raise ResourceNotFoundError()
+        with audited_denials(request.app.state.identity_service.audit, db, principal, permission_code=permission_code, target_type="Location",
+                             target_public_id=location_public_id, request_id=request.headers.get("X-Request-ID")):
+            raise OutOfScope()
     return location_id
 
 
@@ -236,7 +239,7 @@ def appointment_counts(request: Request, local_date: date = Query(...), location
     principal = _require(request, db, authenticated, "appointment.manage")
     counts = request.app.state.appointment_service.status_counts(
         db, principal, local_date=local_date, timezone_name=request.app.state.settings.organization_timezone,
-        location_id=_narrowing_site(db, principal, location_public_id))
+        location_id=_narrowing_site(request, db, principal, location_public_id, "appointment.manage"))
     return {"data": {"local_date": local_date.isoformat(), "counts": counts, "total": sum(counts.values())}}
 
 
@@ -248,7 +251,7 @@ def care_relationship_counts(request: Request, location_public_id: UUID | None =
                              authenticated: AuthenticatedSession = Depends(authenticated_session)):
     """C07 DEC-C07-17: ACTIVE LONGITUDINAL relationships ending within the horizon (server clock), relationship site scope."""
     principal = _require(request, db, authenticated, "care_relationship.manage")
-    site = _narrowing_site(db, principal, location_public_id)
+    site = _narrowing_site(request, db, principal, location_public_id, "care_relationship.manage")
     now = request.app.state.clock.now()
     total = db.scalar(select(func.count()).select_from(CareRelationship).where(
         relationship_scope(principal.organization_id, site if site is not None else principal.location_id),

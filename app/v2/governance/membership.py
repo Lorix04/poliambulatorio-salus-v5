@@ -3,8 +3,8 @@
 A practitioner belongs to a site through at least one LIVE link, in force or starting later: a PractitionerRole of the site or
 of the whole organization, a PractitionerService of the site, an availability template not ended, an ADD exception not past, a
 DOCTOR assignment of the site or of the whole organization. Ended, revoked and historical links do not count, and a care
-relationship never does. The perimeter of the site applies to the Health Manager (F24); the other roles holding staff.read
-(AUDITOR) keep the previous organization-wide read. The list, its total and every count use `practitioner_scope`, so they cannot follow two perimeters;
+relationship never does. The perimeter of the site applies to the Health Manager (F24) and, since C09.1 (decision C09-Q02),
+to the Auditor of a site; the organization-wide Health Manager and Auditor read the whole organization. The list, its total and every count use `practitioner_scope`, so they cannot follow two perimeters;
 the links are tested with EXISTS, so a practitioner with several links is one row. No care-relationship or clinical data.
 
 C08 Q04: `staff_scope` gives the same perimeter to the staff directory; a StaffMember without a pertinent Practitioner belongs
@@ -41,8 +41,11 @@ class Moment:
 
 
 def site_of(principal: Principal) -> int | None:
-    """The site whose practitioners this principal reads, or None when the whole organization is readable."""
-    return None if principal.active_role_code == "AUDITOR" else principal.location_id
+    """The site whose practitioners this principal reads, or None when the whole organization is readable.
+
+    C09.1 Q02: the site Auditor has the perimeter of the site Health Manager (the two roles holding staff.read); until C09 it
+    read the whole organization, registration and credential numbers included."""
+    return principal.location_id
 
 
 def not_ended(model, now: datetime):
@@ -136,7 +139,7 @@ def require_pertinent(db: DbSession, principal: Principal, practitioner_public_i
                                            .where(Practitioner.public_id == practitioner_public_id)))
     if db.scalar(select(Practitioner.id).join(StaffMember, StaffMember.id == Practitioner.staff_member_id)
                  .where(Practitioner.public_id == practitioner_public_id, *practitioner_scope(principal, moment))) is None:
-        raise OutsidePerimeter()
+        raise OutsidePerimeter(target=("Practitioner", practitioner_public_id))
 
 
 def site_membership(db: DbSession, principal: Principal, practitioner_id: int, moment: Moment) -> dict[str, object]:

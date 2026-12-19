@@ -34,7 +34,7 @@ def test_phase54_auditor(runtime_settings, macro_dataset, identity_database):
                 occurred_at=reference - timedelta(minutes=index), event_code="LOCATION_CREATED",
                 active_role_code="HEALTH_MANAGER", outcome="SUCCESS", target_type="Location",
                 target_public_id=seat.public_id, request_id=marker,
-                metadata_json={"reason_code": "QA_LOCATION", "permission_code": "organization.manage"},
+                metadata_json={"reason_code": "CREATED_IN_ERROR", "permission_code": "organization.manage"},
             )
             database.add(row)
             database.flush()

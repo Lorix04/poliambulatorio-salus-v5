@@ -19,7 +19,8 @@ from sqlalchemy import select, update
 from app.v2.appointments.models import OperationToken
 from app.v2.clinical.models import EncounterParticipant, Observation
 from app.v2.identity.errors import (ForbiddenError, InvalidStateError, PreconditionFailedError, ResourceNotFoundError)
-from app.v2.identity.models import AuditEvent
+from app.v2.identity.models import AuditEvent, User
+from app.v2.organization.models import StaffMember
 from tests_v2.test_c052f_operation_tokens import _count, _headers, _issue, _obs
 from tests_v2.test_c06_nurse_participation_races import _context, _state, _writes
 from tests_v2.test_c06_operation_tokens_rev2 import _nurse_setup
@@ -134,14 +135,16 @@ def test_http_denial_keeps_the_token_issued_and_401_and_operation_pending_are_no
     assert _count(identity_database, Observation, encounter_id=encounter.id) == 0
 
 
-def test_doctor_denials_are_unchanged(identity_database):
+def test_doctor_denials_follow_the_same_rule(identity_database):
     c = _context(identity_database)
     other_doctor, _practitioner = second_doctor(identity_database, c["fixture"], email="doctor.other.bq08@example.com", code="BQ08D",
                                                 location_id=c["fixture"].location_id)   # own Practitioner, not responsible
     with identity_database() as db, pytest.raises((ResourceNotFoundError, InvalidStateError)):
         c["clinical"].create_observation(db, other_doctor, encounter_public_id=c["encounter"].public_id, clinical_code_public_id=c["code_id"],
                                          value_type="QUANTITY", value_numeric=Decimal("70"), unit_code="/min", status="FINAL", request_id=None)
-    assert _denials(identity_database) == []                                           # C09 owns the cross-role review
+    # C09, the cross-role review this test was waiting for (before: no event): the same record as the Nurse's refusal.
+    assert [(r.target_type, r.target_public_id, r.metadata_json, r.active_role_code) for r in _denials(identity_database)] == [
+        ("Encounter", c["encounter"].public_id, {"permission_code": "clinical.observation.create", "reason_code": "OUT_OF_SCOPE"}, "DOCTOR")]
 
 
 @pytest.mark.parametrize("write", ["correct", "enter_in_error"])
@@ -182,6 +185,23 @@ def test_refused_replay_of_a_consumed_token_is_not_audited(identity_database, ru
         first = _obs(client, headers, encounter, token["key"], code_id)
         with identity_database.begin() as db:
             db.execute(update(EncounterParticipant).where(EncounterParticipant.encounter_id == encounter.id).values(status="ENDED"))
+        replay = _obs(client, headers, encounter, token["key"], code_id)
+    assert first.status_code == 201 and replay.status_code == 404
+    assert _denials(identity_database) == []
+    assert _count(identity_database, Observation, encounter_id=encounter.id) == 1
+
+
+def test_refused_replay_after_the_staff_profile_left_service_is_not_audited(identity_database, runtime_settings):
+    """C09 (mutant M11): when the replay cannot even resolve the caller's staff profile (no longer ACTIVE), the replay
+    re-authorization still answers the masked 404 and records nothing: the exclusion does not depend on why the result is gone."""
+    encounter, code_id, app = _nurse_setup(identity_database, runtime_settings)
+    with TestClient(app) as client:
+        headers = _headers(client, "nurse.rev2@example.com")
+        token = _issue(client, headers, encounter)
+        first = _obs(client, headers, encounter, token["key"], code_id)
+        with identity_database.begin() as db:
+            user_id = db.scalar(select(User.id).where(User.email == "nurse.rev2@example.com"))
+            db.execute(update(StaffMember).where(StaffMember.user_id == user_id).values(status="INACTIVE"))
         replay = _obs(client, headers, encounter, token["key"], code_id)
     assert first.status_code == 201 and replay.status_code == 404
     assert _denials(identity_database) == []

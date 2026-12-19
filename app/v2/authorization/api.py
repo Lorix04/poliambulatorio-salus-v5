@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from app.v2.organization.models import Location, Organization, StaffMember
 from app.v2.shared.http import require_if_match, strong_etag
 from app.v2.shared.lock_wait import nothing_registered
 from app.v2.shared.pagination import page_response
+from app.v2.shared.scope_denial import record_denial
 
 
 router = APIRouter(prefix="/api/v2/admin", tags=["Authorization V2"])
@@ -212,8 +214,8 @@ def list_users(
 ) -> dict[str, object]:
     authz = _authorization(request)
     principal = authz.require(db, authenticated, "identity.user.read", request_id=_request_id(request))
-    if (q or role_code) and not principal.has("identity.user.manage"):
-        raise ForbiddenError()
+    if q or role_code:      # the search belongs to the management of the accounts; a refusal is audited (C09)
+        principal = authz.require(db, authenticated, "identity.user.manage", request_id=_request_id(request))
     allowed = FieldPolicy.user_fields(principal)
     statement = select(User)
     if q and (needle := q.strip()):
@@ -556,14 +558,9 @@ def _audit_refused_command(request: Request, db: DbSession, authenticated: Authe
     """C02.1 (security review C021-SR-05; audit-policy.md: a refused privileged action is ACCESS_DENIED). Written in its
     own transaction because the refusal rolls the request's transaction back. Only the requested identifier is stored,
     and an unknown target gives the same record as one outside the administrator's scope (no existence oracle)."""
-    with db.begin():
-        request.app.state.identity_service.audit.append(
-            db, event_code="ACCESS_DENIED", outcome="DENIED",
-            actor_user_id=authenticated.user.id, actor_session_id=authenticated.session.id,
-            active_role_code=authenticated.role.code, target_type="User", target_public_id=target,
-            request_id=_request_id(request),
-            metadata={"permission_code": permission_code, "reason_code": reason_code},
-        )
+    record_denial(request.app.state.identity_service.audit, db, SimpleNamespace(user_id=authenticated.user.id, session_id=authenticated.session.id, active_role_code=authenticated.role.code),
+                  permission_code=permission_code,
+                  target_type="User", target_public_id=target, request_id=_request_id(request), reason_code=reason_code)
 
 
 @router.post("/users/{user_public_id}/mfa/reset", status_code=204)

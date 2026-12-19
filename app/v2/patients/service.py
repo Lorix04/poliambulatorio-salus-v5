@@ -24,6 +24,7 @@ from app.v2.organization.models import Patient
 from app.v2.patients.models import PatientAccountLink
 from app.v2.shared.clock import Clock
 from app.v2.shared.http import require_if_match
+from app.v2.shared.scope_denial import absent, audited_denials
 
 
 PORTAL_PURPOSE = "PATIENT_PORTAL"
@@ -69,7 +70,7 @@ class PatientService:
         if principal.active_role_code != "RECEPTION" or principal.organization_id is None:
             raise ForbiddenError()
         pending = None
-        with db.begin():
+        with self._refusals(db, principal, patient_public_id, request_id), db.begin():
             # C04.2 review L36 row 3: refuse before any lock when the access is ACTIVE or a relink is pending. The patient's
             # own transactions hold the ACTIVE link (transaction guard) and then lock the patient: patient -> link here would
             # deadlock with them. The locked check below stays authoritative.
@@ -83,7 +84,7 @@ class PatientService:
                 ).with_for_update()
             )
             if patient is None:
-                raise ResourceNotFoundError()
+                raise absent(db, Patient, patient_public_id, principal.organization_id)
             if not patient.email:
                 raise InvalidStateError()
             # C04.2 review L36 row 1: the ISSUED invitations before the link, as the withdrawal and the activation do
@@ -177,7 +178,7 @@ class PatientService:
         if principal.active_role_code != "RECEPTION" or principal.organization_id is None:
             raise ForbiddenError()
         pending = None
-        with db.begin():
+        with self._refusals(db, principal, patient_public_id, request_id), db.begin():
             in_scope = (
                 Patient.public_id == patient_public_id,
                 Patient.organization_id == principal.organization_id,
@@ -185,7 +186,7 @@ class PatientService:
             )
             patient_id = db.scalar(select(Patient.id).where(*in_scope))
             if patient_id is None:
-                raise ResourceNotFoundError()
+                raise absent(db, Patient, patient_public_id, principal.organization_id)
             account_id = self._previous_account_id(db, patient_id)
             if account_id is None:
                 raise InvalidStateError()
@@ -484,7 +485,7 @@ class PatientService:
     def revoke(self, db: DbSession, principal: Principal, *, patient_public_id: UUID, reason_code: str, request_id: str | None) -> PatientAccountLink:
         if principal.active_role_code != "RECEPTION" or principal.organization_id is None:
             raise ForbiddenError()
-        with db.begin():
+        with self._refusals(db, principal, patient_public_id, request_id), db.begin():
             scoped = (
                 select(PatientAccountLink)
                 .join(Patient, Patient.id == PatientAccountLink.patient_id)
@@ -496,7 +497,7 @@ class PatientService:
             )
             link_id, account_id = self._live_link_ids(db, scoped)
             if link_id is None:
-                raise ResourceNotFoundError()
+                raise absent(db, Patient, patient_public_id, principal.organization_id)
             if account_id is not None:
                 # C04.1 review C041-S1: the account row first (users -> invitations -> link -> sessions), the order of the
                 # own-account operations (users -> sessions) and of the transaction guard (users -> link), so a
@@ -637,11 +638,16 @@ class PatientService:
             actor_user_id=principal.user_id,
             actor_session_id=principal.session_id,
             active_role_code=principal.active_role_code,
-            target_type="PatientAccountLink" if "ACCOUNT_LINK" in event_code else "Patient",
+            # C09: the identifier of INVITATION_CREATED is the one of the link; earlier events say "Patient" and stay as written.
+            target_type="PatientAccountLink" if "ACCOUNT_LINK" in event_code or event_code == "INVITATION_CREATED" else "Patient",
             target_public_id=target_public_id,
             request_id=request_id,
             metadata={"reason_code": reason_code} if reason_code else {},
         )
+
+    def _refusals(self, db, principal, patient_public_id, request_id):
+        return audited_denials(self.audit, db, principal, permission_code="patient.portal.invite", target_type="Patient",
+                               target_public_id=patient_public_id, request_id=request_id)
 
     def _identity_audit(self, db, event_code, user, request_id):
         self.audit.append(db, event_code=event_code, outcome="SUCCESS", actor_user_id=user.id, target_type="User", target_public_id=user.public_id, request_id=request_id)

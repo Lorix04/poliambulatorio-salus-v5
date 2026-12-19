@@ -225,14 +225,45 @@ def test_a_link_to_a_location_of_another_organization_says_nothing(world, runtim
     assert "CROSSED" not in foreign
 
 
-def test_the_site_auditor_keeps_the_previous_projection(world, runtime_settings):
-    """RV-R01-04 F13: F24 is the perimeter of the Health Manager; the read of the other roles with staff.read is unchanged."""
-    pid = person(world, "ONLY-A2"); role(world, pid, world.a2)
-    email = "r01e-auditor@example.com"
+def _auditor(world, email, location):
     user_id = create_user(world.factory, email=email, roles=("AUDITOR",))
     with world.factory.begin() as db:
         row = db.scalar(select(UserRole).where(UserRole.user_id == user_id))
-        row.organization_id, row.location_id = world.org, world.a1
+        row.organization_id, row.location_id = world.org, location
+    return email
+
+
+def test_the_site_auditor_reads_the_site_projection(world, runtime_settings):
+    """C09.1 Q02 (replaces RV-R01-04 F13 «the site Auditor keeps the previous projection»): the Auditor of a site reads the
+    perimeter and the minimal projection of the Health Manager of that site: no registration or credential numbers."""
+    pid = person(world, "ONLY-A2"); role(world, pid, world.a2)
+    shared = person(world, "SHARED"); role(world, shared, world.a1); role(world, shared, world.a2, code="SECRET-A2-ROLE")
+    email = _auditor(world, "r01e-auditor@example.com", world.a1)
+    with TestClient(identity_app(runtime_settings)) as client:
+        rows, response = rows_of(client, email)
+        credential, structure = counts(client, email)
+        manager = rows_of(client, HM["a1"])[0]
+        locations = client.get("/api/v2/governance/locations", headers=ORIGIN) if login(client, email).status_code == 200 else None
+        rooms = client.get("/api/v2/governance/rooms", headers=ORIGIN)
+    assert "ONLY-A2" not in rows and "SHARED" in rows
+    assert set(rows) == set(manager)
+    assert all(set(r) == SITE_KEYS for r in rows.values())
+    assert all(set(i) == {"status", "verified", "valid_until"} for r in rows.values() for i in r["credentials"])
+    for hidden in ("SECRET-A2-ROLE", "registration_number", "credential_number", "issuer", "staff_public_id"):
+        assert hidden not in response.text, hidden
+    assert rows["SHARED"]["membership"] == "CURRENT" and rows["SHARED"]["also_at_other_sites"] is True
+    assert response.json()["total"] == len(rows) == credential["total"] == structure["practitioners"]
+    # Regression guards only (review F13): locations and rooms were already site-filtered before C09.1; the Q02 checks are the
+    # practitioner and staff assertions above.
+    assert locations.status_code == 200 and len(locations.json()["items"]) == 1
+    assert rooms.status_code == 200 and len({r["location_name"] for r in rooms.json()["items"]}) <= 1
+
+
+def test_the_organization_auditor_keeps_the_organization_projection(world, runtime_settings):
+    """The previous assertions of RV-R01-04 F13, now for the organization Auditor (whole organization, full projection).
+    C09.1: the numbers stay visible to the organization Auditor; whether to remove them too is an open decision."""
+    pid = person(world, "ONLY-A2"); role(world, pid, world.a2)
+    email = _auditor(world, "r01e-auditor-org@example.com", None)
     with TestClient(identity_app(runtime_settings)) as client:
         rows, response = rows_of(client, email)
         credential, structure = counts(client, email)

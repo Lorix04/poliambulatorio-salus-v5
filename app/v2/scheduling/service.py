@@ -45,7 +45,7 @@ from app.v2.scheduling.models import (
     ScheduleBlock,
 )
 from app.v2.scheduling.time import valid_local_instants
-from app.v2.shared.scope_denial import SiteScopeDenied, audit_site_scope_denial, audited_denials, deny_outside_perimeter
+from app.v2.shared.scope_denial import OutOfScope, audited_denials, deny_outside_perimeter
 from app.v2.shared.clock import Clock
 
 
@@ -427,7 +427,7 @@ class SchedulingService:
     ) -> AvailabilityTemplate:
         organization_id = self._scope(principal)
         now = self.clock.now()
-        with audited_denials(self.audit, db, principal, permission_code="organization.manage", target_type="AvailabilityTemplate",
+        with audited_denials(self.audit, db, principal, permission_code="organization.manage", target_type="Practitioner",
                              target_public_id=practitioner_public_id, request_id=request_id), db.begin():
             # C08 Q03: availability never gives a site its first link with a practitioner, and a removal acts only on a
             # practitioner of the site.
@@ -506,7 +506,7 @@ class SchedulingService:
     ) -> AvailabilityException:
         organization_id = self._scope(principal)
         now = self.clock.now()
-        with audited_denials(self.audit, db, principal, permission_code="organization.manage", target_type="AvailabilityException",
+        with audited_denials(self.audit, db, principal, permission_code="organization.manage", target_type="Practitioner",
                              target_public_id=practitioner_public_id, request_id=request_id), db.begin():
             # C08 Q03: availability never gives a site its first link with a practitioner, and a removal acts only on a
             # practitioner of the site.
@@ -571,13 +571,15 @@ class SchedulingService:
             # only close its own site. Refused before any lock, audited as ACCESS_DENIED.
             self._deny_site_scope(db, principal, "ClosureDay", None, request_id)
         now = self.clock.now()
-        with db.begin():
+        with self._refusals(db, principal, "Location", location_public_id, request_id), db.begin():
             location = self._location_in_scope(db, location_public_id, organization_id, principal) if location_public_id else None
             room = None
             if room_public_id is not None:
                 room = db.scalar(select(Room).join(Location, Location.id == Room.location_id).where(Room.public_id == room_public_id, Location.organization_id == organization_id))
-                if room is None or location is None or room.location_id != location.id:
-                    raise ResourceNotFoundError()
+                if room is None or (principal.location_id is not None and room.location_id != principal.location_id):
+                    raise OutOfScope(target=("Room", room_public_id))
+                if location is None or room.location_id != location.id:
+                    raise ResourceNotFoundError()      # two own resources that do not go together
             keys = {
                 ("organization", organization_id, "global"),
                 ("organization", organization_id, closed_date.isoformat()),
@@ -632,18 +634,18 @@ class SchedulingService:
             # C07 (permission-matrix.md:108), RV02-01: occupancy and slot computation key a practitioner block on the
             # practitioner with no site, so any block naming a practitioner applies at every site, even with a room of
             # the own site. A site-bound principal may only block rooms of its own site.
-            self._deny_site_scope(db, principal, "ScheduleBlock", practitioner_public_id, request_id)
+            self._deny_site_scope(db, principal, "Practitioner", practitioner_public_id, request_id)
         now = self.clock.now()
         zone = ZoneInfo(timezone_name)
         try:
-            with db.begin():
+            with self._refusals(db, principal, "Room", room_public_id, request_id), db.begin():
                 practitioner = self._practitioner_in_scope(db, practitioner_public_id, organization_id) if practitioner_public_id else None
                 room = None
                 if room_public_id:
-                    room = db.scalar(select(Room).join(Location, Location.id == Room.location_id).where(Room.public_id == room_public_id, Location.organization_id == organization_id, Room.status == "ACTIVE"))
-                    if room is None:
-                        raise ResourceNotFoundError()
-                    if principal.location_id is not None and room.location_id != principal.location_id:
+                    room = db.scalar(select(Room).join(Location, Location.id == Room.location_id).where(Room.public_id == room_public_id, Location.organization_id == organization_id))
+                    if room is None or (principal.location_id is not None and room.location_id != principal.location_id):
+                        raise OutOfScope()
+                    if room.status != "ACTIVE":
                         raise ResourceNotFoundError()
                 if practitioner is None and room is None:
                     raise InvalidStateError()
@@ -714,18 +716,19 @@ class SchedulingService:
         """The rule, after the site perimeter: organization-level rules are refused to a site-bound principal (403 with
         ACCESS_DENIED, own transaction, before any business transaction); a rule of another site is 404."""
         organization_id = self._scope(principal)
-        with db.begin():
+        target_type = self.RULE_EVENT[kind][1]
+        with self._refusals(db, principal, target_type, public_id, request_id), db.begin():
             row = self._rule_row(db, kind, public_id, organization_id)
             if row is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             row_id = row.id
             site_id, organization_level = self._rule_site(db, kind, row)
         if principal.location_id is not None:
             if organization_level:
-                deny_outside_perimeter(self.audit, db, principal, permission_code="organization.manage",
-                                       target_type=self.RULE_EVENT[kind][1], target_public_id=public_id, request_id=request_id)
+                self._deny_site_scope(db, principal, target_type, public_id, request_id)
             if site_id != principal.location_id:
-                raise ResourceNotFoundError()
+                with self._refusals(db, principal, target_type, public_id, request_id):
+                    raise OutOfScope()
         return row_id
 
     def _covered(self, db, principal, appointment, public_ids, timezone_name, exclude_rule) -> bool:
@@ -823,9 +826,12 @@ class SchedulingService:
         return Moment.at(self.clock.now(), self.organization_timezone)
 
     def _deny_site_scope(self, db, principal, target_type, target_public_id, request_id) -> None:
-        audit_site_scope_denial(self.audit, db, principal, permission_code="organization.manage", target_type=target_type,
-                                target_public_id=target_public_id, request_id=request_id)
-        raise SiteScopeDenied()
+        deny_outside_perimeter(self.audit, db, principal, permission_code="organization.manage", target_type=target_type,
+                               target_public_id=target_public_id, request_id=request_id)
+
+    def _refusals(self, db, principal, target_type, target_public_id, request_id):
+        return audited_denials(self.audit, db, principal, permission_code="organization.manage", target_type=target_type,
+                               target_public_id=target_public_id, request_id=request_id)
 
     def _audit(self, db, principal, event_code, target_type, target_public_id, request_id, metadata=None) -> None:
         self.audit.append(
@@ -843,19 +849,19 @@ class SchedulingService:
 
     @staticmethod
     def _practitioner_in_scope(db, public_id, organization_id) -> Practitioner:
-        row = db.scalar(
-            select(Practitioner)
+        row = db.execute(
+            select(Practitioner, StaffMember.status.label("staff_status"))
             .join(StaffMember, StaffMember.id == Practitioner.staff_member_id)
             .where(
                 Practitioner.public_id == public_id,
-                Practitioner.status == "ACTIVE",
                 StaffMember.organization_id == organization_id,
-                StaffMember.status == "ACTIVE",
             )
-        )
+        ).one_or_none()
         if row is None:
+            raise OutOfScope(target=("Practitioner", public_id))
+        if row.Practitioner.status != "ACTIVE" or row.staff_status != "ACTIVE":
             raise ResourceNotFoundError()
-        return row
+        return row.Practitioner
 
     @staticmethod
     def _require_active_masters(
@@ -896,8 +902,10 @@ class SchedulingService:
 
     @staticmethod
     def _location_in_scope(db, public_id, organization_id, principal) -> Location:
-        row = db.scalar(select(Location).where(Location.public_id == public_id, Location.organization_id == organization_id, Location.status == "ACTIVE"))
+        row = db.scalar(select(Location).where(Location.public_id == public_id, Location.organization_id == organization_id))
         if row is None or (principal.location_id is not None and row.id != principal.location_id):
+            raise OutOfScope(target=("Location", public_id))
+        if row.status != "ACTIVE":
             raise ResourceNotFoundError()
         return row
 

@@ -4,6 +4,7 @@ from app.v2.identity.errors import ForbiddenError, InvalidStateError, Preconditi
 from app.v2.patients.models import PatientAccountLink
 from app.v2.reports.models import Report, ReportVersion
 from app.v2.shared.idempotency import IdempotencyGuard
+from app.v2.shared.scope_denial import OutOfScope, RoleRefused, audited_denials, replayed_result
 from app.v2.clinical.catalogs import check_report_type
 
 RELEASED_VERSION_STATUSES = ("FINAL", "AMENDED")
@@ -25,12 +26,13 @@ class ReportService:
     def create(self, db, principal, *, encounter_public_id, report_type, body, request_id=None, idempotency=None):
         if not principal.has("report.manage"):
             raise ForbiddenError()
-        with db.begin():
+        with self._refusals(db, principal, "report.manage", "Encounter", encounter_public_id, request_id), db.begin():
             stored = self.idempotency.claim(db, principal, idempotency, resource_type="Report")
             if stored is not None:
                 # C05.1 FE-50: a replay is re-authorized like a read of the report and of its encounter (masked 404).
-                context = self.clinical.resolve(db, principal, public_id=encounter_public_id, write=False)
-                row = self.authorized(db, principal, stored, write=False)
+                with replayed_result():
+                    context = self.clinical.resolve(db, principal, public_id=encounter_public_id, write=False)
+                    row = self.authorized(db, principal, stored, write=False)
                 if row.encounter_id != context.encounter_id:
                     raise ResourceNotFoundError()
                 return row
@@ -48,10 +50,10 @@ class ReportService:
         return row
 
     def mutate(self, db, principal, *, public_id, expected_version, action, body=None, reason_code=None, base_version=None, request_id=None):
-        with db.begin():
+        with self._refusals(db, principal, "report.manage", "Report", public_id, request_id), db.begin():
             row = self.authorized(db, principal, public_id, write=True)
             if not principal.has("report.manage"):
-                raise ForbiddenError()
+                raise RoleRefused()
             if row.version != expected_version:
                 raise PreconditionFailedError()
             current = db.get(ReportVersion, row.current_version_id)
@@ -97,19 +99,19 @@ class ReportService:
         query = select(Report).where(Report.public_id == public_id)
         row = db.scalar(query.with_for_update() if write else query)
         if row is None:
-            raise ResourceNotFoundError()
+            raise OutOfScope()
         if principal.active_role_code == "PATIENT" and not write:
             binding = db.scalar(select(PatientAccountLink.id).where(PatientAccountLink.user_id == principal.user_id, PatientAccountLink.patient_id == row.patient_id, PatientAccountLink.status == "ACTIVE"))
             if binding is None or row.status == "DRAFT" or not self._was_released(db, row):
-                raise ResourceNotFoundError()  # review S-F6: a never-released report is not part of the patient record
+                raise OutOfScope()  # review S-F6: a never-released report is not part of the patient record
         else:
             self.clinical.resolve(db, principal, encounter_id=row.encounter_id, write=write)
             if write and row.author_practitioner_id != self.clinical.encounters._practitioner_id(db, principal):
-                raise ForbiddenError()
+                raise RoleRefused()  # visible, but only its author may change it
             # Lotto 2 / SEC-02 (ADR-038): a draft, or a report never released before being invalidated, belongs to its
             # author; a care relationship or a task assignment never opens it to another clinician.
             if not write and not self._is_author(db, principal, row) and not self._was_released(db, row):
-                raise ResourceNotFoundError()
+                raise OutOfScope()
         return row
 
     def _is_author(self, db, principal, row):
@@ -122,25 +124,15 @@ class ReportService:
         return db.scalar(select(ReportVersion.id).where(ReportVersion.report_id == row.id,
                                                         ReportVersion.status.in_(RELEASED_VERSION_STATUSES)).limit(1)) is not None
 
-    def _deny(self, db, principal, target_public_id, permission_code, request_id):
-        """Lotto 2 / B6: a refused sensitive read is audited (care-relationship-policy) without any clinical content."""
-        with db.begin():
-            self.audit.append(db, event_code="ACCESS_DENIED", outcome="DENIED", actor_user_id=principal.user_id,
-                              actor_session_id=principal.session_id, active_role_code=principal.active_role_code,
-                              target_type="Report", target_public_id=target_public_id, request_id=request_id,
-                              metadata={"permission_code": permission_code, "reason_code": "OUT_OF_SCOPE"})
+    def _refusals(self, db, principal, permission_code, target_type, target_public_id, request_id):
+        """Lotto 2 / B6 (reads), C09 (writes): a refusal is audited (care-relationship-policy) without any clinical content."""
+        return audited_denials(self.audit, db, principal, permission_code=permission_code, target_type=target_type,
+                               target_public_id=target_public_id, request_id=request_id)
 
     def read(self, db, principal, public_id, *, version_no=None, request_id=None):
         if not principal.has("report.read"):
             raise ForbiddenError()
-        try:
-            return self._read(db, principal, public_id, version_no=version_no, request_id=request_id)
-        except ResourceNotFoundError:
-            self._deny(db, principal, public_id, "report.read", request_id)
-            raise
-
-    def _read(self, db, principal, public_id, *, version_no=None, request_id=None):
-        with db.begin():
+        with self._refusals(db, principal, "report.read", "Report", public_id, request_id), db.begin():
             row = self.authorized(db, principal, public_id)
             result = self.summary(row)
             from app.v2.clinical.models import Encounter
@@ -158,17 +150,17 @@ class ReportService:
                     query = query.where(ReportVersion.version_no == version_no)
                 versions = list(db.scalars(query.order_by(ReportVersion.version_no)))
                 if version_no is not None and not versions:
-                    raise ResourceNotFoundError()
+                    raise OutOfScope()  # unknown, or a version the caller may not see (another author's draft)
                 result["versions"] = [{**self.version_dict(v), "documents": self.document_links(db, v.id)} for v in versions]
             self._audit(db, principal, "REPORT_READ", row, request_id)
         return result
 
-    def list(self, db, principal, *, page=1, page_size=25, encounter_public_id=None, status=None):
+    def list(self, db, principal, *, page=1, page_size=25, encounter_public_id=None, status=None, request_id=None):
         # A bounded page is selected from a resource-authorized query; no bodies.
         from app.v2.clinical.models import Encounter
         if not principal.has("report.read"):
             raise ForbiddenError()
-        with db.begin():
+        with self._refusals(db, principal, "report.read", None, None, request_id), db.begin():
             query = select(Report)
             if principal.active_role_code == "PATIENT":
                 query = query.join(PatientAccountLink, PatientAccountLink.patient_id == Report.patient_id).where(PatientAccountLink.user_id == principal.user_id, PatientAccountLink.status == "ACTIVE", Report.status != "DRAFT", released_report())
@@ -184,7 +176,7 @@ class ReportService:
                 else:
                     query = query.where(released_report())
             else:
-                raise ForbiddenError()
+                raise RoleRefused()
             if encounter_public_id is not None:
                 query = query.join(Encounter, Encounter.id == Report.encounter_id).where(
                     Encounter.public_id == encounter_public_id

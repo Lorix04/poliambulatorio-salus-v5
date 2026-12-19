@@ -26,7 +26,7 @@ from app.v2.privacy.models import ConsentRecord, PrivacyNoticeVersion
 from app.v2.reports.models import Report, ReportVersion
 from app.v2.reports.service import RELEASED_VERSION_STATUSES, released_report
 from app.v2.shared.http import require_if_match
-from app.v2.shared.scope_denial import SiteScopeDenied, audit_site_scope_denial
+from app.v2.shared.scope_denial import OutOfScope, absent, audited_denials, deny_outside_perimeter
 
 
 STAFF_COLLECTION_CHANNELS = frozenset({"IN_PERSON", "PHONE"})
@@ -128,11 +128,11 @@ class PrivacyService:
             raise ForbiddenError()
         if principal.location_id is not None:
             # C07 DEC-C07-01: the notice applies to the whole organization; a site-bound Health Manager cannot publish it.
-            audit_site_scope_denial(self.audit, db, principal, permission_code="privacy.notice.manage",
-                                    target_type="PrivacyNoticeVersion", target_public_id=public_id, request_id=request_id)
-            raise SiteScopeDenied()
+            deny_outside_perimeter(self.audit, db, principal, permission_code="privacy.notice.manage",
+                                   target_type="PrivacyNoticeVersion", target_public_id=public_id, request_id=request_id)
         try:
-            with db.begin():
+            with audited_denials(self.audit, db, principal, permission_code="privacy.notice.manage", target_type="PrivacyNoticeVersion",
+                                 target_public_id=public_id, request_id=request_id), db.begin():
                 lock_publication(db, principal.organization_id)
                 row = db.scalar(
                     select(PrivacyNoticeVersion).where(
@@ -141,7 +141,7 @@ class PrivacyService:
                     ).with_for_update()
                 )
                 if row is None:
-                    raise ResourceNotFoundError()
+                    raise OutOfScope()
                 expected = require_if_match(if_match, "privacy-notice", row.public_id)
                 if expected != row.version:
                     raise PreconditionFailedError()
@@ -180,7 +180,8 @@ class PrivacyService:
         if collection_channel not in STAFF_COLLECTION_CHANNELS:
             # C03.1 F34 / review C1: PORTAL is the Patient's own channel; staff record only in person or by phone.
             raise InvalidStateError()
-        with db.begin():
+        with audited_denials(self.audit, db, principal, permission_code="privacy.consent.collect", target_type="Patient",
+                             target_public_id=patient_public_id, request_id=request_id), db.begin():
             patient = db.scalar(
                 select(Patient).where(
                     Patient.public_id == patient_public_id,
@@ -189,7 +190,7 @@ class PrivacyService:
                 ).with_for_update()
             )
             if patient is None:
-                raise ResourceNotFoundError()
+                raise absent(db, Patient, patient_public_id, principal.organization_id)
             notice = db.scalar(
                 select(PrivacyNoticeVersion).where(
                     PrivacyNoticeVersion.public_id == notice_public_id,
@@ -271,11 +272,12 @@ class PrivacyService:
         if (principal.active_role_code != "RECEPTION" or not principal.has("privacy.consent.collect")
                 or principal.organization_id is None):
             raise ForbiddenError()
-        with db.begin():
+        with audited_denials(self.audit, db, principal, permission_code="privacy.consent.collect", target_type="Patient",
+                             target_public_id=patient_public_id, request_id=request_id), db.begin():
             patient = db.scalar(select(Patient).where(Patient.public_id == patient_public_id,
                                                       Patient.organization_id == principal.organization_id))
             if patient is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             statement = (
                 select(ConsentRecord, PrivacyNoticeVersion.version_code)
                 .join(PrivacyNoticeVersion, PrivacyNoticeVersion.id == ConsentRecord.privacy_notice_version_id)

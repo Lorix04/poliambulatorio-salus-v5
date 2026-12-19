@@ -36,10 +36,11 @@ from sqlalchemy.orm import Session as DbSession
 from app.v2.appointments.models import OperationToken
 from app.v2.clinical.models import Encounter
 from app.v2.identity.api import _db, authenticated_mutation, authenticated_session
-from app.v2.identity.errors import ForbiddenError, InvalidStateError, OperationPendingError, RateLimitedError, ReasonNotAllowedError, ResourceNotFoundError
+from app.v2.identity.errors import InvalidStateError, OperationPendingError, RateLimitedError, ReasonNotAllowedError, ResourceNotFoundError
 from app.v2.identity.service import AuthenticatedSession
 from app.v2.shared.idempotency import TOKEN_PREFIX, key_digest
 from app.v2.shared.pagination import page_response
+from app.v2.shared.scope_denial import deny_role
 
 USABLE = timedelta(hours=12)      # an unused token is refused afterwards (the client limit is the server limit)
 RETENTION = timedelta(days=30)    # owner purge after this (C08); a purged op_ key is OPERATION_UNKNOWN, never a write
@@ -95,17 +96,16 @@ class OperationTokenService:
             return False
         return self.max_per_hour is None or db.scalar(own.where(OperationToken.created_at > now - timedelta(hours=1))) < self.max_per_hour
 
-    def issue(self, db: DbSession, principal, *, operation: str, target_type: str, target_public_id: UUID) -> tuple[OperationToken, str]:
-        if principal.active_role_code not in ISSUING_ROLES:
-            raise ForbiddenError()
-        allowed = ROLE_OPERATIONS[principal.active_role_code]
-        if allowed is not None and operation not in allowed:
-            raise ForbiddenError()
+    def issue(self, db: DbSession, principal, *, operation: str, target_type: str, target_public_id: UUID,
+              request_id: str | None = None) -> tuple[OperationToken, str]:
         permission, targets = OPERATIONS[operation]
+        allowed = ROLE_OPERATIONS[principal.active_role_code] if principal.active_role_code in ISSUING_ROLES else frozenset()
+        if (allowed is not None and operation not in allowed) or (target_type in targets and not principal.has(permission)):
+            # C09: refused by role or grant, before any read: the same 403 and the same record for every target.
+            deny_role(self.encounters.audit, db, principal, permission_code=permission, target_type=target_type,
+                      target_public_id=target_public_id, request_id=request_id)
         if target_type not in targets:
             raise ReasonNotAllowedError()
-        if not principal.has(permission):
-            raise ForbiddenError()
         key = TOKEN_PREFIX + secrets.token_urlsafe(32)
         with db.begin():
             # C06 ADR-049 Rev2 (EXT-C052F-01): issuance is atomic per (organization, user, operation, target). The
@@ -224,7 +224,8 @@ def _principal(request: Request, db: DbSession, authenticated: AuthenticatedSess
 def issue(payload: IssueInput, request: Request, db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_mutation)):
     principal = _principal(request, db, authenticated)
     service = request.app.state.operation_token_service
-    token, key = service.issue(db, principal, operation=payload.operation, target_type=payload.target_type, target_public_id=payload.target_public_id)
+    token, key = service.issue(db, principal, operation=payload.operation, target_type=payload.target_type, target_public_id=payload.target_public_id,
+                               request_id=request.headers.get("X-Request-ID"))
     return {"data": {"operation_id": str(token.public_id), "key": key, "operation": token.operation, "target_type": token.target_type,
                      "target_public_id": str(token.target_public_id), "status": "NOT_EXECUTED", "created_at": token.created_at.isoformat(),
                      "usable_until": token.usable_until.isoformat()}}

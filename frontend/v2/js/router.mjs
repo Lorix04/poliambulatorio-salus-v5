@@ -99,7 +99,9 @@ export function createRouter({ onRoute, windowRef = window }) {
   const leaveQuestion = () => {
     const lost = isDirty();
     if (!holds.size) return { title: "Modifiche non salvate", text: "Se lasci questa pagina perderai le modifiche.", plain: "Sono presenti modifiche non salvate. Vuoi uscire e perderle?" };
-    const text = `L’esito dell’invio non è ancora arrivato. Uscire non annulla la richiesta: i dati potrebbero essere registrati comunque e qui non ne vedresti l’esito. Prima di ripetere l’operazione controlla lo storico.${lost ? " Il testo non ancora salvato andrà perso." : ""}${[...holds].map((item) => (item.note ? ` ${item.note}` : "")).join("")}`;
+    // A hold may bring its own sentence when the generic one would be untrue for it (C09: an export has no history to check).
+    const own = [...holds].find((item) => item.text)?.text;
+    const text = `${own || "L’esito dell’invio non è ancora arrivato. Uscire non annulla la richiesta: i dati potrebbero essere registrati comunque e qui non ne vedresti l’esito. Prima di ripetere l’operazione controlla lo storico."}${lost ? " Il testo non ancora salvato andrà perso." : ""}${[...holds].map((item) => (item.note ? ` ${item.note}` : "")).join("")}`;
     return { title: "Registrazione in corso", text, plain: `${text} Vuoi uscire?` };
   };
   let leaveAction = null;
@@ -145,9 +147,9 @@ export function createRouter({ onRoute, windowRef = window }) {
    * closed under the pointer of the user nor turned into a claim that the data were recorded (RV5-2). */
   const holder = (signal) => {
     const mine = holds;
-    return (note = "") => {
+    return (note = "", text = "") => {
       if (signal.aborted) return () => {};
-      const token = { note }; mine.add(token);
+      const token = { note, text }; mine.add(token);
       return () => {
         if (!mine.delete(token) || mine.size || mine !== holds || !pendingLeaveDialog) return;
         const dialog = pendingLeaveDialog;

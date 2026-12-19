@@ -16522,7 +16522,7 @@
     },
     "/api/v2/governance/practitioners": {
       "get": {
-        "description": "Practitioners of the organization, or (R01-E, F24) those with a live link to the site of a site-bound Health Manager, with\nthe minimal site projection. Archived professionals are left out; `archived=true` lists only them, in the same perimeter.",
+        "description": "Practitioners of the organization, or (R01-E, F24) those with a live link to the site of a site-bound Health Manager or\n(C09.1 Q02) of a site Auditor, with the minimal site projection. Archived professionals are left out; `archived=true` lists only them, in the same perimeter.",
         "operationId": "practitioners_projection_api_v2_governance_practitioners_get",
         "parameters": [
           {

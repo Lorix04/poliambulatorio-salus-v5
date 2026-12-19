@@ -2,6 +2,7 @@
  * Do not invent mutating endpoints or expose clinical contents to governance roles.
  */
 import { alertBox, confirmationDialog, dataTable, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pageHeader, pagination, serviceError, setBusy, statusBadge } from './components.mjs';
+import { METADATA_LABELS, UUID_PATTERN, manifestMatches, metadataValue, reachableEvents, reachableTargets, reasonWords } from './audit-registry.mjs';
 import { icon } from './icons.mjs';
 import { auditDayBoundary, blocksRetry, busyText, commandOutcome, confirmedText, rateLimitedText, romeDay, sessionText } from './manager-logic.mjs';
 import { deactivatePractitioner } from './practitioner-deactivation.mjs';
@@ -118,42 +119,113 @@ export const auditEvents = Object.freeze({PATIENT_READ:'Lettura dati paziente',A
   ASSERTION_ENTERED_IN_ERROR:'Voce clinica annullata per errore',ASSERTION_RESOLVED:'Voce clinica risolta',
   REPORT_DRAFT_CREATED:'Bozza di referto creata',REPORT_DRAFT_UPDATED:'Bozza di referto aggiornata',REPORT_AMENDED:'Referto rettificato',
   REPORT_ENTERED_IN_ERROR:'Referto invalidato',REPORT_READ:'Consultazione referto',DOCUMENT_UPLOADED:'Documento caricato',
-  DOCUMENT_DOWNLOAD:'Download documento',APPOINTMENT_CANCELLED:'Appuntamento annullato'});
+  DOCUMENT_DOWNLOAD:'Download documento',APPOINTMENT_CANCELLED:'Appuntamento annullato',
+  // C09: every code the server can write has a name (app/v2/identity/audit.py IDENTITY_AUDIT_CODES).
+  DOCUMENT_INTEGRITY_FAILED:'Controllo di integrità del documento non superato',DOCUMENT_ARCHIVED:'Documento archiviato',DOCUMENT_RESTORED:'Documento ripristinato',
+  APPOINTMENT_CREATED:'Appuntamento creato',APPOINTMENT_RESCHEDULED:'Appuntamento spostato',PATIENT_CHECKED_IN:'Arrivo del paziente registrato',APPOINTMENT_CHECK_IN_RECTIFIED:'Arrivo del paziente rettificato',
+  NO_SHOW_MARKED:'Assenza del paziente registrata',APPOINTMENT_ADMINISTRATIVELY_CLOSED:'Appuntamento chiuso amministrativamente',
+  ENCOUNTER_CREATED:'Accesso clinico creato',ENCOUNTER_CANCELLED:'Accesso clinico annullato',CARE_RELATIONSHIP_CREATED:'Relazione di cura creata',CARE_RELATIONSHIP_REVOKED:'Relazione di cura revocata',
+  PATIENT_CREATED:'Anagrafica paziente creata',PATIENT_UPDATED:'Anagrafica paziente modificata',PATIENT_RECORD_READ:'Consultazione anagrafica paziente',
+  PATIENT_ACCOUNT_LINK_CREATED:'Collegamento account paziente creato',PATIENT_ACCOUNT_LINK_ACTIVATED:'Collegamento account paziente attivato',PATIENT_ACCOUNT_LINK_REVOKED:'Collegamento account paziente revocato',
+  PATIENT_ACCOUNT_LINK_RELINK_ISSUED:'Ricollegamento account paziente richiesto',PATIENT_ACCOUNT_LINK_RELINKED:'Account paziente ricollegato',
+  PRIVACY_NOTICE_CREATED:'Bozza di informativa creata',PRIVACY_NOTICE_PUBLISHED:'Informativa pubblicata',CONSENT_RECORDED:'Decisione sul consenso registrata',CONSENT_HISTORY_READ:'Consultazione storico consensi',
+  PRIVACY_ACCESS_LOG_READ:'Consultazione registro accessi del paziente',
+  ORGANIZATION_CREATED:'Organizzazione creata',LOCATION_CREATED:'Sede creata',ROOM_CREATED:'Stanza creata',SPECIALTY_CREATED:'Specialità creata',HEALTHCARE_SERVICE_CREATED:'Prestazione creata',HEALTHCARE_SERVICE_UPDATED:'Prestazione modificata',
+  STAFF_MEMBER_CREATED:'Anagrafica del personale creata',PRACTITIONER_CREATED:'Professionista creato',PRACTITIONER_ROLE_CREATED:'Ruolo professionale assegnato',PROFESSIONAL_CREDENTIAL_CREATED:'Titolo professionale registrato',
+  PRACTITIONER_SERVICE_CREATED:'Prestazione abilitata al professionista',CLINICAL_CODE_CREATED:'Codice clinico creato',RESOURCE_LIFECYCLE_CHANGED:'Stato della risorsa modificato',
+  AVAILABILITY_TEMPLATE_CREATED:'Regola di disponibilità creata',AVAILABILITY_TEMPLATE_DEACTIVATED:'Regola di disponibilità disattivata',AVAILABILITY_EXCEPTION_CREATED:'Eccezione di disponibilità creata',
+  AVAILABILITY_EXCEPTION_DEACTIVATED:'Eccezione di disponibilità disattivata',CLOSURE_DAY_CREATED:'Giorno di chiusura creato',CLOSURE_DAY_REVOKED:'Giorno di chiusura revocato',SCHEDULE_BLOCK_CREATED:'Blocco agenda creato',SCHEDULE_BLOCK_CANCELLED:'Blocco agenda annullato',
+  LOGOUT:'Uscita dal sistema',ROLE_CONTEXT_CHANGED:'Cambio del contesto di ruolo',AUTH_THROTTLE_SUMMARY:'Riepilogo dei tentativi bloccati',
+  USER_CREATED:'Account creato',USER_ACTIVATED:'Account attivato',USER_LOCKED:'Account bloccato',USER_UNLOCKED:'Account sbloccato',USER_SUSPENDED:'Account sospeso',USER_DISABLED:'Account disabilitato',USER_REENABLED:'Account riattivato',
+  INVITATION_CREATED:'Invito creato',INVITATION_USED:'Invito usato',PASSWORD_RESET_REQUESTED:'Recupero password richiesto',PASSWORD_RESET_COMPLETED:'Password reimpostata',PASSWORD_CHANGED:'Password cambiata',PASSWORD_CHANGE_FAILED:'Cambio password non riuscito'});
 export const roleNames = Object.freeze({DOCTOR:'Medico',NURSE:'Infermiere',PATIENT:'Paziente',RECEPTION:'Reception',AUDITOR:'Auditor',HEALTH_MANAGER:'Health Manager',SYSADMIN:'Amministratore'});
 const targetNames = Object.freeze({PATIENT:'Paziente',REPORT:'Referto',SESSION:'Sessione',DOCUMENT:'Documento',USER:'Utente',ENCOUNTER:'Accesso clinico',
   // C05.2 C052-AUD-01: resource type only (never clinical content); lookup is case-insensitive (the server stores model names).
-  ALLERGY:'Allergia',PROBLEM:'Problema clinico',MEDICATIONSTATEMENT:'Farmaco dichiarato',OBSERVATION:'Parametro clinico',APPOINTMENT:'Appuntamento'});
+  ALLERGY:'Allergia',PROBLEM:'Problema clinico',MEDICATIONSTATEMENT:'Farmaco dichiarato',OBSERVATION:'Parametro clinico',APPOINTMENT:'Appuntamento',
+  ORGANIZATION:'Organizzazione',LOCATION:'Sede',ROOM:'Stanza',SPECIALTY:'Specialità',HEALTHCARESERVICE:'Prestazione',STAFFMEMBER:'Anagrafica del personale',PRACTITIONER:'Professionista',PRACTITIONERROLE:'Ruolo professionale',
+  PRACTITIONERSERVICE:'Prestazione abilitata',PROFESSIONALCREDENTIAL:'Titolo professionale',CLINICALCODE:'Codice clinico',PRIVACYNOTICEVERSION:'Informativa privacy',CARERELATIONSHIP:'Relazione di cura',
+  AVAILABILITYTEMPLATE:'Regola di disponibilità',AVAILABILITYEXCEPTION:'Eccezione di disponibilità',CLOSUREDAY:'Giorno di chiusura',SCHEDULEBLOCK:'Blocco agenda',PATIENTACCOUNTLINK:'Collegamento account paziente',
+  ENCOUNTERPARTICIPANT:'Assegnazione infermiere',USERROLE:'Ruolo utente',REPORTVERSION:'Versione del referto'});
 const scopeNames = Object.freeze({LONGITUDINAL:'Longitudinale',FOLLOW_UP:'Follow-up'});
 const roomNames = Object.freeze({VISIT:'Visita specialistica',CARDIOLOGY:'Cardiologia',DERMATOLOGY:'Dermatologia'});
 export const nameOf = (dict, code) => dict[code] || String(code || '—').replaceAll('_',' ');
 export const targetName = (type) => targetNames[String(type || '').toUpperCase()] || nameOf(targetNames, type);
-const allowedMeta=['reason_code','permission_code','session_count','role_code','delivery_channel_kind'];
-function showAuditDetail(row,trigger){dialog('Dettaglio evento di audit',mk('div','gov-detail-modal',
-  dl([['Evento',nameOf(auditEvents,row.event_code)],['Data e ora',formatDate(row.occurred_at,{dateStyle:'long',timeStyle:'medium'})],['Esito',statusBadge(row.outcome)],['Ruolo',nameOf(roleNames,row.active_role_code)],['Risorsa',targetName(row.target_type)],['Request ID',row.request_id],['Identificativo evento',row.public_id]]),
-  h('h3',{text:'Metadati consentiti'}),
-  dl(Object.entries(row.metadata||{}).filter(([key])=>allowedMeta.includes(key)).map(([k,v])=>[k, String(v)]).length?Object.entries(row.metadata||{}).filter(([key])=>allowedMeta.includes(key)).map(([k,v])=>[k,String(v)]):[['Dettagli','Nessun altro metadato disponibile']]),
-  notice('Questa vista non espone corpi clinici o altri dati sensibili.')
-),trigger).classList.add('gov-audit-dialog')}
-function exportModal(api, filters, total, appliedFilters, trigger){
+// C09: the register speaks of the days and the hours of the clinic, like its filters, whatever the time zone of the browser.
+const romeTime = (value, options) => formatDate(value, {...options, timeZone:'Europe/Rome'});
+function showAuditDetail(row,trigger){
+  const metadata=Object.entries(row.metadata||{}),known=metadata.filter(([key])=>METADATA_LABELS[key]),unknown=metadata.length-known.length,reason=row.metadata?.reason_code;
+  dialog('Dettaglio evento di audit',mk('div','gov-detail-modal',
+    dl([['Evento',nameOf(auditEvents,row.event_code)],['Data e ora',`${romeTime(row.occurred_at,{dateStyle:'long',timeStyle:'medium'})} (ora italiana)`],['Esito',statusBadge(row.outcome)],['Ruolo',nameOf(roleNames,row.active_role_code)],['Risorsa',targetName(row.target_type)],
+      ...(reason?[['Motivo',reasonWords(reason)]]:[])]),
+    h('section',{role:'group','aria-labelledby':'gov-audit-technical-title',className:'gov-audit-technical'},h('h3',{id:'gov-audit-technical-title',text:'Dati tecnici'}),
+      dl([['Codice evento',row.event_code],['Tipo di risorsa',row.target_type],['Identificativo risorsa',row.target_public_id],['Identificativo utente che ha agito',row.actor_public_id],...known.map(([key,value])=>[METADATA_LABELS[key],metadataValue(value)]),
+        ['Request ID',row.request_id],['Identificativo evento',row.public_id]])),
+    unknown?notice(`${unknown===1?'1 dato non riconosciuto non è mostrato':`${unknown} dati non riconosciuti non sono mostrati`}.`):null,
+    notice('Questa vista non espone corpi clinici o altri dati sensibili.')
+  ),trigger).classList.add('gov-audit-dialog')}
+const EXPORT_LIMIT=1000; // app/v2/audit/service.py
+const civilDay = (value) => value.split('-').reverse().join('/');      // the date typed in the filter, as the reader wrote it
+const count = (value) => Number(value).toLocaleString('it-IT',{useGrouping:'always'});
+/** C09: what is certain after an export that gave no file. A repetition is a new export with its own trace, so it is the reader
+ * who decides it, from a new dialog, when the first request may have been recorded. */
+function exportFailure(error){
+  const outcome=commandOutcome(error);
+  if(outcome==='uncertain')return 'Esito non confermato: il file non è arrivato, ma l’esportazione potrebbe essere già stata registrata. Non viene ripetuta da sola: una nuova richiesta sarebbe registrata come un’altra esportazione.';
+  if(outcome==='confirmed')return 'La risposta non è leggibile: l’esportazione è stata registrata, ma nessun file è stato salvato. Una nuova richiesta sarebbe registrata come un’altra esportazione.';
+  if(outcome==='session')return 'Sessione scaduta: nessuna esportazione è stata eseguita. Accedi di nuovo e ripeti la richiesta.';
+  if(outcome==='rate_limited')return rateLimitedText('nessuna esportazione è stata eseguita');
+  if(outcome==='busy')return busyText('nessuna esportazione è stata eseguita');
+  if(outcome==='validation')return 'Motivo o filtri non accettati: nessuna esportazione è stata eseguita. Correggi il motivo o cambia i filtri.';
+  if(error?.status===403)return 'Operazione non autorizzata: nessuna esportazione è stata eseguita.';
+  return 'Richiesta rifiutata: nessuna esportazione è stata eseguita.';
+}
+// The answer arrived, so the export is recorded: what fails afterwards happens in this browser only.
+const savedNothing='L’esportazione è stata registrata, ma nessun file è stato salvato da questo browser. Una nuova richiesta sarebbe registrata come un’altra esportazione.';
+// RV-C09-05-2: leaving while the export travels loses the file, and the register of the Auditor does not show the export.
+const LEAVE_DURING_EXPORT='L’esportazione è in corso. Uscire non annulla la richiesta: l’esportazione potrebbe essere registrata comunque e il file non sarà salvato.';
+const fileStamp=(instant)=>{const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(instant)).map(({type,value})=>[type,value]));
+  return `${parts.year}-${parts.month}-${parts.day}-${parts.hour}${parts.minute}${parts.second}`;};
+const exportRetry = (error) => ['rate_limited','busy','validation'].includes(commandOutcome(error));
+function exportModal({api,holdLeave=()=>()=>{},filters,total,appliedFilters,unapplied=false,trigger,page,onStatus}){
   const content=mk('div','gov-export-form',
     h('p',{className:'muted',text:'Il server esporta solo metadati autorizzati in JSON, massimo 1.000 eventi. Il motivo è obbligatorio e viene registrato nel log audit.'}),
-    mk('section','gov-export-summary',h('h3',{text:'Riepilogo esportazione'}),richDetail([['file-text','Filtri applicati',appliedFilters||'Nessuno'],['calendar-days','Eventi trovati',total==null?'Da verificare':total],['file-text','Formato disponibile','JSON · fino a 1.000 eventi']]))
+    mk('section','gov-export-summary',h('h3',{text:'Riepilogo esportazione'}),richDetail([['file-text','Filtri applicati',appliedFilters||'Nessuno'],['calendar-days','Eventi trovati',total==null?'Da verificare':count(total)],['file-text','Formato disponibile','JSON · fino a 1.000 eventi']])),
+    unapplied?alertBox('Ci sono filtri modificati ma non applicati: l’esportazione usa i filtri applicati, elencati qui sopra. Per usare quelli nuovi, chiudi e premi «Filtra».','warning'):null,
+    total>EXPORT_LIMIT?alertBox(`Il file conterrà solo i 1.000 eventi più recenti su ${count(total)}. Per averli tutti, restringi il periodo ed esporta più volte.`,'warning'):null
   );
-  const form=h('form',{className:'gov-export-form__fields'},field('Codice motivo dell’esportazione *',h('input',{name:'reason_code',required:true,pattern:'[A-Z0-9_]{1,64}',maxlength:'64',placeholder:'VERIFICA_ACCESSI','aria-describedby':'gov-export-hint'})),h('small',{id:'gov-export-hint',text:'Inserisci un codice da 1 a 64 caratteri. Usa solo lettere maiuscole, cifre e trattini bassi (es. VERIFICA_ACCESSI).'}));
-  const submit=h('button',{className:'button',type:'submit',text:'Esporta JSON'});form.append(mk('div','gov-export-actions',btn('Annulla',()=>d.close()),submit));content.append(form);
-  const d=dialog('Esporta eventi audit',content,trigger);
+  const form=h('form',{className:'gov-export-form__fields'},field('Codice motivo dell’esportazione *',h('input',{name:'reason_code',required:true,pattern:'[A-Z0-9_]{1,64}',maxlength:'64',placeholder:'VERIFICA_ACCESSI','aria-describedby':'gov-export-hint'})),h('small',{id:'gov-export-hint',text:'Inserisci un codice da 1 a 64 caratteri, con lettere maiuscole, cifre e trattini bassi. L’esportazione viene registrata nel registro di sicurezza dell’amministratore di sistema, che riconosce VERIFICA_ACCESSI; un altro codice viene registrato ma compare come motivo non riconosciuto.'}));
+  const feedback=mk('div','gov-inline-feedback');
+  const submit=h('button',{className:'button',type:'submit',text:'Esporta JSON'}),cancel=btn('Annulla',()=>d.close());
+  // RV9-3: `data-command-actions` lets mountDialog hold Escape while the request travels; the two ways out are held here.
+  form.append(h('div',{className:'gov-export-actions','data-command-actions':''},cancel,submit));content.append(feedback,form);
+  const d=dialog('Esporta eventi audit',content,trigger),close=d.querySelector('.gov-dialog__close');
   d.classList.add('gov-audit-dialog');
-  form.onsubmit=async(event)=>{event.preventDefault();if(!form.reportValidity())return;setBusy(submit,true);try{
-    const reason=form.elements.namedItem('reason_code').value;
-    const exportData=await api.exportAuditEvents({...filters,reason_code:reason});
-    if(!exportData || !Array.isArray(exportData.items) || !exportData.manifest)throw Error('invalid export response');
-    const payload=new Blob([JSON.stringify(exportData,null,2)],{type:'application/json;charset=utf-8'});
-    const url=URL.createObjectURL(payload);const link=h('a',{href:url,download:`salus-audit-${new Date().toISOString().slice(0,10)}.json`});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
-    d.close();
-  }catch{message(content,'Export non riuscito: verifica permessi, filtri e connessione.');}finally{setBusy(submit,false);}};
+  let sending=false,blocked=false;
+  const say=(text)=>{const alert=alertBox(text,'danger');alert.tabIndex=-1;feedback.replaceChildren(alert);alert.focus();};
+  form.onsubmit=async(event)=>{event.preventDefault();if(sending||blocked||!form.reportValidity())return;
+    sending=true;feedback.replaceChildren();setBusy(submit,true);cancel.disabled=close.disabled=true;const release=holdLeave('',LEAVE_DURING_EXPORT);let outcome=null,failure=null,received=false;
+    try{
+      const exportData=await api.exportAuditEvents({...filters,reason_code:form.elements.namedItem('reason_code').value});
+      if(!Array.isArray(exportData?.items)||!exportData.manifest)throw Object.assign(Error('invalid export response'),{bodyUnreadable:true});
+      received=true;
+      const matches=await manifestMatches(exportData);
+      if(matches===false){blocked=true;failure='Gli eventi ricevuti non corrispondono al loro manifesto (numero o impronta SHA-256): il file non è stato salvato. L’esportazione è stata registrata.';}
+      else if(page.isConnected){
+        const {manifest}=exportData,name=`salus-audit-${fileStamp(manifest.created_at||Date.now())}.json`;
+        const url=URL.createObjectURL(new Blob([JSON.stringify(exportData,null,2)],{type:'application/json;charset=utf-8'}));const link=h('a',{href:url,download:name});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+        const found=manifest.total_matching??manifest.row_count;
+        outcome=`${manifest.truncated?`Esportazione incompleta: il file ${name} contiene i ${count(manifest.row_count)} eventi più recenti su ${count(found)}.`:`Esportazione inviata al browser: ${manifest.row_count===1?'1 evento':`${count(manifest.row_count)} eventi`} nel file ${name}; controlla i download.`}${
+          total!=null&&found!==total?` La consultazione ne mostrava ${count(total)}: il registro è cambiato nel frattempo o i filtri non erano applicati.`:''} ${
+          matches?'L’impronta SHA-256 ricalcolata in questo browser corrisponde al manifesto.':'L’impronta SHA-256 non è stata ricalcolata: questo browser non lo consente.'}`;
+      }
+    }catch(error){blocked=received||!exportRetry(error);failure=received?savedNothing:exportFailure(error);}
+    finally{release();sending=false;setBusy(submit,false);submit.disabled=blocked;cancel.disabled=close.disabled=false;if(blocked)cancel.textContent='Chiudi';}
+    if(failure){if(d.open)say(failure);else onStatus(failure);}
+    else if(outcome){d.close();onStatus(outcome);}
+  };
   return d;
 }
-export function auditorRegistry({api}, {exportMode=false}={}){
+export function auditorRegistry({api,session,holdLeave}, {exportMode=false}={}){
   const node=main(exportMode?'Esportazioni audit':'Registro audit',exportMode
     ? 'Filtra gli eventi da esportare in JSON.'
     : 'Consulta gli eventi e verifica gli accessi.');
@@ -164,94 +236,136 @@ export function auditorRegistry({api}, {exportMode=false}={}){
     control.setAttribute('aria-label', label);
     return field(label, control);
   };
-  // C02: the identity/MFA events are labelled (auditEvents) but not offered here: the scoped Auditor cannot see User-target
-  // events (fail-closed ownership scope, app/v2/audit/scope.py); offering them would add unreachable filters (C00 FE-88).
-  const codes = ['LOGIN_SUCCESS','LOGIN_FAILED','ACCESS_DENIED','AUDIT_QUERY','AUDIT_EXPORT_CREATED','USER_ROLE_ASSIGNED','REPORT_FINALIZED'];
-  const form=h('form',{className:'gov-filter-card'},mk('div','gov-filter-grid',field('Dal',start),field('Al',end),
-    filterSelect('event_code','Evento',codes.map(code=>[code,nameOf(auditEvents,code)])),
+  const wide=orgWide(session);
+  const eventFilter=filterSelect('event_code','Evento',[]);
+  eventFilter.querySelector('select').append(...reachableEvents(wide).map(([label,codes])=>h('optgroup',{label},...codes.map(code=>h('option',{value:code,text:nameOf(auditEvents,code)})))));
+  const resource=input('target_public_id','');resource.maxLength=64;
+  // An error is written next to its own field and announced with it; nothing is sent.
+  const problems=new Map();
+  // A hint, when given, stays under its field (a placeholder disappears while typing).
+  const checked=(label,control,id,hint='')=>{const error=h('span',{id,className:'field__error',hidden:true});problems.set(control,error);const note=hint?h('small',{id:`${id}-hint`,className:'gov-audit-hint',text:hint}):null;if(note)control.setAttribute('aria-describedby',note.id);return mk('div','gov-audit-field',field(label,control),note,error);};
+  const problem=(control,text='')=>{const error=problems.get(control),hint=error.previousElementSibling?.id?`${error.previousElementSibling.id} `:'';error.textContent=text;error.hidden=!text;if(text){control.setAttribute('aria-invalid','true');control.setAttribute('aria-describedby',`${hint}${error.id}`);}else{control.removeAttribute('aria-invalid');if(hint)control.setAttribute('aria-describedby',hint.trim());else control.removeAttribute('aria-describedby');}};
+  const form=h('form',{className:'gov-filter-card',noValidate:true},mk('div','gov-filter-grid',field('Dal',start),checked('Al',end,'gov-audit-end-error'),
+    eventFilter,
     filterSelect('outcome','Esito',[['SUCCESS','Successo'],['FAILURE','Fallito'],['DENIED','Negato']]),
-    filterSelect('active_role_code','Ruolo',Object.entries(roleNames))));
-  const query=input('request_id','Request ID');query.maxLength=128;
-  const exportButton=btn('Esporta JSON',(event)=>exportModal(api,filters,lastTotal,appliedFilters,event.currentTarget),'button');
+    filterSelect('active_role_code','Ruolo',Object.entries(roleNames)),
+    filterSelect('target_type','Tipo di risorsa',reachableTargets(wide).map(type=>[type,targetName(type)]))));
+  const query=input('request_id','');query.maxLength=128;
+  // Always rendered (visually hidden while empty), so that its first text is announced.
+  const exportOutcome=h('p',{role:'status',className:'gov-audit-export-outcome'});
+  const formState=()=>JSON.stringify([...new FormData(form)]);let appliedForm=null;
+  const exportButton=btn('Esporta JSON',(event)=>{exportOutcome.textContent='';exportModal({api,holdLeave,filters,total:lastTotal,appliedFilters,unapplied:formState()!==appliedForm,trigger:event.currentTarget,page:node,onStatus:(text)=>{exportOutcome.textContent=text;}});},'button');
   exportButton.disabled = true;
   const reset=btn('Azzera filtri',()=>{form.reset();apply();},'gov-reset');
+  const refresh=btn('Aggiorna',()=>{page=1;asOf=null;pager.reset();exportOutcome.textContent='';resultHeading.focus();load();});
   const search= h('button',{type:'submit',className:'button',text:'Filtra'});
-  form.append(mk('div','gov-filter-toolbar',field('Request ID',query),mk('div','gov-filter-buttons',reset,search)));
+  form.append(mk('div','gov-filter-toolbar',checked('Identificativo risorsa',resource,'gov-audit-resource-error','Identificativo completo, come nel dettaglio di un evento.'),
+    checked('Request ID',query,'gov-audit-request-error','Valore completo, come nel dettaglio di un evento.'),mk('div','gov-filter-buttons',reset,search)));
+  appliedForm=formState();      // no filter yet: what the form shows is what is applied
   const filterStatus = h('span', {className:'gov-audit-filter-status', text:'Nessun filtro attivo'});
   const filterSummary = h('summary', {}, h('strong', {text:'Filtri'}), filterStatus);
   const compact = matchMedia('(max-width: 63.99rem)');
   const filterPanel = h('details', {className:'card gov-audit-filters', open: !compact.matches}, filterSummary, form);
-  let filters={},appliedFilters='',page=1,pageSize=10,lastTotal=null,serial=0;
-  function getFilters(){const values=Object.fromEntries(new FormData(form));const from=auditDayBoundary(values.from),to=auditDayBoundary(values.to, 1);if(from&&to&&from>=to)throw Error('Intervallo di date non valido.');const out={};if(from)out.occurred_from=from;if(to)out.occurred_to=to;for(const key of ['event_code','outcome','active_role_code','request_id'])if(values[key]?.trim())out[key]=values[key].trim();return out;}
+  // `asOf` is the instant of the first page as the server declares it: the next pages are read up to it, so an event recorded
+  // meanwhile never moves a row from one page to another. A refresh, a new search or a new page size reads the register again.
+  let filters={},appliedFilters='',page=1,pageSize=10,lastTotal=null,serial=0,asOf=null;
+  const pager=pagerFocus();
+  function getFilters(){
+    problem(end);problem(resource);
+    const values=Object.fromEntries(new FormData(form)),out={};
+    const from=auditDayBoundary(values.from),to=auditDayBoundary(values.to, 1),id=values.target_public_id.trim().toLowerCase();
+    let wrong=null;
+    if(id&&!UUID_PATTERN.test(id)){problem(resource,'Inserisci l’identificativo completo della risorsa, come appare nel dettaglio di un evento.');wrong=resource;}
+    if(from&&to&&from>=to){problem(end,'La data finale precede la data iniziale.');wrong=end;}
+    if(wrong){wrong.focus();return null;}
+    if(from)out.occurred_from=from;if(to)out.occurred_to=to;
+    for(const key of ['event_code','outcome','active_role_code','target_type','request_id'])if(values[key]?.trim())out[key]=values[key].trim();
+    if(out.request_id&&UUID_PATTERN.test(out.request_id))out.request_id=out.request_id.toLowerCase();     // the server writes them in lower case
+    if(id)out.target_public_id=id;
+    return out;
+  }
   const resultHeading = h('h2', { id:'gov-audit-results-title', tabindex:'-1', text:'Risultati audit' });
   const resultStatus = h('p', { className:'gov-audit-result-status', role:'status', text:'Caricamento eventi…' });
+  const readAt = h('p', { className:'gov-audit-read-at' });
   const commands = h('section', { className:'gov-audit-actions', 'aria-labelledby':resultHeading.id },
-    mk('div','gov-audit-results-label',resultHeading,resultStatus),exportButton);
+    mk('div','gov-audit-results-label',resultHeading,resultStatus,readAt),mk('div','gov-audit-commands',refresh,exportButton));
   const result=card();result.classList.add('gov-audit-results');
   const resultBody=mk('div','gov-result-body');result.replaceChildren(resultBody);
-  const load=async()=>{
+  // One voice per reading: the status line; the waiting block inside the results is not a second live region.
+  const waiting=()=>{const block=loadingState();block.removeAttribute('role');return block;};
+  const load=async({keepSizeFocus=false}={})=>{
     const current=++serial;
     exportButton.disabled = true;
     lastTotal = null;
     resultStatus.textContent = 'Caricamento eventi…';
-    resultBody.replaceChildren(loadingState());
+    readAt.textContent = '';
+    resultBody.replaceChildren(waiting());
     try{const query = {...filters, page, page_size: 25}; // Canonical API default; UI can request another bounded page size.
     if (pageSize !== 25) query.page_size = pageSize;
-    const response=await api.listAuditEvents(query);if(current!==serial||!result.isConnected)return;const payload=response.payload;const data=payload;lastTotal=typeof data.total==='number'?data.total:null;const cols=[{label:'Ora',render:r=>formatDate(r.occurred_at,{hour:'2-digit',minute:'2-digit'})},{label:'Evento',render:r=>nameOf(auditEvents,r.event_code)},{label:'Ruolo',render:r=>nameOf(roleNames,r.active_role_code)},{label:'Esito',render:r=>statusBadge(r.outcome)},{label:'Risorsa',render:r=>targetName(r.target_type)},{label:'Request ID',render:r=>mk('span','gov-request',r.request_id?.slice(0,8)||'—')},{label:'Azioni',render:r=>rowAction('Dettagli',(event)=>showAuditDetail(r,event.currentTarget))}];
+    if (asOf && !(query.occurred_to && new Date(query.occurred_to) <= new Date(asOf))) query.occurred_to = asOf;
+    const response=await api.listAuditEvents(query);if(current!==serial||!result.isConnected)return;const payload=response.payload;const data=payload;lastTotal=typeof data.total==='number'?data.total:null;asOf=asOf||data.as_of||null;const cols=[{label:'Data e ora',render:r=>h('span',{id:`gov-audit-when-${r.public_id}`,text:romeTime(r.occurred_at,{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})})},{label:'Evento',render:r=>h('span',{id:`gov-audit-what-${r.public_id}`,text:nameOf(auditEvents,r.event_code)})},{label:'Ruolo',render:r=>nameOf(roleNames,r.active_role_code)},{label:'Esito',render:r=>statusBadge(r.outcome)},{label:'Risorsa',render:r=>targetName(r.target_type)},{label:'Request ID',render:r=>mk('span','gov-request',r.request_id?.slice(0,8)||'—')},{label:'Azioni',render:r=>{const open=rowAction('Dettagli',(event)=>showAuditDetail(r,event.currentTarget));open.setAttribute('aria-describedby',`gov-audit-when-${r.public_id} gov-audit-what-${r.public_id}`);return open;}}];
     const changePage = delta => { page += delta; resultHeading.focus(); load(); };
-    const pager=govPager({page,hasNext:Boolean(payload.links?.next),onPrevious:()=>changePage(-1),onNext:()=>changePage(1)});
+    const arrows=govPager({page,hasNext:Boolean(payload.links?.next),onPrevious:pager.go('previous',()=>changePage(-1)),onNext:pager.go('next',()=>changePage(1))});
     const size=select('size',[[10,'10'],[25,'25'],[50,'50'],[100,'100']]);
     size.setAttribute('aria-label','Per pagina');
     size.value=String(pageSize);
-    size.onchange=()=>{pageSize=Number(size.value);page=1;resultHeading.focus();load()};
-    const controls=mk('div','gov-result-head__actions',pager,field('Per pagina',size));
-    resultBody.replaceChildren(emptyOrTable(cols,data.items,'Nessun evento'),controls);
-    resultStatus.textContent = `${lastTotal??data.items.length} eventi trovati`;
+    // RV-C09-07-1: some browsers change a closed select at every arrow key; the focus stays on the choice.
+    size.onchange=()=>{pageSize=Number(size.value);page=1;asOf=null;pager.reset();load({keepSizeFocus:true})};
+    const controls=mk('div','gov-result-head__actions',arrows,field('Per pagina',size));
+    resultBody.replaceChildren(data.items.length||appliedFilters?emptyOrTable(cols,data.items,'Nessun evento'):emptyState('Nessun evento','Nel tuo perimetro non risultano eventi registrati.'),controls);
+    if(asOf)readAt.textContent=`Situazione alle ${romeTime(asOf,{timeStyle:'medium'})}`;
+    pager.restore(resultBody,page);
+    if(keepSizeFocus)size.focus();
+    const found=lastTotal??data.items.length;
+    resultStatus.textContent = found===1?'1 evento trovato':`${count(found)} eventi trovati`;
     exportButton.disabled = false;
     }catch(error){
       if(current!==serial||!result.isConnected)return;
       resultStatus.textContent = 'Risultati non disponibili';
+      pager.reset();
       resultBody.replaceChildren(serviceError(error,()=>{resultHeading.focus();load()}));
     }
   };
   const apply = () => {
-    try {
-      filters = getFilters();
-      const values = [
-        ['Dal', start.value], ['Al', end.value],
-        ['Evento', filters.event_code && nameOf(auditEvents, filters.event_code)],
-        ['Esito', filters.outcome && form.elements.outcome.selectedOptions[0].textContent],
-        ['Ruolo', filters.active_role_code && nameOf(roleNames, filters.active_role_code)],
-        ['Request ID', filters.request_id],
-      ];
-      const active = values.filter(([, value]) => value);
-      appliedFilters = active.map(([label, value]) => `${label}: ${value}`).join(' · ');
-      filterStatus.replaceChildren('Nessun filtro attivo');
-      if (active.length) {
-        filterStatus.replaceChildren(...active.flatMap(([label,value],index)=>{
-          const line = `${label}: ${value}`;
-          return [index ? ' · ' : '',label === 'Request ID'
-            ? h('span',{className:'gov-audit-filter-request',title:line,text:line})
-            : line];
-        }));
-      }
-      node.querySelector('.gov-inline-feedback')?.remove();
-      if (compact.matches && filterPanel.open) {
-        filterPanel.open = false;
-        resultHeading.focus();
-      }
-      page = 1;
-      load();
-    } catch {
-      message(node, 'L’intervallo di date non è valido.');
+    const chosen = getFilters();
+    if (!chosen) return;
+    filters = chosen;
+    const values = [
+      ['Dal', start.value && civilDay(start.value)], ['Al', end.value && civilDay(end.value)],
+      ['Evento', filters.event_code && nameOf(auditEvents, filters.event_code)],
+      ['Esito', filters.outcome && form.elements.outcome.selectedOptions[0].textContent],
+      ['Ruolo', filters.active_role_code && nameOf(roleNames, filters.active_role_code)],
+      ['Tipo di risorsa', filters.target_type && targetName(filters.target_type)],
+      ['Identificativo risorsa', filters.target_public_id], ['Request ID', filters.request_id],
+    ];
+    const active = values.filter(([, value]) => value);
+    appliedFilters = active.map(([label, value]) => `${label}: ${value}`).join(' · ');
+    filterStatus.replaceChildren('Nessun filtro attivo');
+    if (active.length) {
+      filterStatus.replaceChildren(...active.flatMap(([label,value],index)=>{
+        const line = `${label}: ${value}`;
+        return [index ? ' · ' : '',['Request ID','Identificativo risorsa'].includes(label)
+          ? h('span',{className:'gov-audit-filter-request',title:line,text:line})
+          : line];
+      }));
     }
+    if (compact.matches && filterPanel.open) {
+      filterPanel.open = false;
+      resultHeading.focus();
+    }
+    page = 1;
+    asOf = null;
+    appliedForm = formState();
+    pager.reset();
+    exportOutcome.textContent = '';
+    load();
   };
   form.onsubmit=e=>{e.preventDefault();apply()};
   // Place the metadata-only notice in the page header (as in the selected Audit A mockup).
-  const contextNotice=info('Vista minimizzata','Solo metadati autorizzati per le attività di verifica.');
+  const contextNotice=info('Vista limitata ai metadati',`Solo metadati autorizzati per le attività di verifica. Gli eventi la cui ${wide?'organizzazione':'sede'} non è dimostrabile non sono mostrati.`);
   contextNotice.classList.add('gov-audit-context');
   node.querySelector('.page-header').append(contextNotice);
-  node.append(mk('div','gov-audit-top',commands,filterPanel,result));
+  node.append(pager.announcer,exportOutcome,mk('div','gov-audit-top',commands,filterPanel,result));
   if(exportMode)node.querySelector('.page-header').append(notice('Le esportazioni non sono una cronologia: il server fornisce il file JSON al momento della richiesta.'));
   queueMicrotask(()=>{if(result.isConnected)load()});return node;
 }

@@ -41,43 +41,8 @@ from app.v2.organization.models import (
 from app.v2.shared.clock import Clock
 from app.v2.shared.idempotency import IdempotencyGuard, IdempotencyRequest
 from app.v2.shared.lock_wait import bounded_lock_waits
+from app.v2.shared.scope_denial import OutOfScope, RoleRefused, audited_denials, deny_role, replayed_result
 
-
-
-def _audit_denied_read(audit, db: DbSession, principal: Principal, target_type: str, public_id: UUID, request_id: str | None) -> None:
-    """Lotto 4 / L2-BL-03: a refused dossier or encounter read is audited (care-relationship-policy.md:55) in its own
-    transaction, with constant metadata and the requested identifier only: no clinical content, and the same 404 and
-    the same record whether the target exists elsewhere or not at all (no existence oracle)."""
-    with db.begin():
-        audit.append(db, event_code="ACCESS_DENIED", outcome="DENIED", actor_user_id=principal.user_id,
-                     actor_session_id=principal.session_id, active_role_code=principal.active_role_code,
-                     target_type=target_type, target_public_id=public_id, request_id=request_id,
-                     metadata={"permission_code": "clinical.dossier.read", "reason_code": "OUT_OF_SCOPE"})
-
-
-class _NurseWriteOutOfScope(ResourceNotFoundError):
-    """C06.1 BQ-08: a Nurse clinical write refused by authorization (no assignment, no valid relationship of the responsible
-    Doctor, inactive practitioner, encounter or record not visible). Same public 404 as ResourceNotFoundError; raised only by
-    the authorization checks, so an unknown clinical code, a replay or a state conflict is never audited as a denial."""
-
-
-class _NurseWriteForbidden(ForbiddenError):
-    """C06.1 BQ-08: a Nurse clinical write refused by role (PD-10 assertion creation, another author's observation).
-    Same public 403 as ForbiddenError."""
-
-
-def _audit_denied_write(audit, db: DbSession, principal: Principal, refusal: Exception, permission_code: str, target_type: str,
-                        public_id: UUID, request_id: str | None) -> None:
-    """C06.1 BQ-08 (audit-policy.md:38): a refused Nurse clinical write is ACCESS_DENIED, written in its own transaction
-    after the write rolled back (so the event survives it), once per request, with constant metadata and the requested
-    identifier only: no clinical value or body, the same record whether the target exists or not (no existence oracle)."""
-    metadata = {"permission_code": permission_code}
-    if isinstance(refusal, _NurseWriteOutOfScope):
-        metadata["reason_code"] = "OUT_OF_SCOPE"
-    with db.begin():
-        audit.append(db, event_code="ACCESS_DENIED", outcome="DENIED", actor_user_id=principal.user_id,
-                     actor_session_id=principal.session_id, active_role_code=principal.active_role_code,
-                     target_type=target_type, target_public_id=public_id, request_id=request_id, metadata=metadata)
 
 # ADR-044 D1: closed administrative reasons of a check-in rectification (never free text in history or audit).
 # C05.2 ADR-048 §3: closed lists for the assertion lifecycle. QA/demo placeholders PENDING professional validation
@@ -117,10 +82,12 @@ class EncounterService:
     def check_in(self, db: DbSession, principal: Principal, *, appointment_public_id: UUID, expected_version: int, request_id: str | None) -> tuple[Appointment, Encounter]:
         if principal.active_role_code != "RECEPTION" or principal.organization_id is None:
             raise ForbiddenError()
-        with db.begin():
+        # C09.1 decision C09-Q09: an appointment outside the desk's perimeter is the audited 404 of the single refusal rule.
+        with audited_denials(self.audit, db, principal, permission_code="appointment.check_in", target_type="Appointment",
+                             target_public_id=appointment_public_id, request_id=request_id), db.begin():
             appointment = db.scalar(select(Appointment).where(Appointment.public_id == appointment_public_id, Appointment.organization_id == principal.organization_id).with_for_update())
             if appointment is None or (principal.location_id is not None and appointment.location_id != principal.location_id):
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if appointment.version != expected_version:
                 raise PreconditionFailedError()
             if appointment.status != "BOOKED":
@@ -203,11 +170,13 @@ class EncounterService:
 
     def list(self, db: DbSession, principal: Principal, *, page: int, page_size: int, local_date: date | None = None,
              statuses: tuple[str, ...] | None = None, location_public_id: UUID | None = None, order: str = "created",
-             timezone_name: str = "Europe/Rome") -> tuple[list[Encounter], int]:
+             timezone_name: str = "Europe/Rome", request_id: str | None = None) -> tuple[list[Encounter], int]:
         """C05.1 FE-69: optional worklist filters applied in SQL AFTER the authorization filters of _visible_statement and
         BEFORE counting/paginating, so counts and pages never include (or reveal) encounters the caller cannot see.
         local_date is the organization's local day [00:00, 24:00) (DST-aware); location_public_id only narrows."""
-        statement = self._visible_statement(db, principal)
+        with audited_denials(self.audit, db, principal, permission_code="clinical.dossier.read", target_type=None,
+                             target_public_id=None, request_id=request_id):
+            statement = self._visible_statement(db, principal)
         if local_date is not None or order != "created":
             statement = statement.join(Appointment, Appointment.id == Encounter.appointment_id)
         if local_date is not None:
@@ -229,22 +198,16 @@ class EncounterService:
         return list(db.scalars(statement.order_by(*ordering).offset((page - 1) * page_size).limit(page_size))), total
 
     def read(self, db: DbSession, principal: Principal, public_id: UUID, *, request_id: str | None) -> Encounter:
-        try:
-            return self._read(db, principal, public_id, request_id=request_id)
-        except ResourceNotFoundError:
-            _audit_denied_read(self.audit, db, principal, "Encounter", public_id, request_id)
-            raise
-
-    def _read(self, db: DbSession, principal: Principal, public_id: UUID, *, request_id: str | None) -> Encounter:
-        with db.begin():
+        with audited_denials(self.audit, db, principal, permission_code="clinical.dossier.read", target_type="Encounter",
+                             target_public_id=public_id, request_id=request_id), db.begin():
             row = db.scalar(self._visible_statement(db, principal).where(Encounter.public_id == public_id))
             if row is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             self._audit(db, principal, "DOSSIER_READ", row.public_id, request_id)
         return row
 
     def start(self, db: DbSession, principal: Principal, *, public_id: UUID, expected_version: int, request_id: str | None) -> Encounter:
-        with db.begin():
+        with self._managing(db, principal, public_id, request_id), db.begin():
             row = self._locked_visible(db, principal, public_id)
             if row.version != expected_version: raise PreconditionFailedError()
             if row.status != "PLANNED" or not self._can_manage(db, principal, row, allow_nurse=True): raise InvalidStateError()
@@ -256,19 +219,22 @@ class EncounterService:
                            .order_by(CareRelationship.id).with_for_update(read=True)).all()
                 db.execute(select(Practitioner.id).where(Practitioner.id == row.responsible_practitioner_id).with_for_update(read=True)).all()
                 _lock_responsible_staff(db, row.responsible_practitioner_id)
-                if db.scalar(select(Encounter.id).where(Encounter.id == row.id, self.nurse_relationship_valid(principal))) is None: raise ResourceNotFoundError()
+                if db.scalar(select(Encounter.id).where(Encounter.id == row.id, self.nurse_relationship_valid(principal))) is None: raise OutOfScope()
                 # C06.1 review C061-SEC-01: the visibility of the locked row was evaluated on the snapshot taken before the lock
                 # wait, and end_participation locks the encounter without updating it; the full visibility (own ACTIVE
                 # assignment included, the explicit enabling of PD-06) is checked again in a new statement.
-                if db.scalar(self._visible_statement(db, principal).where(Encounter.id == row.id).with_only_columns(Encounter.id)) is None: raise ResourceNotFoundError()
-            if "encounter.manage" not in self.relationships.effective_capabilities(db, patient_id=row.patient_id, practitioner_id=row.responsible_practitioner_id): raise ResourceNotFoundError()
+                if db.scalar(self._visible_statement(db, principal).where(Encounter.id == row.id).with_only_columns(Encounter.id)) is None: raise OutOfScope()
+            if "encounter.manage" not in self.relationships.effective_capabilities(db, patient_id=row.patient_id, practitioner_id=row.responsible_practitioner_id): raise OutOfScope()
             row.status = "IN_PROGRESS"; row.started_at = self.clock.now(); row.updated_at = row.started_at; row.version += 1
             self._audit(db, principal, "ENCOUNTER_STARTED", row.public_id, request_id)
         return row
 
     def complete(self, db: DbSession, principal: Principal, *, public_id: UUID, expected_version: int, request_id: str | None) -> tuple[Encounter, Appointment]:
-        with db.begin():
+        with self._managing(db, principal, public_id, request_id), db.begin():
             row = self._locked_visible(db, principal, public_id)
+            # C09.1 decision C09-Q07: the completion is the Doctor's; a Nurse who sees the encounter is refused by role (403,
+            # one ACCESS_DENIED), after the perimeter (_locked_visible) and before the version and the state.
+            if principal.active_role_code != "DOCTOR": raise RoleRefused()
             if row.version != expected_version: raise PreconditionFailedError()
             if row.status != "IN_PROGRESS" or not self._can_manage(db, principal, row, allow_nurse=False): raise InvalidStateError()
             appointment = db.get(Appointment, row.appointment_id, with_for_update=True)
@@ -285,12 +251,13 @@ class EncounterService:
 
     def entered_in_error(self, db: DbSession, principal: Principal, *, public_id: UUID, expected_version: int, reason_code: str, request_id: str | None) -> tuple[Encounter, Appointment]:
         # ADR-037: ordinary invalidation is reserved to the responsible Doctor (no Nurse, no Health Manager).
-        if principal.active_role_code != "DOCTOR": raise ForbiddenError()
-        with db.begin():
+        if principal.active_role_code != "DOCTOR":
+            deny_role(self.audit, db, principal, permission_code="encounter.manage", target_type="Encounter", target_public_id=public_id, request_id=request_id)
+        with self._managing(db, principal, public_id, request_id), db.begin():
             row = self._locked_visible(db, principal, public_id)
             if row.version != expected_version: raise PreconditionFailedError()
             if row.status not in {"PLANNED", "IN_PROGRESS"} or not self._can_manage(db, principal, row, allow_nurse=False): raise InvalidStateError()
-            if "encounter.manage" not in self.relationships.effective_capabilities(db, patient_id=row.patient_id, practitioner_id=row.responsible_practitioner_id): raise ResourceNotFoundError()
+            if "encounter.manage" not in self.relationships.effective_capabilities(db, patient_id=row.patient_id, practitioner_id=row.responsible_practitioner_id): raise OutOfScope()
             if self._has_finalized_report(db, row.id): raise InvalidStateError()
             appointment = db.get(Appointment, row.appointment_id, with_for_update=True)
             now = self.clock.now(); row.status = "ENTERED_IN_ERROR"; row.entered_in_error_at = now; row.error_reason_code = reason_code; row.updated_at = now; row.version += 1
@@ -326,12 +293,14 @@ class EncounterService:
             raise ForbiddenError()
         if reason_code not in RECTIFICATION_REASONS:
             raise InvalidStateError()
-        with db.begin():
+        # C09.1 decision C09-Q09: the same audited 404 as the check-in.
+        with audited_denials(self.audit, db, principal, permission_code="appointment.check_in", target_type="Appointment",
+                             target_public_id=appointment_public_id, request_id=request_id), db.begin():
             # Scope first (404 before any state answer), ids only without locks, then Encounter -> Appointment locks.
             target = db.execute(select(Appointment.id, Appointment.location_id).where(
                 Appointment.public_id == appointment_public_id, Appointment.organization_id == principal.organization_id)).first()
             if target is None or (principal.location_id is not None and target.location_id != principal.location_id):
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             encounter_id = db.scalar(select(Encounter.id).where(Encounter.appointment_id == target.id, Encounter.status != "CANCELLED"))
             encounter = None if encounter_id is None else db.scalar(
                 select(Encounter).where(Encounter.id == encounter_id).with_for_update().execution_options(populate_existing=True))
@@ -397,7 +366,7 @@ class EncounterService:
         return db.scalar(foreign.limit(1)) is not None
 
     def _visible_statement(self, db: DbSession, principal: Principal, *, nurse_scopes: tuple[str, ...] | None = None):
-        if principal.organization_id is None or principal.active_role_code not in {"DOCTOR", "NURSE"}: raise ForbiddenError()
+        if principal.organization_id is None or principal.active_role_code not in {"DOCTOR", "NURSE"}: raise RoleRefused()
         # ADR-044 D5: a CANCELLED encounter (rectified check-in) is never part of a clinical read.
         statement = select(Encounter).where(Encounter.organization_id == principal.organization_id, Encounter.status != "CANCELLED")
         if principal.location_id is not None: statement = statement.where(Encounter.location_id == principal.location_id)
@@ -453,9 +422,13 @@ class EncounterService:
                 Practitioner.id == CareRelationship.practitioner_id, StaffMember.status == "ACTIVE")),
         ))
 
+    def _managing(self, db, principal, public_id, request_id):
+        return audited_denials(self.audit, db, principal, permission_code="encounter.manage", target_type="Encounter",
+                               target_public_id=public_id, request_id=request_id)
+
     def _locked_visible(self, db, principal, public_id):
         row = db.scalar(self._visible_statement(db, principal).where(Encounter.public_id == public_id).with_for_update())
-        if row is None: raise ResourceNotFoundError()
+        if row is None: raise OutOfScope()
         return row
 
     @staticmethod
@@ -471,12 +444,12 @@ class EncounterService:
     @staticmethod
     def _staff_id(db, principal):
         value = db.scalar(select(StaffMember.id).where(StaffMember.user_id == principal.user_id, StaffMember.organization_id == principal.organization_id, StaffMember.status == "ACTIVE"))
-        if value is None: raise ResourceNotFoundError()
+        if value is None: raise OutOfScope()
         return value
 
     def _practitioner_id(self, db, principal):
         value = db.scalar(select(Practitioner.id).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(StaffMember.user_id == principal.user_id, StaffMember.organization_id == principal.organization_id, StaffMember.status == "ACTIVE", Practitioner.status == "ACTIVE"))
-        if value is None: raise ResourceNotFoundError()
+        if value is None: raise OutOfScope()
         return value
 
     def _audit(self, db, principal, code, public_id, request_id, reason=None):
@@ -496,7 +469,8 @@ class ClinicalRecordService:
     def _replayed(self, db: DbSession, principal: Principal, model, public_id: UUID, encounter_public_id: UUID):
         """C05.1 FE-50: a replay is re-authorized like a read of the encounter; a result the caller can no longer see,
         or that does not belong to this encounter, is answered like an unknown id (masked 404)."""
-        encounter = db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.public_id == encounter_public_id))
+        with replayed_result():
+            encounter = db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.public_id == encounter_public_id))
         row = None if encounter is None else db.scalar(select(model).where(model.public_id == public_id, model.encounter_id == encounter.id))
         if row is None:
             raise ResourceNotFoundError()
@@ -504,15 +478,9 @@ class ClinicalRecordService:
 
     def dossier(self, db: DbSession, principal: Principal, patient_public_id: UUID, *, request_id: str | None) -> dict[str, object]:
         if principal.organization_id is None or principal.active_role_code not in {"DOCTOR", "NURSE"}:
-            raise ForbiddenError()
-        try:
-            return self._dossier(db, principal, patient_public_id, request_id=request_id)
-        except ResourceNotFoundError:
-            _audit_denied_read(self.audit, db, principal, "Patient", patient_public_id, request_id)
-            raise
-
-    def _dossier(self, db: DbSession, principal: Principal, patient_public_id: UUID, *, request_id: str | None) -> dict[str, object]:
-        with db.begin():
+            deny_role(self.audit, db, principal, permission_code="clinical.dossier.read", target_type="Patient", target_public_id=patient_public_id, request_id=request_id)
+        with audited_denials(self.audit, db, principal, permission_code="clinical.dossier.read", target_type="Patient",
+                             target_public_id=patient_public_id, request_id=request_id), db.begin():
             patient = db.scalar(select(Patient).where(Patient.public_id == patient_public_id, Patient.organization_id == principal.organization_id))
             capabilities = (
                 frozenset()
@@ -520,7 +488,7 @@ class ClinicalRecordService:
                 else self._patient_read_capabilities(db, principal, patient.id)
             )
             if patient is None or not capabilities:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             full_dossier = "dossier.read" in capabilities
             # Lotto 2 / SEC-04 (ADR-038): a NURSE task never opens the longitudinal dossier. Observations are limited to
             # the assigned encounters; allergies stay visible as clinical alerts; problems and medications only for a
@@ -550,14 +518,15 @@ class ClinicalRecordService:
             self._audit(db, principal, "DOSSIER_READ", patient.public_id, request_id, "Patient")
         return result
 
-    def _assignment_encounter(self, db, principal, public_id):
-        if principal.active_role_code != "DOCTOR":
-            raise ForbiddenError()
-        encounter = db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.public_id == public_id))
-        if encounter is None:
-            raise ResourceNotFoundError()
+    def _assignment_encounter(self, db, principal, public_id, request_id):
+        with self.encounters._managing(db, principal, public_id, request_id):
+            if principal.active_role_code != "DOCTOR":
+                raise RoleRefused()
+            encounter = db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.public_id == public_id))
+            if encounter is None:
+                raise OutOfScope()
         if encounter.status not in {"PLANNED", "IN_PROGRESS"}:
-            raise ForbiddenError()
+            raise ForbiddenError()      # the state, not the caller: no ACCESS_DENIED
         return encounter
 
     def _eligible_nurse(self, encounter):
@@ -584,8 +553,8 @@ class ClinicalRecordService:
         rows = db.execute(statement.offset((page - 1) * page_size).limit(page_size)).all()
         return rows, total
 
-    def nurse_options(self, db, principal, *, public_id, page, page_size):
-        encounter = self._assignment_encounter(db, principal, public_id)
+    def nurse_options(self, db, principal, *, public_id, page, page_size, request_id=None):
+        encounter = self._assignment_encounter(db, principal, public_id, request_id)
         already_assigned = exists(select(EncounterParticipant.id).where(
             EncounterParticipant.encounter_id == encounter.id,
             EncounterParticipant.staff_member_id == StaffMember.id,
@@ -600,8 +569,8 @@ class ClinicalRecordService:
         rows, total = self._participant_page(db, statement, page, page_size)
         return [{"staff_public_id": str(row.public_id), "display_name": f"{row.first_name} {row.last_name}"} for row in rows], total
 
-    def nurse_assignments(self, db, principal, *, public_id, page, page_size):
-        encounter = self._assignment_encounter(db, principal, public_id)
+    def nurse_assignments(self, db, principal, *, public_id, page, page_size, request_id=None):
+        encounter = self._assignment_encounter(db, principal, public_id, request_id)
         statement = (
             select(EncounterParticipant.public_id, EncounterParticipant.task_scope, EncounterParticipant.version,
                    StaffMember.first_name, StaffMember.last_name)
@@ -619,13 +588,15 @@ class ClinicalRecordService:
     def assign_nurse(self, db: DbSession, principal: Principal, *, encounter_public_id: UUID, staff_public_id: UUID, task_scope: str, request_id: str | None, idempotency: IdempotencyRequest | None = None) -> EncounterParticipant:
         if task_scope not in {"VITAL_SIGNS", "CLINICAL_RECORD"}:
             raise InvalidStateError()
-        with bounded_lock_waits(db), db.begin():
+        with self.encounters._managing(db, principal, encounter_public_id, request_id), bounded_lock_waits(db), db.begin():
             stored = self.idempotency.claim(db, principal, idempotency, resource_type="EncounterParticipant")
             if stored is not None:
                 return self._replayed(db, principal, EncounterParticipant, stored, encounter_public_id)
             encounter = self.encounters._locked_visible(db, principal, encounter_public_id)
-            if principal.active_role_code != "DOCTOR" or not self.encounters._can_manage(db, principal, encounter, allow_nurse=False) or encounter.status not in {"PLANNED", "IN_PROGRESS"}:
-                raise ForbiddenError()
+            if principal.active_role_code != "DOCTOR" or not self.encounters._can_manage(db, principal, encounter, allow_nurse=False):
+                raise RoleRefused()
+            if encounter.status not in {"PLANNED", "IN_PROGRESS"}:
+                raise InvalidStateError()   # C09.1 decision C09-Q08: the state, not the caller: 409, no ACCESS_DENIED
             def eligible():   # built at every use: the role window is compared with the current clock
                 return select(StaffMember).where(
                     StaffMember.public_id == staff_public_id,
@@ -647,7 +618,7 @@ class ClinicalRecordService:
             )).order_by(StaffMember.id).with_for_update(read=True)).all()
             hold_role_assignment(db, nurse.user_id)
             if db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.id == encounter.id).with_only_columns(Encounter.id)) is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             staff = db.scalar(eligible().execution_options(populate_existing=True))
             if staff is None:
                 raise ResourceNotFoundError()
@@ -660,9 +631,10 @@ class ClinicalRecordService:
 
     def end_participation(self, db: DbSession, principal: Principal, *, participant_public_id: UUID, expected_version: int, request_id: str | None) -> EncounterParticipant:
         # C05 RV-SEC C05-S3: a DOCTOR command; any other role is refused before the lookup (no existence oracle).
+        target = {"permission_code": "encounter.manage", "target_type": "EncounterParticipant", "target_public_id": participant_public_id, "request_id": request_id}
         if principal.active_role_code != "DOCTOR":
-            raise ForbiddenError()
-        with db.begin():
+            deny_role(self.audit, db, principal, **target)
+        with audited_denials(self.audit, db, principal, **target), db.begin():
             statement = select(EncounterParticipant.encounter_id).join(Encounter, Encounter.id == EncounterParticipant.encounter_id).where(
                 EncounterParticipant.public_id == participant_public_id, Encounter.organization_id == principal.organization_id,
             )
@@ -670,19 +642,19 @@ class ClinicalRecordService:
                 statement = statement.where(Encounter.location_id == principal.location_id)
             encounter_id = db.scalar(statement)
             if encounter_id is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             # Lock order encounter -> participant, as in entered_in_error/complete (C01.2: deadlock reproduced otherwise).
             encounter = db.scalar(select(Encounter).where(Encounter.id == encounter_id).with_for_update())
             row = db.scalar(select(EncounterParticipant).where(EncounterParticipant.public_id == participant_public_id).with_for_update())
             if encounter is None or row is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             # C05 SEC-F5 (permission-matrix 403/404): an encounter this doctor cannot see is answered like an unknown id,
             # with the same relationship re-check as assign_nurse (the participant UUID is no existence oracle).
             if principal.active_role_code == "DOCTOR" and db.scalar(
                     self.encounters._visible_statement(db, principal).where(Encounter.id == encounter.id).with_only_columns(Encounter.id)) is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if principal.active_role_code != "DOCTOR" or not self.encounters._can_manage(db, principal, encounter, allow_nurse=False):
-                raise ForbiddenError()
+                raise RoleRefused()
             if row.version != expected_version:
                 raise PreconditionFailedError()
             if row.status != "ACTIVE" or row.role_code != "NURSE":
@@ -691,15 +663,13 @@ class ClinicalRecordService:
             self._audit(db, principal, "ENCOUNTER_PARTICIPANT_ENDED", encounter.public_id, request_id, "Encounter")
         return row
 
-    def create_observation(self, db: DbSession, principal: Principal, *, encounter_public_id: UUID, request_id=None, **values) -> Observation:
-        try:
-            return self._create_observation(db, principal, encounter_public_id=encounter_public_id, request_id=request_id, **values)
-        except (_NurseWriteOutOfScope, _NurseWriteForbidden) as refusal:
-            _audit_denied_write(self.audit, db, principal, refusal, "clinical.observation.create", "Encounter", encounter_public_id, request_id)
-            raise
+    def _writing(self, db, principal, permission_code, target_type, public_id, request_id):
+        """C06.1 BQ-08, C09: a refused clinical write, whatever the role, leaves one ACCESS_DENIED."""
+        return audited_denials(self.audit, db, principal, permission_code=permission_code, target_type=target_type,
+                               target_public_id=public_id, request_id=request_id)
 
-    def _create_observation(self, db: DbSession, principal: Principal, *, encounter_public_id: UUID, clinical_code_public_id: UUID, value_type: str, value_numeric=None, value_text=None, value_boolean=None, unit_code=None, reference_low=None, reference_high=None, effective_at=None, status="FINAL", request_id=None, idempotency: IdempotencyRequest | None = None) -> Observation:
-        with db.begin():
+    def create_observation(self, db: DbSession, principal: Principal, *, encounter_public_id: UUID, clinical_code_public_id: UUID, value_type: str, value_numeric=None, value_text=None, value_boolean=None, unit_code=None, reference_low=None, reference_high=None, effective_at=None, status="FINAL", request_id=None, idempotency: IdempotencyRequest | None = None) -> Observation:
+        with self._writing(db, principal, "clinical.observation.create", "Encounter", encounter_public_id, request_id), db.begin():
             stored = self.idempotency.claim(db, principal, idempotency, resource_type="Observation")
             if stored is not None:
                 return self._replayed(db, principal, Observation, stored, encounter_public_id)
@@ -713,23 +683,16 @@ class ClinicalRecordService:
             self.idempotency.complete(db, principal, idempotency, resource_type="Observation", public_id=row.public_id)
         return row
 
-    def correct_observation(self, db: DbSession, principal: Principal, *, public_id: UUID, request_id=None, **values) -> Observation:
-        try:
-            return self._correct_observation(db, principal, public_id=public_id, request_id=request_id, **values)
-        except (_NurseWriteOutOfScope, _NurseWriteForbidden) as refusal:
-            _audit_denied_write(self.audit, db, principal, refusal, "clinical.observation.correct", "Observation", public_id, request_id)
-            raise
-
-    def _correct_observation(self, db: DbSession, principal: Principal, *, public_id: UUID, expected_version: int, reason_code: str, value_type: str, value_numeric=None, value_text=None, value_boolean=None, unit_code=None, reference_low=None, reference_high=None, request_id=None) -> Observation:
-        with db.begin():
+    def correct_observation(self, db: DbSession, principal: Principal, *, public_id: UUID, expected_version: int, reason_code: str, value_type: str, value_numeric=None, value_text=None, value_boolean=None, unit_code=None, reference_low=None, reference_high=None, request_id=None) -> Observation:
+        with self._writing(db, principal, "clinical.observation.correct", "Observation", public_id, request_id), db.begin():
             current = db.scalar(select(Observation).where(Observation.public_id == public_id).with_for_update())
             if current is None:
-                raise _NurseWriteOutOfScope() if principal.active_role_code == "NURSE" else ResourceNotFoundError()
+                raise OutOfScope()
             encounter = db.get(Encounter, current.encounter_id)
             _encounter, staff = self._write_context(db, principal, encounter.public_id, action="CORRECTION")
             # C06.1 review C061-SEC-02: the role refusal comes before the version and state checks (BQ-08 audit).
             if principal.active_role_code == "NURSE" and current.author_staff_member_id != staff.id:
-                raise _NurseWriteForbidden()
+                raise RoleRefused()
             if current.version != expected_version:
                 raise PreconditionFailedError()
             if current.status not in {"FINAL", "CORRECTED"}:
@@ -749,23 +712,16 @@ class ClinicalRecordService:
             self._audit(db, principal, "OBSERVATION_CORRECTED", replacement.public_id, request_id, "Observation")
         return replacement
 
-    def enter_observation_in_error(self, db: DbSession, principal: Principal, *, public_id: UUID, request_id: str | None, **values) -> Observation:
-        try:
-            return self._enter_observation_in_error(db, principal, public_id=public_id, request_id=request_id, **values)
-        except (_NurseWriteOutOfScope, _NurseWriteForbidden) as refusal:
-            _audit_denied_write(self.audit, db, principal, refusal, "clinical.observation.enter_in_error", "Observation", public_id, request_id)
-            raise
-
-    def _enter_observation_in_error(self, db: DbSession, principal: Principal, *, public_id: UUID, expected_version: int, reason_code: str, request_id: str | None) -> Observation:
-        with db.begin():
+    def enter_observation_in_error(self, db: DbSession, principal: Principal, *, public_id: UUID, expected_version: int, reason_code: str, request_id: str | None) -> Observation:
+        with self._writing(db, principal, "clinical.observation.enter_in_error", "Observation", public_id, request_id), db.begin():
             row = db.scalar(select(Observation).where(Observation.public_id == public_id).with_for_update())
             if row is None:
-                raise _NurseWriteOutOfScope() if principal.active_role_code == "NURSE" else ResourceNotFoundError()
+                raise OutOfScope()
             encounter = db.get(Encounter, row.encounter_id)
             _encounter, staff = self._write_context(db, principal, encounter.public_id, action="CORRECTION")
             # C06.1 review C061-SEC-02: the role refusal comes before the version and state checks (BQ-08 audit).
             if principal.active_role_code == "NURSE" and row.author_staff_member_id != staff.id:
-                raise _NurseWriteForbidden()
+                raise RoleRefused()
             if row.version != expected_version:
                 raise PreconditionFailedError()
             if row.status == "ENTERED_IN_ERROR":
@@ -783,13 +739,11 @@ class ClinicalRecordService:
         # signs). Checked before any key or token is resolved, so a misused token is never consumed and the answer is the
         # same constant 403 for any encounter (no existence oracle). Nothing earlier is invalidated.
         if principal.active_role_code != "DOCTOR":
-            refusal = _NurseWriteForbidden() if principal.active_role_code == "NURSE" else ForbiddenError()
-            if isinstance(refusal, _NurseWriteForbidden):
-                _audit_denied_write(self.audit, db, principal, refusal, "clinical.assertion.create", "Encounter", encounter_public_id, request_id)
-            raise refusal
+            deny_role(self.audit, db, principal, permission_code="clinical.assertion.create", target_type="Encounter",
+                      target_public_id=encounter_public_id, request_id=request_id)
         models = {"allergy": Allergy, "medication": MedicationStatement, "problem": Problem}
         model = models[kind]
-        with db.begin():
+        with self._writing(db, principal, "clinical.assertion.create", "Encounter", encounter_public_id, request_id), db.begin():
             stored = self.idempotency.claim(db, principal, idempotency, resource_type=model.__name__)
             if stored is not None:
                 return self._replayed(db, principal, model, stored, encounter_public_id)
@@ -814,16 +768,19 @@ class ClinicalRecordService:
         if kind not in ASSERTION_KINDS:
             raise ResourceNotFoundError()
         model, assessment_kind, status_col, resolved, date_col, start_col, replaces_col, target_col, replacement_col, fields = ASSERTION_KINDS[kind]
-        with db.begin():
-            if principal.active_role_code != "DOCTOR":
-                raise ForbiddenError()
+        permission = f"clinical.assertion.{operation.lower()}"
+        if principal.active_role_code != "DOCTOR":
+            deny_role(self.audit, db, principal, permission_code=permission, target_type="Encounter",
+                      target_public_id=acting_encounter_public_id, request_id=request_id)
+        # The target of a refusal is the acting encounter: the assertion named may belong to another patient.
+        with self._writing(db, principal, permission, "Encounter", acting_encounter_public_id, request_id), db.begin():
             encounter, staff = self._write_context(db, principal, acting_encounter_public_id, action="ASSESSMENT")
             # Lock order (ADR-048 §5): acting encounter -> live relationships (FOR SHARE) -> target. The target is resolved
             # through the acting encounter's patient (same organization), so another patient's row is an unknown id.
             target = db.scalar(select(model).where(model.public_id == public_id, model.patient_id == encounter.patient_id)
                                .with_for_update().execution_options(populate_existing=True))
             if target is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if target.version != expected_version:
                 raise PreconditionFailedError()
             status, verification = getattr(target, status_col), target.verification_status
@@ -910,11 +867,10 @@ class ClinicalRecordService:
         return target, replacement
 
     def _write_context(self, db: DbSession, principal: Principal, encounter_public_id: UUID, *, action: str) -> tuple[Encounter, StaffMember]:
-        # C06.1 BQ-08: the Nurse's authorization refusals below raise the audited marker (same public 404).
-        out_of_scope = _NurseWriteOutOfScope if principal.active_role_code == "NURSE" else ResourceNotFoundError
+        # C06.1 BQ-08, C09: the authorization refusals below, of the Doctor and of the Nurse, raise the audited marker.
         encounter = db.scalar(self.encounters._visible_statement(db, principal).where(Encounter.public_id == encounter_public_id).with_for_update())
         if encounter is None:
-            raise out_of_scope()
+            raise OutOfScope()
         allowed_status = encounter.status == "IN_PROGRESS" or (
             action == "CORRECTION" and principal.active_role_code == "DOCTOR" and encounter.status == "COMPLETED"
         )
@@ -932,10 +888,10 @@ class ClinicalRecordService:
             capabilities = self.relationships.effective_capabilities(db, patient_id=encounter.patient_id, practitioner_id=encounter.responsible_practitioner_id)
             needed = "follow_up.act" if action == "CORRECTION" and encounter.status == "COMPLETED" else "observation.create"
             if needed not in capabilities:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
         staff = db.scalar(select(StaffMember).where(StaffMember.user_id == principal.user_id, StaffMember.organization_id == principal.organization_id, StaffMember.status == "ACTIVE"))
         if staff is None:
-            raise out_of_scope()
+            raise OutOfScope()
         if principal.active_role_code == "NURSE":
             allowed_scopes = ("VITAL_SIGNS", "CLINICAL_RECORD") if action == "OBSERVATION" else ("CLINICAL_RECORD",)
             assignment = db.scalar(
@@ -947,7 +903,7 @@ class ClinicalRecordService:
                 )
             )
             if assignment is None:
-                raise out_of_scope()
+                raise OutOfScope()
             # C06-AUTH-01: the responsible Doctor's relationship bound to this encounter is read in THIS transaction, after
             # the encounter lock (same order as entered_in_error: encounter, then relationships), FOR SHARE: every revoker
             # takes FOR UPDATE, so a concurrent revocation either waits for this write or is seen by the fresh re-check.
@@ -959,7 +915,7 @@ class ClinicalRecordService:
             db.execute(select(Practitioner.id).where(Practitioner.id == encounter.responsible_practitioner_id).with_for_update(read=True)).all()
             _lock_responsible_staff(db, encounter.responsible_practitioner_id)
             if db.scalar(select(Encounter.id).where(Encounter.id == encounter.id, self.encounters.nurse_relationship_valid(principal))) is None:
-                raise out_of_scope()
+                raise OutOfScope()
         return encounter, staff
 
     def _patient_read_capabilities(self, db: DbSession, principal: Principal, patient_id: int) -> frozenset[str]:

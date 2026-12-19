@@ -35,7 +35,7 @@ from app.v2.organization.models import (
 from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.shared.clock import Clock
 from app.v2.shared.lock_wait import bounded_lock_waits
-from app.v2.shared.scope_denial import deny_outside_perimeter
+from app.v2.shared.scope_denial import OutOfScope, audited_denials, deny_outside_perimeter
 
 
 # C07 final closure, I7 (user approval 2026-12-14): closed list of reasons for the administrative deactivation of a
@@ -142,14 +142,15 @@ class LifecycleService:
             raise ReasonNotAllowedError()
         if expected_counts is not None and not (resource_type in IMPACT_RESOURCES and action == "inactivate"):
             raise LifecycleCountsError()
-        with bounded_lock_waits(db), db.begin():
+        with audited_denials(self.audit, db, principal, permission_code=LIFECYCLE_PERMISSIONS[resource_type], target_type=model.__name__,
+                             target_public_id=public_id, request_id=request_id), bounded_lock_waits(db), db.begin():
             # Scheduling writers acquire advisory resource locks before row
             # locks. Read without locks first, so lifecycle writers follow the
             # same order and cannot deadlock booking; R01: a resource outside the
             # organization and a refused reason never take or wait for a lock.
             found = db.scalar(select(model).where(model.public_id == public_id))
             if found is None or not self._visible(db, principal, resource_type, found):
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             row_id = found.id
             linked = self._practitioner_of(db, row_id) if resource_type == "staff" else None
             governed = resource_type == "staff" and action == "inactivate" and (linked is not None or self._is_nurse(db, row_id))
@@ -159,7 +160,7 @@ class LifecycleService:
             # populate_existing: the checks read the row as it is after the wait, never a copy loaded before it.
             row = db.scalar(select(model).where(model.id == row_id).with_for_update().execution_options(populate_existing=True))
             if row is None or not self._visible(db, principal, resource_type, row):
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if row.version != expected_version:
                 raise PreconditionFailedError()
             if resource_type == "staff" and action == "inactivate":
@@ -264,9 +265,11 @@ class LifecycleService:
         if principal.location_id is not None:
             deny_outside_perimeter(self.audit, db, principal, permission_code=LIFECYCLE_PERMISSIONS[resource_type],
                                    target_type=model.__name__, target_public_id=public_id, request_id=request_id)
-        row = db.scalar(select(model).where(model.public_id == public_id))
-        if row is None or not self._visible(db, principal, resource_type, row):
-            raise ResourceNotFoundError()
+        with audited_denials(self.audit, db, principal, permission_code=LIFECYCLE_PERMISSIONS[resource_type], target_type=model.__name__,
+                             target_public_id=public_id, request_id=request_id):
+            row = db.scalar(select(model).where(model.public_id == public_id))
+            if row is None or not self._visible(db, principal, resource_type, row):
+                raise OutOfScope()
         counts = self._counts(db, resource_type, row.id, self.clock.now())
         return LifecycleImpact(resource_type, row.public_id, row.status, row.version, counts)
 

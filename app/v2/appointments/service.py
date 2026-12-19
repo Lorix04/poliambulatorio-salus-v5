@@ -42,6 +42,7 @@ from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.scheduling.service import ComputedSlot, SchedulingService
 from app.v2.scheduling.models import ScheduleBlock
 from app.v2.shared.clock import Clock
+from app.v2.shared.scope_denial import OutOfScope, audited_denials
 from app.v2.shared.lock_wait import same_key_in_progress
 
 if TYPE_CHECKING:
@@ -84,6 +85,14 @@ class AppointmentService:
         if principal.organization_id is None:
             raise ForbiddenError()
         return principal.organization_id
+
+    def _refusals(self, db: DbSession, principal: Principal, staff_grant: str, public_id: UUID, request_id: str | None):
+        """C09.1 decision C09-Q09: an appointment outside the caller's perimeter (another site, another organization, another
+        patient) is the audited 404 of the single refusal rule (audit-policy.md). ``permission_code`` is the grant the caller
+        used: ``appointment.create`` for a Patient, the staff grant of the endpoint otherwise."""
+        grant = "appointment.create" if principal.active_role_code == "PATIENT" else staff_grant
+        return audited_denials(self.audit, db, principal, permission_code=grant, target_type="Appointment",
+                               target_public_id=public_id, request_id=request_id)
 
     @staticmethod
     def _reception(principal: Principal) -> None:
@@ -293,7 +302,7 @@ class AppointmentService:
     ) -> Appointment:
         organization_id = self._organization(principal)
         try:
-            with db.begin():
+            with self._refusals(db, principal, "appointment.manage", appointment_public_id, request_id), db.begin():
                 row = self._locked_appointment(db, principal, appointment_public_id)
                 if row.version != expected_version:
                     raise PreconditionFailedError()
@@ -357,7 +366,7 @@ class AppointmentService:
             raise
 
     def cancel(self, db: DbSession, principal: Principal, *, appointment_public_id: UUID, expected_version: int, reason_code: str, request_id: str | None) -> Appointment:
-        with db.begin():
+        with self._refusals(db, principal, "appointment.manage", appointment_public_id, request_id), db.begin():
             row = self._locked_appointment(db, principal, appointment_public_id)
             if row.version != expected_version:
                 raise PreconditionFailedError()
@@ -382,7 +391,7 @@ class AppointmentService:
 
     def mark_no_show(self, db: DbSession, principal: Principal, *, appointment_public_id: UUID, expected_version: int, reason_code: str, request_id: str | None) -> Appointment:
         self._reception(principal)
-        with db.begin():
+        with self._refusals(db, principal, "appointment.check_in", appointment_public_id, request_id), db.begin():
             row = self._locked_appointment(db, principal, appointment_public_id)
             if row.version != expected_version:
                 raise PreconditionFailedError()
@@ -408,7 +417,7 @@ class AppointmentService:
         from app.v2.clinical.models import Encounter  # local import: clinical depends on appointments
 
         self._reception(principal)
-        with db.begin():
+        with self._refusals(db, principal, "appointment.manage", appointment_public_id, request_id), db.begin():
             row = self._locked_appointment(db, principal, appointment_public_id)
             if row.version != expected_version:
                 raise PreconditionFailedError()
@@ -530,10 +539,14 @@ class AppointmentService:
         found = dict(db.execute(statement.group_by(Appointment.status)).all())
         return {status: int(found.get(status, 0)) for status in self.APPOINTMENT_STATUSES}
 
-    def read(self, db: DbSession, principal: Principal, public_id: UUID) -> Appointment:
+    def read(self, db: DbSession, principal: Principal, public_id: UUID, *, request_id: str | None = None) -> Appointment:
         organization_id = self._organization(principal)
         if principal.active_role_code not in {"RECEPTION", "HEALTH_MANAGER", "PATIENT"}:
             raise ForbiddenError()
+        with self._refusals(db, principal, "appointment.manage", public_id, request_id):
+            return self._read_visible(db, principal, organization_id, public_id)
+
+    def _read_visible(self, db: DbSession, principal: Principal, organization_id: int, public_id: UUID) -> Appointment:
         statement = select(Appointment).where(Appointment.public_id == public_id, Appointment.organization_id == organization_id)
         if principal.site_scope is not None:
             statement = statement.where(Appointment.location_id == principal.site_scope)
@@ -544,7 +557,7 @@ class AppointmentService:
             )
         row = db.scalar(statement)
         if row is None:
-            raise ResourceNotFoundError()
+            raise OutOfScope()      # C09.1 Q09: the requested identifier is the target, unknown or foreign alike
         return row
 
     @staticmethod
@@ -596,7 +609,7 @@ class AppointmentService:
             )
         row = db.scalar(statement)
         if row is None:
-            raise ResourceNotFoundError()
+            raise OutOfScope()      # C09.1 Q09: audited by the caller's _refusals wrapper
         return row
 
     def _product_events(self, db: DbSession, principal: Principal, row: Appointment, event_type: str, request_id: str | None) -> None:

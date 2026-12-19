@@ -30,6 +30,7 @@ from app.v2.identity.models import Role, UserRole
 from app.v2.scheduling.locks import SchedulingLockManager
 from app.v2.shared.clock import Clock
 from app.v2.shared.lock_wait import bounded_lock_waits
+from app.v2.shared.scope_denial import OutOfScope, absent, audited_denials
 
 
 SCOPE_CAPABILITIES = {
@@ -177,7 +178,7 @@ class CareRelationshipService:
         self._audit(db, principal, "CARE_RELATIONSHIP_CREATED", row.public_id, None)
         return row
 
-    def create_longitudinal(self, db: DbSession, principal: Principal, *, activation: str, patient_public_id: UUID, practitioner_public_id: UUID, valid_from, valid_until, reason_code: str, location_public_id: UUID | None = None) -> CareRelationship:
+    def create_longitudinal(self, db: DbSession, principal: Principal, *, activation: str, patient_public_id: UUID, practitioner_public_id: UUID, valid_from, valid_until, reason_code: str, location_public_id: UUID | None = None, request_id: str | None = None) -> CareRelationship:
         if principal.active_role_code != "HEALTH_MANAGER" or principal.organization_id is None:
             raise ForbiddenError() if principal.active_role_code != "HEALTH_MANAGER" else InvalidStateError()
         # C07 final closure: explicit activation mode (backstop of LongitudinalInput). NOW never takes a client start.
@@ -187,7 +188,7 @@ class CareRelationshipService:
             raise ReasonNotAllowedError()                      # backstop: the API already answers 422 VALIDATION_ERROR
         now = self.clock.now()
         self._check_interval(activation, valid_from, valid_until, now)   # early refusal; repeated after the pair lock
-        with bounded_lock_waits(db), db.begin():
+        with self._refusals(db, principal, "Patient", patient_public_id, request_id), bounded_lock_waits(db), db.begin():
             # R01-D (R02-2): the checks run twice. The first run only resolves the identifiers and refuses early; then the
             # creation takes, shared, the same advisory keys a booking takes and a lifecycle change takes exclusively
             # (practitioner, patient, site) and runs them again on fresh rows. A deactivation first is seen here; a creation
@@ -222,7 +223,7 @@ class CareRelationshipService:
             if duplicate is not None:
                 raise CareRelationshipConflictError()
             row = CareRelationship(organization_id=principal.organization_id, location_id=site_id, scope_level='LOCATION', patient_id=patient.id, practitioner_id=practitioner.id, source="MANUAL", scope="LONGITUDINAL", status="ACTIVE", valid_from=valid_from, valid_until=valid_until, reason_code=reason_code, created_by=principal.user_id, version=1, created_at=now, updated_at=now)
-            db.add(row); db.flush(); self._audit(db, principal, "CARE_RELATIONSHIP_CREATED", row.public_id, reason_code)
+            db.add(row); db.flush(); self._audit(db, principal, "CARE_RELATIONSHIP_CREATED", row.public_id, reason_code, request_id)
         return row
 
     def _recipient(self, db, principal, patient_public_id, practitioner_public_id, location_public_id, now, *, lock: bool = False):
@@ -233,8 +234,10 @@ class CareRelationshipService:
         # not found: the Health Manager has no patient read and must not learn the patient's status.
         patient = db.scalar(select(Patient).where(Patient.public_id == patient_public_id, Patient.organization_id == principal.organization_id, Patient.status == "ACTIVE").execution_options(**fresh))
         found = db.execute(select(Practitioner, StaffMember).join(StaffMember, StaffMember.id == Practitioner.staff_member_id).where(Practitioner.public_id == practitioner_public_id, StaffMember.organization_id == principal.organization_id).execution_options(**fresh)).one_or_none()
-        if patient is None or found is None:
-            raise ResourceNotFoundError()
+        if patient is None:
+            raise absent(db, Patient, patient_public_id, principal.organization_id)
+        if found is None:
+            raise OutOfScope(target=("Practitioner", practitioner_public_id))
         practitioner, staff = found
         assignment = select(UserRole).join(Role, Role.id == UserRole.role_id).join(StaffMember, StaffMember.user_id == UserRole.user_id).where(
             StaffMember.id == practitioner.staff_member_id, UserRole.organization_id == principal.organization_id,
@@ -245,8 +248,10 @@ class CareRelationshipService:
         target_assignment = db.scalar(assignment.with_for_update(read=True, of=UserRole) if lock else assignment)
         site_id = principal.location_id
         if location_public_id is not None:
-            site = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == principal.organization_id, Location.status == 'ACTIVE').execution_options(**fresh))
+            site = db.scalar(select(Location).where(Location.public_id == location_public_id, Location.organization_id == principal.organization_id).execution_options(**fresh))
             if site is None or (principal.location_id is not None and site.id != principal.location_id):
+                raise OutOfScope(target=("Location", location_public_id))
+            if site.status != "ACTIVE":
                 raise ResourceNotFoundError()
             site_id = site.id
         elif site_id is None and target_assignment is not None:
@@ -259,12 +264,14 @@ class CareRelationshipService:
         if site is None:
             raise ResourceNotFoundError()
         if target_assignment is not None and target_assignment.location_id is not None and target_assignment.location_id != site_id:
-            raise ResourceNotFoundError()
+            if principal.location_id is not None:
+                raise OutOfScope(target=("Practitioner", practitioner_public_id))
+            raise ResourceNotFoundError()                      # two own resources that do not go together
         # DEC-C07-03: the recipient is an ACTIVE practitioner whose StaffMember is ACTIVE and who holds a current DOCTOR
         # assignment coherent with the site (checked above). No non-clinical recipient can receive the grant.
         if practitioner.status != "ACTIVE" or staff.status != "ACTIVE" or target_assignment is None:
             if not linked_to_site(db, principal, practitioner.id, Moment.at(now, self.organization_timezone)):
-                raise ResourceNotFoundError()                  # R01-BL-04: for a site manager, the same answer as an unknown one
+                raise OutOfScope(target=("Practitioner", practitioner_public_id))   # R01-BL-04: for a site manager, as unknown
             raise InvalidStateError()
         return patient, practitioner, site_id, target_assignment
 
@@ -287,12 +294,13 @@ class CareRelationshipService:
         public_id: UUID,
         expected_version: int,
         reason_code: str,
+        request_id: str | None = None,
     ) -> CareRelationship:
         if principal.active_role_code != "HEALTH_MANAGER" or principal.organization_id is None:
             raise ForbiddenError()
         if reason_code not in LONGITUDINAL_REVOKE_REASONS:
             raise ReasonNotAllowedError()                      # backstop: the API already answers 422 VALIDATION_ERROR
-        with db.begin():
+        with self._refusals(db, principal, "CareRelationship", public_id, request_id), db.begin():
             row = db.scalar(
                 select(CareRelationship)
                 .where(
@@ -305,7 +313,7 @@ class CareRelationshipService:
                 .with_for_update()
             )
             if row is None:
-                raise ResourceNotFoundError()
+                raise OutOfScope()
             if row.version != expected_version:
                 raise PreconditionFailedError()
             if row.status != "ACTIVE":
@@ -317,8 +325,12 @@ class CareRelationshipService:
             row.reason_code = reason_code
             row.version += 1
             row.updated_at = now
-            self._audit(db, principal, "CARE_RELATIONSHIP_REVOKED", row.public_id, reason_code)
+            self._audit(db, principal, "CARE_RELATIONSHIP_REVOKED", row.public_id, reason_code, request_id)
         return row
 
-    def _audit(self, db, principal, code, public_id, reason):
-        self.audit.append(db, event_code=code, outcome="SUCCESS", actor_user_id=principal.user_id, actor_session_id=principal.session_id, active_role_code=principal.active_role_code, target_type="CareRelationship", target_public_id=public_id, metadata={"reason_code": reason} if reason else {})
+    def _refusals(self, db, principal, target_type, target_public_id, request_id):
+        return audited_denials(self.audit, db, principal, permission_code="care_relationship.manage", target_type=target_type,
+                               target_public_id=target_public_id, request_id=request_id)
+
+    def _audit(self, db, principal, code, public_id, reason, request_id=None):
+        self.audit.append(db, event_code=code, outcome="SUCCESS", actor_user_id=principal.user_id, actor_session_id=principal.session_id, active_role_code=principal.active_role_code, target_type="CareRelationship", target_public_id=public_id, request_id=request_id, metadata={"reason_code": reason} if reason else {})

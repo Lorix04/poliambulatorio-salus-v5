@@ -117,7 +117,8 @@ def premium_assignment(test, page, path, user, former, config):
     audit = test.get(page, "/audit-events", params={"event_code": "USER_ROLE_REASSIGNED",
                                                     "target_public_id": assigned["public_id"]})
     assert audit.ok and len(audit.json()["items"]) == 1
-    assert audit.json()["items"][0]["metadata"]["reason_code"] == "QA_PHASE54"
+    # C09 (RV-C09-02-1): a code typed by hand is never shown back, to any reader; only the codes the application knows are.
+    assert audit.json()["items"][0]["metadata"]["reason_code"] == "UNCODED_REASON"
     stale = test.post(page, endpoint + "/roles", {
         "role_code": "RECEPTION", "organization_public_id": config["org"],
         "location_public_id": config["site"], "reason_code": "QA_STALE",

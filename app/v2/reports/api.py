@@ -55,7 +55,7 @@ def create(public_id: UUID, payload: CreateInput, request: Request, response: Re
 @router.get("/reports")
 def listing(request: Request, page: int=Query(1, ge=1), page_size: int=Query(25, ge=1, le=100), encounter_public_id: UUID | None=Query(None), status: Literal["DRAFT", "FINAL", "AMENDED", "ENTERED_IN_ERROR"] | None=None, db: Session=Depends(_db), auth: AuthenticatedSession=Depends(authenticated_session)):
     actor = principal(request, db, auth, "report.read")
-    rows, total = request.app.state.report_service.list(db, actor, page=page, page_size=page_size, encounter_public_id=encounter_public_id, status=status)
+    rows, total = request.app.state.report_service.list(db, actor, page=page, page_size=page_size, encounter_public_id=encounter_public_id, status=status, request_id=request.headers.get("X-Request-ID"))
     return page_response(request, rows, page=page, page_size=page_size, total=total)
 
 @router.get("/reports/{public_id}")

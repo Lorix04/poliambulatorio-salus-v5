@@ -111,7 +111,14 @@ def catalogue(test, chromium):
         assert len(services) == len({row["public_id"] for row in services}) == 9
         assert services[-1]["public_id"] == cfg["service"]
         assert cfg["foreign_service"] not in {row["public_id"] for row in services}
-        assert cfg["alternate"] not in {row["public_id"] for row in test.get(page, "/locations").json()["items"]}
+        # C10.1 B (was: alternate not in /locations). C04 D3 / F70, api-contracts.md:288: the runtime Principal of a
+        # PATIENT carries no site even when the stored role row has one, so the general catalogue lists the ACTIVE sites
+        # of the own organization (alternate included) and none of another organization.
+        locations = {row["public_id"] for row in test.get(page, "/locations").json()["items"]}
+        assert {cfg["site"], cfg["alternate"]} <= locations and cfg["foreign_location"] not in locations, locations
+        # C04.1 F61, api-contracts.md:283: the bookable sites for the service are only those that offer it.
+        offering = test.get(page, "/availability/locations", params={"service_public_id": cfg["service"]})
+        assert [row["public_id"] for row in offering.json()["items"]] == [cfg["site"]], offering.json()
         actual_slots = test.get(page, "/availability", params={
             "service_public_id": cfg["service"], "location_public_id": cfg["site"],
             "date_from": cfg["available"], "date_to": cfg["available"],
@@ -264,9 +271,18 @@ def booking(test):
     day.fill(cfg["empty"])
     assert slot_lookup(test, page, cfg["site"], cfg["empty"]) == []
     expect(page.get_by_role("heading", name="Nessuna disponibilità")).to_be_visible()
-    location.select_option(cfg["alternate"])
+    # C10.1 B (was: select the alternate site and expect no slots). C04.1 F61: once the service is chosen the select
+    # offers only the sites that offer it; the alternate site (same organization, no calendar) is not an option.
+    expect(location.locator("option")).to_have_count(2)
+    assert location.locator("option").evaluate_all("rows => rows.map(row => row.value)") == ["", cfg["site"]]
+    expect(page.locator("#booking-location-hint")).to_have_text("Questa prestazione è disponibile in una sola sede.")
     day.fill(cfg["available"])
-    assert slot_lookup(test, page, cfg["alternate"], cfg["available"]) == []
+    # The server keeps the distinction the select no longer exposes: a site of the own organization that does not
+    # offer the service computes no slots (200, empty); a site of another organization is out of scope (404).
+    query = {"service_public_id": cfg["service"], "date_from": cfg["available"], "date_to": cfg["available"]}
+    unavailable = test.get(page, "/availability", params={**query, "location_public_id": cfg["alternate"]})
+    assert unavailable.status == 200 and unavailable.json()["items"] == [], unavailable.status
+    assert test.get(page, "/availability", params={**query, "location_public_id": cfg["foreign_location"]}).status == 404
     location.select_option(cfg["site"])
     available = slot_lookup(test, page, cfg["site"], cfg["available"])
     assert available

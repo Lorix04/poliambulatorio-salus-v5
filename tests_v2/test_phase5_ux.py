@@ -9,15 +9,17 @@ import subprocess
 import pytest
 
 from tests_v2 import test_macro_sprint_journeys as journeys
-from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset
+from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset, move_booked_visit_to_today
 
 
 @pytest.mark.parametrize("area", ["fonts", "shell", "patient", "reception"])
-def test_premium_ux(area, runtime_settings, macro_dataset):
+def test_premium_ux(area, runtime_settings, macro_dataset, identity_database):
     python = os.environ.get("SALUS_PLAYWRIGHT_PYTHON")
     if not python:
         pytest.skip("Requires the Playwright QA runtime")
     now, fixture = macro_dataset
+    if area == "reception":  # C10.1 B: the scenario checks the visit in (ADR-043 D1, C03: local visit day only)
+        move_booked_visit_to_today(identity_database, fixture, now)
     with local_application(runtime_settings, now) as origin:
         result = subprocess.run(
             [python, str(Path(__file__).with_name("browser_phase5_ux.py")), area],

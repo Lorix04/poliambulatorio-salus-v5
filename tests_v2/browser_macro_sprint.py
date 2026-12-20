@@ -112,6 +112,15 @@ def button(page, name):
     return page.get_by_role("button", name=name, exact=True)
 
 
+def acknowledge_identity(dialog):
+    """C03-F16 (C10.1 B): the check-in command stays disabled until the operator acknowledges the identity check."""
+    confirm = button(dialog, "Registra check-in")
+    expect(confirm).to_be_disabled()
+    dialog.get_by_label("Ho verificato l’identità del paziente con un documento").check()
+    expect(confirm).to_be_enabled()
+    return confirm
+
+
 def fill(page, values):
     for key, value in values.items():
         page.locator(key).fill(value)

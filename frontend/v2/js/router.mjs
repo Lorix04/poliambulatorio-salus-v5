@@ -81,6 +81,14 @@ export function landingPath(session) {
   return "/app/staff";
 }
 
+// C10.1 D: /app/staff is not a workspace. A role with its own authorized landing is sent there (the active role is only
+// read, never changed); null means no landing is known and the accessible fallback page is shown instead of a loop.
+export function staffPlaceholderTarget(session) {
+  if (!session) return null;
+  const target = landingPath(session);
+  return target !== "/app/staff" ? target : null;
+}
+
 export function createRouter({ onRoute, windowRef = window }) {
   let controller = null;
   // What the current route would lose: the guard of its unsaved text, and the clinical writes whose outcome is not known yet

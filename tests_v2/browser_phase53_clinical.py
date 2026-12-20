@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_macro_sprint import Rehearsal, button, data, fill_observation, prepare_encounter
+from browser_macro_sprint import Rehearsal, acknowledge_identity, button, data, fill_observation, prepare_encounter
 from browser_mobile_ux_sprint1 import MEASURE
 from browser_patient_booking_search import apply_zoom, zoom_context
 from browser_patient_home_refinement import platform_fonts
@@ -147,7 +147,11 @@ def doctor_flow(run, chromium):
     expect(complete).to_be_visible()
     fresh = run.get(doctor, endpoint)
     assert run.post(doctor, endpoint + "/complete", etag=fresh.headers["etag"]).status == 200
-    run.action(stale, "/complete", complete.click, 412)
+    # C10.1 B (was: complete.click answered directly). C05 e07b917: "Completa accesso" opens the confirmation dialog
+    # "Completare l’accesso?"; the stale tab confirms there and the server answers 412.
+    complete.click()
+    run.action(stale, "/complete", lambda: button(stale.get_by_role("dialog", name="Completare l’accesso?"),
+                                                  "Completa accesso").click(), 412)
     expect(stale.get_by_text("L’accesso è stato aggiornato in un’altra sessione.", exact=True)).to_be_visible()
     expect(complete).to_be_disabled()
     stale.reload()
@@ -163,8 +167,8 @@ def nurse_flow(run, chromium):
     doctor = run.open("DOCTOR", fixed_time=reference)
     run.go(reception, "/app/reception/appointments/" + cfg["booked"])
     button(reception, "Registra check-in").click()
-    checked = run.action(reception, "/check-in",
-                         lambda: button(reception.get_by_role("dialog"), "Registra check-in").click(), 200)
+    confirm = acknowledge_identity(reception.get_by_role("dialog"))
+    checked = run.action(reception, "/check-in", confirm.click, 200)
     eid = checked["encounter"]["public_id"]
     endpoint = "/encounters/" + eid
     doctor_path = "/app/doctor" + endpoint
@@ -348,8 +352,24 @@ def nurse_flow(run, chromium):
     assert ended.value.status == 200 and ended.value.request.headers["if-match"]
     fill_observation(nurse, "128")
     save.tap()
+    # C10.1 B (was: the confirmation posted at once and the UI said "Registrazione rifiutata"). C06 cf0673f, ADR-049 Rev2:
+    # the reading 127 above was saved with a lost answer; once the participation has ended, the outcome of that earlier
+    # operation can no longer be checked with the nurse's current permissions ("not-reconcilable"), so the new reading is
+    # held until the nurse states that the history was checked; nothing is sent before that choice. Then the server
+    # refuses the write (404, participation ended) and the UI gives the C06 text for a 404.
+    held = []
+    watch = lambda request: held.append(request.url) if request.method == "POST" and request.url.endswith(obs_endpoint) else None
+    nurse.on("request", watch)
+    with nurse.expect_response(lambda r: "/api/v2/operations" in r.url and r.request.method == "GET") as checked:
+        button(review, "Conferma registrazione").tap()
+    assert checked.value.status == 200
+    expect(nurse.locator(".nurse-message")).to_contain_text(
+        "L’esito di un invio precedente non è più verificabile con le tue autorizzazioni attuali")
+    nurse.remove_listener("request", watch)
+    assert held == [], held
+    button(nurse, "Ho controllato lo storico").tap()
     run.action(nurse, obs_endpoint, lambda: button(review, "Conferma registrazione").tap(), 404)
-    expect(nurse.locator(".nurse-message")).to_contain_text("Registrazione rifiutata")
+    expect(nurse.locator(".nurse-message")).to_contain_text("L’accesso non è più disponibile per la tua assegnazione.")
     assert run.get(nurse, endpoint).status == 404
     nurse.reload()
     expect(save).to_have_count(0)

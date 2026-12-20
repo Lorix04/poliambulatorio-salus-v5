@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.v2.identity.delivery import LocalFileIdentityDelivery
 from app.v2.identity.models import User, UserRole
 from app.v2.organization.models import Location, StaffMember
-from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset
+from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset, move_booked_visit_to_today
 
 
 def run(runtime_settings, dataset, mode):
@@ -28,7 +28,7 @@ def run(runtime_settings, dataset, mode):
         with local_application(runtime_settings, now, identity_delivery=delivery) as origin:
             result = subprocess.run(
                 [python, str(Path(__file__).with_name("browser_macro_sprint3.py")), mode],
-                input=json.dumps({**config, "origin": origin, "mailbox": str(delivery.root)}),
+                input=json.dumps({**config, "origin": origin, "mailbox": str(delivery.root), "server_now": now.isoformat()}),
                 env=env, capture_output=True, encoding="utf-8", timeout=110,
             )
         if mode == "identity":
@@ -51,6 +51,8 @@ def test_doctor_assigns_nurse_in_browser(runtime_settings, macro_dataset, identi
         db.add(StaffMember(organization_id=other_site.organization_id, user_id=user.id,
                            employee_code="MS3-DENIED", first_name="Nurse", last_name="Altra sede",
                            email=user.email, status="ACTIVE", created_at=now, updated_at=now))
+    # C10.1 B: ADR-043 D1 (C03), check-in only on the local day of the visit; the generator books it a week ahead.
+    move_booked_visit_to_today(identity_database, config, now)
     accounts = {**config["accounts"], "OTHER_DOCTOR": f"doctor.{2026111602:08x}@demo.example.com"}
     run(runtime_settings, (now, {**config, "accounts": accounts}), "doctor")
 

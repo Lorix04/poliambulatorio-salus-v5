@@ -129,7 +129,14 @@ def verify_confirmation(run, doctor, encounter, reference):
     expect(context).to_contain_text("Allergia documentata")
     assert context.evaluate(IS_VISIBLE) and finalize.evaluate(IS_VISIBLE)
     capture(doctor, "doctor-prima-della-finalizzazione-320")
-    run.action(doctor, "/finalize", finalize.click, 200)
+    # C10.1 B (was: finalize.click answered directly). R01 ac9cc39: "Finalizza referto" opens "Finalizzare il referto?",
+    # which repeats patient and report; the doctor confirms there.
+    finalize.click()
+    confirm = doctor.get_by_role("dialog", name="Finalizzare il referto?")
+    # C10.1 review F6: the dialog repeats the patient (doctor-pages.mjs contextRows "Paziente"), not just the row label.
+    expect(confirm).to_contain_text(patient["display_name"])
+    expect(confirm).to_contain_text("Referto")
+    run.action(doctor, "/finalize", lambda: button(confirm, "Finalizza").click(), 200)
     assert data(run.get(doctor, "/reports/" + report["public_id"]))["status"] == "FINAL"
 
     nurse = run.open("NURSE", 390, fixed_time=reference)
@@ -144,6 +151,9 @@ def verify_confirmation(run, doctor, encounter, reference):
     expect(confirm).to_be_in_viewport()
     capture(nurse, "nurse-prima-della-conferma-390")
     created = run.action(nurse, "/observations", confirm.click, 201)
+    # C10.1 B (was: reload right after the first 201). C06 ADR-049 Rev2: one operation per parameter, sent one after the
+    # other, so the reload waits for the batch outcome; reloading earlier interrupted the diastolic reading.
+    expect(nurse.locator(".nurse-message")).to_contain_text("2 rilevazioni salvate correttamente.")
     nurse.reload()
     expect(nurse.get_by_role("heading", name="Ultime rilevazioni visibili")).to_be_visible()
     records = data(run.get(doctor, f"/patients/{patient['public_id']}/dossier"))["observations"]

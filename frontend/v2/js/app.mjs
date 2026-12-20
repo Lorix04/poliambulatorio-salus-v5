@@ -4,7 +4,7 @@ import { accountActionPage, loginPage } from "./auth-pages.mjs";
 import { createIdentityController } from "./identity-controller.mjs";
 import { createPatientPortalController } from "./patient-portal.mjs";
 import { createReceptionController } from "./reception.mjs";
-import { createRouter, followLateHeading, isPendingMfa, keepPageHeading, landingPath } from "./router.mjs";
+import { createRouter, followLateHeading, isPendingMfa, keepPageHeading, landingPath, staffPlaceholderTarget } from "./router.mjs";
 import { routeTitle } from "./route-titles.mjs";
 import { sessionNotice } from "./auth-errors.mjs";
 import { accountSecurityPage, mfaChallengePage, mfaSetupPage, verifiedLoginPage } from "./mfa-pages.mjs";
@@ -81,7 +81,7 @@ async function endSession() {
   await router.navigate(target, { replace: true });
   if (failed) root.prepend(alertBox("La chiusura della sessione sul server non è confermata. Riprova a uscire prima di lasciare il dispositivo.", "danger"), h("button", { type: "button", className: "button", text: "Riprova uscita", onClick: async () => { await identity.restore(); await endSession(); } }));
 }
-function unsupportedStaff(session) { return h("main", { className: "page-main", id: "main-content", tabindex: "-1" }, emptyState("Area non inclusa in questa fase", `Il ruolo assegnato ${session.active_role.role_display_name || session.active_role.role_code} resta invariato. Il relativo workspace sarà ridisegnato nella fase prevista.`, h("button", { className: "button", type: "button", text: "Esci", onClick: logout }))); }
+function unsupportedStaff(session) { return h("main", { className: "page-main", id: "main-content", tabindex: "-1" }, h("h1", { text: "Area del personale" }), emptyState("Area non inclusa in questa fase", `Il ruolo assegnato ${session.active_role.role_display_name || session.active_role.role_code} resta invariato. Il relativo workspace sarà ridisegnato nella fase prevista.`, h("button", { className: "button", type: "button", text: "Esci", onClick: logout }))); }
 function renderContent(route, session, routeApi, signal, { setLeaveGuard, holdLeave }) {
   // Controllers and sensitive selections belong to one route, never to the app lifetime.
   const shared = { api: routeApi, store, session, identity, signal, setLeaveGuard, holdLeave, confirmLeave: router.confirmLeave,
@@ -168,6 +168,7 @@ async function handleRoute(route, { signal, focus, setLeaveGuard, holdLeave }) {
     if (!session) { const login = route.role === "PATIENT" ? "/patient/login" : route.role === "SYSADMIN" ? "/administration/login" : "/staff/login"; await router.navigate(login, { replace: true }); return; }
     const patientArea = route.role === "PATIENT" || (route.role === "ANY" && session.active_role?.role_code === "PATIENT");
     if (!roleCanOpen(route, session)) { await router.navigate(landingPath(session), { replace: true }); return; }
+    if (route.name === "staff-placeholder") { const target = staffPlaceholderTarget(session); if (target) { await router.navigate(target, { replace: true }); return; } }
     let shell;
     { const content = renderContent(route, session, routeApi, signal, { setLeaveGuard, holdLeave }); const remaining = new Date(session.idle_expires_at).valueOf() - Date.now(); if (remaining > 0 && remaining <= 300000) content.prepend(alertBox("La sessione sta per scadere. Salva il lavoro e accedi di nuovo quando richiesto.", "warning")); shell = patientArea ? patientShell({ session, store, api: routeApi, signal, path: location.pathname, logout, content }) : route.role === "STAFF_ANY" ? content : staffShell({ session, store, api: routeApi, signal, path: location.pathname, logout, content }); }
     // C04.1 F48: static, data-free tab title per route; the visible h1 and the announcement stay separate

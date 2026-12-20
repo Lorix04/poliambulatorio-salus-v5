@@ -13,7 +13,7 @@ from app.v2.identity.models import UserRole
 from app.v2.organization.models import ClinicalCode, Location, Patient
 from tests_v2.identity_support import create_user
 from tests_v2 import test_macro_sprint_journeys as journeys
-from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset
+from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset, move_booked_visit_to_today
 from tests_v2.test_mobile_ux_sprint1 import mobile_dataset
 
 
@@ -40,6 +40,8 @@ def test_phase53_clinical(runtime_settings, clinical_dataset, identity_database,
     if not python:
         pytest.skip("Requires the guarded Playwright lane")
     now, config = clinical_dataset
+    # C10.1 B: ADR-043 D1 (C03), check-in only on the local day of the visit; the generator books it a week ahead.
+    move_booked_visit_to_today(identity_database, config, now)
     if role.startswith("nurse"):
         email = "nurse-alt-sede.phase53@demo.example.com"
         other = create_user(identity_database, email=email, password=config["password"], roles=("NURSE",))

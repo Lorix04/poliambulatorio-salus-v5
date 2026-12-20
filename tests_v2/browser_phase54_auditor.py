@@ -99,6 +99,9 @@ def verify(browser, chromium, config):
         expect(modal).to_contain_text(config["marker"])
         expect(modal).not_to_contain_text("QA_NON_MATCHING")
         page.keyboard.press("Escape")
+        # C10.1 C10-Z04: wait for the observable close signal (the dialog is removed from the page) before the next key;
+        # mountDialog then returns the focus to the trigger only if no other control has taken it (components.mjs).
+        expect(modal).to_have_count(0)
         expect(detail).to_be_focused()
         export = button(results, "Esporta JSON")
         export.press("Enter")

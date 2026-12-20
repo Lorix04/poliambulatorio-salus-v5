@@ -24,7 +24,7 @@
 .gov-info strong{display:block;margin-bottom:.35rem;color:#102a56;font-size:.97rem}
 .gov-info p{margin:0;font-size:.88rem;color:#516b8c;overflow-wrap:anywhere}
 .gov-field{display:grid;min-width:0;gap:.38rem;color:#173054;font-weight:550;font-size:.84rem}
-.gov-field input,.gov-field select,.gov-create-form input,.gov-create-form textarea{width:100%;min-width:0;max-width:100%;min-height:2.6rem;border:1px solid #ccdae4;border-radius:.35rem;padding:.5rem .7rem;background:#fff;color:#15335e;font:inherit;font-weight:450}
+.gov-field input,.gov-field select,.gov-create-form input,.gov-create-form textarea{width:100%;min-width:0;max-width:100%;min-height:2.6rem;border:1px solid var(--salus-control-border);border-radius:.35rem;padding:.5rem .7rem;background:#fff;color:#15335e;font:inherit;font-weight:450}
 .gov-field input:focus-visible,.gov-field select:focus-visible{outline:2px solid #068777;outline-offset:1px}
 .gov-filter-panel{display:grid;gap:1rem}
 .gov-filter-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1rem;align-items:end}

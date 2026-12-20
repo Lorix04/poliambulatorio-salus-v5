@@ -29,7 +29,7 @@ def open_inventory(browser, config, timezone, width, height):
     page.set_default_timeout(5500)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    sign_in(page, config["origin"], config["manager"], config["password"])
+    sign_in(page, config["origin"], config["manager"], config["password"], config["server_now"])
     page.goto(config["origin"] + "/app/manager/availability")
     expect(page.get_by_role("heading", name="Disponibilità professionisti")).to_be_visible()
     listing = page.get_by_role("region", name="Regole configurate")

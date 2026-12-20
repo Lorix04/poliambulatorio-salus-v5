@@ -66,9 +66,14 @@ def account(test):
             page.keyboard.press("Enter")
             account = page.locator(".account-menu")
             action = button(account, "Esci")
-            if role == "PATIENT":
-                expect(account.get_by_role("link", name="Il mio profilo", exact=True)).to_be_focused()
-                page.keyboard.press("Tab")
+            # C10.1 B (was: Esci focused, after one Tab for PATIENT). C02 (6236d70) added "Sicurezza account" before
+            # "Esci": Enter from the keyboard focuses the first action (shells.mjs:135) and Tab walks the actions in order.
+            order = (["Il mio profilo"] if role == "PATIENT" else []) + ["Sicurezza account"]
+            for index, name in enumerate(order):
+                if index:
+                    page.keyboard.press("Tab")
+                expect(account.get_by_role("link", name=name, exact=True)).to_be_focused()
+            page.keyboard.press("Tab")
             expect(action).to_be_focused()
             expect(trigger).to_have_attribute("aria-expanded", "true")
             if role == "NURSE":
@@ -196,8 +201,13 @@ def auditor(test):
     export = button(page, "Esporta JSON")
     for width, height in VIEWPORTS:
         viewport(page, width, height)
-        test.go(page, "/app/auditor/audit")
-        expect(page.get_by_text(re.compile(r"\d+ eventi trovati"))).to_be_visible()
+        # C10.1 B (was: "\d+ eventi trovati" only). governance-pages.mjs:320 says "1 evento trovato" for one event:
+        # the status must use the right number (the API total of the same request) and the matching singular/plural.
+        with page.expect_response(lambda r: "/api/v2/audit-events?" in r.url and r.request.method == "GET") as listed:
+            test.go(page, "/app/auditor/audit")
+        total = listed.value.json()["total"]
+        status = page.get_by_role("status").filter(has_text=re.compile(r"^\d+ event[oi] trovat[oi]$"))
+        expect(status).to_have_text("1 evento trovato" if total == 1 else f"{total} eventi trovati")
         shot(page, f"register-{width}")
         filter_summary = page.locator(".gov-audit-filters summary")
         check(filter_summary.count() == 1, f"{width}: missing filter disclosure")
@@ -278,7 +288,12 @@ def assignment(test):
     updated = data(test.get(page, "/admin/users/" + user))["assignment"]
     assert (updated["role_code"], updated["location_public_id"]) == ("RECEPTION", cfg["alternate"])
     page.reload()
-    expect(page.get_by_text("Sede B sintetica", exact=True).first).to_be_visible()
+    # C10.1 B (was: exact text "Sede B sintetica"). Since 34352a1 the site cell reads "<name> · <code>"
+    # (labelWithCode): check name, code, role and status on the same row of the assignment table.
+    row = page.get_by_role("row").filter(has=page.get_by_role("cell", name="Sede B sintetica · MACRO-B", exact=True))
+    expect(row).to_have_count(1)
+    expect(row.get_by_role("cell", name="Reception", exact=True)).to_be_visible()
+    expect(row.get_by_role("cell", name="Attivo", exact=True)).to_be_visible()
 
 
 if __name__ == "__main__":

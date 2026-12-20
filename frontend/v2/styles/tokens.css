@@ -15,7 +15,7 @@
   --salus-canvas: #f5f7f7;
   --salus-surface: #fff;
   --salus-border: #dde5e3;
-  --salus-control-border: #9fb7b1;
+  --salus-control-border: #768f8a; /* C10.1 A11Y: >= 3:1 on white and the light canvases (was #9fb7b1, 2.12:1) */
   --salus-heading: #10231f;
   --salus-text: #162521;
   --salus-text-secondary: #5f6f6a;
@@ -166,7 +166,7 @@
   --salus-admin-symbol-text: #00796c;
   --salus-admin-card-border: #d4e3ed;
   --salus-admin-label: #112454;
-  --salus-admin-control-border: #cbd9e8;
+  --salus-admin-control-border: var(--salus-control-border); /* C10.1 A11Y: shared >= 3:1 field border (was #cbd9e8, 1.44:1) */
   --salus-admin-control-text: #152653;
   --salus-admin-search-icon: #224777;
   --salus-admin-reset-link: #00796d;

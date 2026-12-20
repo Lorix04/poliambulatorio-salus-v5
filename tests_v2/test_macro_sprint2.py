@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.v2.appointments.models import Appointment, AppointmentHistory
 from app.v2.reports.models import Report
-from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset
+from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset, move_booked_visit_to_today
 
 
 def run(runtime_settings, dataset, mode):
@@ -81,13 +81,21 @@ def test_reception_no_show(runtime_settings, macro_dataset, identity_database):
     run(runtime_settings, macro_dataset, "no-show")
     state, history = appointment_state(identity_database, config["booked"])
     assert state == "NO_SHOW" and history[-1] == ("NO_SHOW", "QA_ASSENTE")
+    # C10.1 B: the stale second command (412) wrote nothing: exactly one NO_SHOW transition.
+    assert [entry for entry in history if entry[0] == "NO_SHOW"] == [("NO_SHOW", "QA_ASSENTE")], history
 
 
-@pytest.mark.parametrize("inside", [False, True], ids=("exact-24h", "inside-24h"))
-def test_patient_self_service(runtime_settings, macro_dataset, identity_database, inside):
+# C10.1 B: the two original cases keep their deliberately skewed browser clock (+2 min at exactly 24 h, -2 min at 24 h -1 s).
+# The aligned cases put the browser clock on the server's FrozenClock instant and test the contractual threshold
+# (appointments/service.py _patient_change_window: allowed while now <= starts_at - 24 h) at 0 and +-1 s, in UI and API.
+@pytest.mark.parametrize(("inside", "offset", "skew"), [
+    (False, 0, None), (True, -1, None), (False, 0, 0), (True, -1, 0), (False, 1, 0),
+], ids=("exact-24h", "inside-24h", "exact-24h-aligned", "inside-24h-aligned", "beyond-24h-aligned"))
+def test_patient_self_service(runtime_settings, macro_dataset, identity_database, inside, offset, skew):
     now, config = macro_dataset
-    appointment_time(identity_database, config, now + timedelta(hours=24, seconds=-1 if inside else 0))
-    run(runtime_settings, (now, {**config, "inside": inside}), "patient")
+    appointment_time(identity_database, config, now + timedelta(hours=24, seconds=offset))
+    extra = {} if skew is None else {"browser_skew_minutes": skew, "case": f"offset{offset:+d}s-aligned"}
+    run(runtime_settings, (now, {**config, "inside": inside, **extra}), "patient")
     state, history = appointment_state(identity_database, config["booked"])
     if inside:
         assert state == "BOOKED" and len(history) == 1
@@ -97,5 +105,7 @@ def test_patient_self_service(runtime_settings, macro_dataset, identity_database
         ]
 
 
-def test_clinical_assignment_scope(runtime_settings, macro_dataset):
+def test_clinical_assignment_scope(runtime_settings, macro_dataset, identity_database):
+    # C10.1 B: ADR-043 D1 (C03), check-in only on the local day of the visit; the generator books it a week ahead.
+    move_booked_visit_to_today(identity_database, macro_dataset[1], macro_dataset[0])
     run(runtime_settings, macro_dataset, "clinical")

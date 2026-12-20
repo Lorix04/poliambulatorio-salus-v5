@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.v2.appointments.models import Appointment
 from app.v2.identity.models import User, UserRole
-from app.v2.organization.models import HealthcareService
+from app.v2.organization.models import HealthcareService, Location
 from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset
 
 
@@ -29,6 +29,10 @@ def test_patient_booking_search(runtime_settings, macro_dataset, identity_databa
         foreign = db.scalar(select(HealthcareService).where(HealthcareService.organization_id != service.organization_id))
         foreign.name = "Prestazione altra organizzazione QA"
         config["foreign_service"] = str(foreign.public_id)
+        # C10.1 B: an ACTIVE site of the other synthetic organization, the out-of-scope control for the catalogue.
+        foreign_location = db.scalar(select(Location).where(Location.organization_id != service.organization_id,
+                                                            Location.status == "ACTIVE"))
+        config["foreign_location"] = str(foreign_location.public_id)
         if scenario == "booking":
             # A synthetic organization-scoped Patient can exercise both sites.
             assignment = db.scalar(select(UserRole).join(User).where(User.email == config["accounts"]["PATIENT"]))

@@ -178,8 +178,26 @@ def reception_booking(test):
     with trace(page, "reception-date-picker" if change_only else "reception-booking"):
         test.go(page, "/app/reception/book")
         capture(page, "assisted-form")
-        for prefix, value in (("patient", cfg["linked_patient"]), ("service", cfg["service"]),
-                              ("location", cfg["site"]), ("practitioner", cfg["doctor"])):
+        # C10.1 B (was: #booking-patient as a <select>). C03-F17 replaced it with a server search of ACTIVE patients:
+        # search by the e-mail (unique per patient), require exactly one result, choose it and check the identity shown.
+        # Not the fiscal code: the demo generator writes lowercase hex into normalized_fiscal_code while the server
+        # search upper-cases the needle, so a generated patient is never found by it (finding DATA-C101-01, demo seed).
+        patient = data(test.get(page, "/patients/" + cfg["linked_patient"]))
+        search = page.locator("#booking-patient")
+        expect(search).to_have_attribute("type", "search")
+        with page.expect_response(lambda r: "/api/v2/patients?" in r.url and r.request.method == "GET") as found:
+            search.fill(patient["email"])
+            search.press("Enter")
+        listed = found.value.json()
+        assert found.value.status == 200 and listed["total"] == 1, listed.get("total")
+        assert [row["public_id"] for row in listed["items"]] == [cfg["linked_patient"]]
+        options = page.get_by_role("list", name="1 paziente trovato").get_by_role("button")
+        expect(options).to_have_count(1)
+        options.first.click()
+        chosen = page.locator(".reception-booking-selected-patient")
+        expect(chosen).to_contain_text(f"{patient['first_name']} {patient['last_name']}")
+        expect(chosen).to_contain_text("Selezionato")
+        for prefix, value in (("service", cfg["service"]), ("location", cfg["site"]), ("practitioner", cfg["doctor"])):
             page.locator(f"#booking-{prefix}").select_option(value)
         if change_only:
             page.locator("#booking-date").fill(cfg["available"])
@@ -208,7 +226,12 @@ def reception_booking(test):
         page.locator(".reception-slot-select").first.click()
         button(page, "Continua").click()
         capture(page, "assisted-review")
-        booked = test.action(page, "/api/v2/appointments", lambda: button(page, "Conferma prenotazione").click(), 201)
+        with page.expect_response(lambda r: r.url.endswith("/api/v2/appointments") and r.request.method == "POST") as sent:
+            button(page, "Conferma prenotazione").click()
+        # C10.1 B: the command carries the patient chosen above (and only that one).
+        assert sent.value.request.post_data_json["patient_public_id"] == cfg["linked_patient"]
+        booked = data(sent.value, 201)
+        assert booked["patient_public_id"] == cfg["linked_patient"]
         page.get_by_role("link", name="Apri appuntamento").click()
         expect(page).to_have_url(test.origin + "/app/reception/appointments/" + booked["public_id"])
         row = data(test.get(page, "/appointments/" + booked["public_id"]))
@@ -246,7 +269,11 @@ def reception_no_show(test):
         current.get_by_label("Motivo").fill("QA_ASSENTE")
         test.action(fresh, "/no-show", lambda: button(current, "Segna assente").click(), 200)
         test.action(page, "/no-show", lambda: button(dialog, "Segna assente").click(), 412)
-        expect(dialog.get_by_role("alert")).to_contain_text("I dati sono cambiati")
+        # C10.1 B (was: contains "I dati sono cambiati"). C03 reception-logic.mjs:176 wording for a 412: conflict,
+        # warning and next action in one message; the stale command changed nothing (state and history checked below
+        # and in the pytest wrapper).
+        expect(dialog.get_by_role("alert")).to_have_text(
+            "I dati della visita sono cambiati nel frattempo. Chiudi e ricarica il dettaglio.")
         dialog.get_by_role("button", name="Indietro").click()
         page.reload()
         expect(button(page, "Segna assente")).to_have_count(0)
@@ -259,14 +286,31 @@ def patient_service(test):
     now = datetime.fromisoformat(cfg["now"])
     page = test.open("PATIENT", 390)
     path = "/app/patient/appointments/" + cfg["booked"]
-    with trace(page, "patient-" + ("inside" if cfg["inside"] else "boundary")):
-        # Deliberately place the browser clock on the opposite side of the cutoff.
-        page.clock.set_fixed_time(now + timedelta(minutes=-2 if cfg["inside"] else 2))
+    label = ("inside" if cfg["inside"] else "boundary") + ("-" + cfg["case"] if cfg.get("case") else "")  # C10.1: one trace per case
+    with trace(page, "patient-" + label):
+        # Deliberately place the browser clock on the opposite side of the cutoff (original cases); the C10.1 aligned
+        # cases pass browser_skew_minutes=0, i.e. the browser clock equals the server FrozenClock instant.
+        skew = cfg.get("browser_skew_minutes", -2 if cfg["inside"] else 2)
+        page.clock.set_fixed_time(now + timedelta(minutes=skew))
         test.go(page, path)
+        if cfg["inside"] and skew == 0:
+            # Inside the window with aligned clocks: UI and server agree. The UI shows the reason and no command; the
+            # server refuses the command anyway (API check, not a UI proof).
+            expect(page.get_by_role("note")).to_contain_text("Mancano meno di 24 ore alla visita")
+            expect(button(page, "Sposta appuntamento")).to_have_count(0)
+            expect(button(page, "Annulla appuntamento")).to_have_count(0)
+            capture(page, "patient-" + label)
+            current = test.get(page, "/appointments/" + cfg["booked"])
+            refused = test.post(page, f"/appointments/{cfg['booked']}/cancel", {"reason_code": "PATIENT_REQUEST"},
+                                etag=current.headers.get("etag"))
+            assert refused.status == 409 and refused.json()["code"] == "BOOKING_WINDOW_CLOSED", refused.status
+            return
         expect(button(page, "Sposta appuntamento")).to_be_visible()
-        capture(page, "patient-inside" if cfg["inside"] else "patient-boundary")
+        capture(page, "patient-" + label)
         if not cfg["inside"]:
-            stale = test.open("PATIENT")
+            # C10.1 B: the second tab uses the same browser clock as the first one (was: real clock, which in the
+            # aligned cases is later than the server FrozenClock instant and hides the commands as in the skew case).
+            stale = test.open("PATIENT", fixed_time=now + timedelta(minutes=skew))
             test.go(stale, path)
             button(stale, "Annulla appuntamento").click()
             button(page, "Sposta appuntamento").click(timeout=3000)
@@ -300,7 +344,11 @@ def patient_service(test):
             expect(dialog.get_by_role("alert")).to_contain_text("24 ore")
         else:
             page.reload()
-            expect(button(page, "Annulla appuntamento")).to_be_disabled()
+            # C10.1 B (was: to_be_disabled). For a cancelled visit the detail offers no command at all (appointmentActions,
+            # C04 D5); the state itself is checked through the API here and in the database by the pytest wrapper.
+            expect(button(page, "Annulla appuntamento")).to_have_count(0)
+            expect(button(page, "Sposta appuntamento")).to_have_count(0)
+            assert data(test.get(page, "/appointments/" + cfg["booked"]))["status"] == "CANCELLED"
             capture(page, "patient-cancelled")
         assert test.get(test.open("OTHER_PATIENT"), "/appointments/" + cfg["booked"]).status == 404
 

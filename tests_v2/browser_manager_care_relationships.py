@@ -10,14 +10,19 @@ from playwright.sync_api import expect, sync_playwright
 from browser_mfa import complete_mfa
 
 
-def sign_in(page, origin, email, password):
+def sign_in(page, origin, email, password, server_now=None):
     page.goto(origin + "/staff/login")
     page.locator("#login-email").fill(email)
     page.locator("#login-password").fill(password)
     with page.expect_response(lambda response: response.url.endswith("/api/v2/auth/login")) as signed_in:
         page.get_by_role("button", name="Accedi", exact=True).click()
     assert signed_in.value.status == 200
-    complete_mfa(page, origin, email)   # C02 ADR-042: real second factor (server on the real clock)
+    # C02 ADR-042: real second factor. C10.1 B: a lane whose server runs on FrozenClock passes its instant (server_now), so
+    # the TOTP code is computed for the time step the server checks; without it the real clock is used (unchanged).
+    # C10.1 B: the factor is completed through the API, so the page still shows the MFA step; reopening the login page
+    # lets the app itself route the now satisfied session to the role landing (same as Rehearsal.open).
+    if complete_mfa(page, origin, email, server_now):
+        page.goto(origin + "/staff/login")
 
 
 def verify(browser, config, width, height):

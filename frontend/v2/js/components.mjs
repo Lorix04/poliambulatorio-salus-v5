@@ -156,7 +156,14 @@ export function mountDialog(dialog, trigger = document.activeElement) {
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
   });
-  dialog.addEventListener("close", () => { dialog.remove(); if (trigger?.isConnected) trigger.focus(); }, { once: true });
+  // C10.1 C10-Z04: 'close' runs in a later task; if the user already chose another control in the meantime (Tab, click,
+  // a second dialog), that choice wins. Focus returns to the trigger only when it is still in the dialog or nowhere.
+  dialog.addEventListener("close", () => {
+    const current = document.activeElement;
+    const unchosen = !current || current === document.body || dialog.contains(current);
+    dialog.remove();
+    if (unchosen && trigger?.isConnected) trigger.focus();
+  }, { once: true });
   document.querySelector("#overlay-root").append(dialog);
   dialog.showModal();
   return dialog;

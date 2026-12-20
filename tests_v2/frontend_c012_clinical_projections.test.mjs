@@ -55,7 +55,14 @@ test("C01.2 FE-40 an entered-in-error report gets its own invalidated view and i
 test("C01.2 FE-43 visit reports carry no invented specialty", async () => {
   const { reportLabel } = await projections();
   assert.equal(reportLabel("VISIT_REPORT"), "Referto di visita");
-  assert.equal(reportLabel("CLINICAL"), "CLINICAL");
+  // C10.1 D (was: CLINICAL shown as the raw code "CLINICAL"). Italian words for the neutral codes only; still no specialty
+  // inferred from a code (ADR-029, unlike the Patient portal's reportTitle). Any other catalogue code keeps the previous
+  // rendering (the code, underscores as spaces) so two different report types stay distinguishable (C10.1 review F1).
+  assert.equal(reportLabel("CLINICAL"), "Referto clinico");
+  assert.equal(reportLabel("REPORT"), "Referto");
+  assert.equal(reportLabel("V1_LEGACY"), "Referto clinico");
+  assert.equal(reportLabel("CARDIOLOGY"), "CARDIOLOGY");
+  assert.equal(reportLabel("UN_CODICE_NUOVO"), "UN CODICE NUOVO");
   assert.equal(reportLabel(undefined), "Referto");
   const pages = await read("../frontend/v2/js/doctor-pages.mjs");
   assert.doesNotMatch(pages, /Referto cardiologico/);

@@ -62,7 +62,7 @@ def context(browser, timezone, width, height):
 def open_manager(browser_context, config, width, suffix=""):
     page = browser_context.new_page()
     page.set_default_timeout(5500)
-    sign_in(page, config["origin"], config["manager"], config["password"])
+    sign_in(page, config["origin"], config["manager"], config["password"], config["server_now"])
     expect(page.get_by_role("heading", name="Organizzazione", exact=True)).to_be_visible()
     if width < 768:
         page.get_by_role("button", name="Apri navigazione").click()
@@ -106,7 +106,7 @@ def run(browser, config):
              "practitioner_public_id": config["doctor"]}
     reception = context(browser, "Europe/Rome", 1440, 900)
     reception_page = reception.new_page()
-    sign_in(reception_page, origin, config["reception"], config["password"])
+    sign_in(reception_page, origin, config["reception"], config["password"], config["server_now"])
     reception_page.goto(origin + "/app/manager/availability")
     expect(reception_page).to_have_url(origin + "/app/reception/today")
 

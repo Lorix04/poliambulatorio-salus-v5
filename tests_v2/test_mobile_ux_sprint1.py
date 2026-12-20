@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.v2.organization.models import ClinicalCode, HealthcareService
-from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset
+from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset, move_booked_visit_to_today
 
 
 def browser(runtime_settings, dataset, scenario):
@@ -61,5 +61,7 @@ def test_mobile_ux_inventory(runtime_settings, mobile_dataset):
 
 
 @pytest.mark.parametrize("role", ("patient", "doctor", "reception", "nurse"))
-def test_mobile_ux_tasks(runtime_settings, mobile_dataset, role):
+def test_mobile_ux_tasks(runtime_settings, mobile_dataset, identity_database, role):
+    if role in ("doctor", "nurse"):  # C10.1 B: these two tasks check the visit in (ADR-043 D1, C03: local visit day only)
+        move_booked_visit_to_today(identity_database, mobile_dataset[1], mobile_dataset[0])
     browser(runtime_settings, mobile_dataset, role)

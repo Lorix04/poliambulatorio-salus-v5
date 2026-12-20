@@ -50,6 +50,11 @@
  .admin-user-table td{display:grid;grid-template-columns:minmax(6.5rem,35%) minmax(0,1fr);border:0;padding:.35rem;overflow-wrap:anywhere}
  .admin-user-table td:before{content:attr(data-label);color:var(--salus-secondary);font-weight:var(--font-weight-bold)}
 }
+/* C10.1 D (C10-UI-04): on a phone the label goes above its value, so an e-mail gets the full width of the card instead of
+   wrapping in three or four pieces next to a 6.5rem label column. */
+@media(max-width:29.99rem){
+ .admin-user-table td{grid-template-columns:minmax(0,1fr);gap:.1rem}
+}
 @media(max-width:63.99rem){
  .administration-shell .app-header{padding-inline:.85rem;gap:.65rem}
  .administration-shell .app-header__administration-brand{gap:.65rem;min-width:0}

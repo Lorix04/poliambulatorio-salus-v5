@@ -85,6 +85,8 @@ def test_browser_lists_persisted_rules(scheduling_admin, identity_database, runt
                     "site": str(scenario.location_public_id), "doctor": str(scenario.practitioner_public_id),
                     "service": str(scenario.service_public_id), "room": str(scenario.room_public_id),
                     "other_site": str(other_site),
+                    # C10.1 B: the API runs on FrozenClock(NOW); the browser computes the TOTP for that instant.
+                    "server_now": NOW.isoformat(),
                 }),
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"}, capture_output=True, encoding="utf-8", timeout=100,
             )

@@ -9,7 +9,8 @@ from time import monotonic, sleep
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_macro_sprint import Rehearsal, button, data, fill
+from browser_macro_sprint import Rehearsal, acknowledge_identity, button, data, fill
+from browser_mfa import complete_mfa
 
 
 class SprintBrowser(Rehearsal):
@@ -29,7 +30,8 @@ def doctor_workflow(test):
     doctor.on("pageerror", lambda error: page_errors.append(str(error)))
     test.go(reception, "/app/reception/appointments/" + cfg["booked"])
     button(reception, "Registra check-in").click()
-    checked = test.action(reception, "/check-in", lambda: button(reception.get_by_role("dialog"), "Registra check-in").click(), 200)
+    confirm = acknowledge_identity(reception.get_by_role("dialog"))
+    checked = test.action(reception, "/check-in", confirm.click, 200)
     eid = checked["encounter"]["public_id"]
     path = "/app/doctor/encounters/" + eid
     test.go(doctor, path)
@@ -170,9 +172,16 @@ def identity_workflow(test):
 
     token = mailbox(cfg, "staff-invitation", staff_email)
     code_form("staff", "activate", token, staff_password, 204)
+    print("MS3_IDENTITY activation-204", flush=True)
     replay = test.browser.new_page()
     code_form("staff", "activate", token, staff_password, 400, replay)
+    print("MS3_IDENTITY token-reuse-400", flush=True)
     login("staff", staff_email, staff_password)
+    # C10.1 B (was: landing right after the password). C02 ADR-042: a new staff account opens a pending session and
+    # must enrol a real TOTP factor ("Proteggi il tuo account") before the role landing. Nothing is bypassed.
+    assert test.get(staff, "/auth/session").json()["data"]["mfa_state"] == "ENROLLMENT"
+    assert complete_mfa(staff, test.origin, staff_email, cfg.get("server_now"))
+    staff.goto(test.origin + "/staff/login")
     expect(staff).to_have_url(test.origin + "/app/reception/today")
     print("MS3_IDENTITY activation-login-replay", flush=True)
     replay.goto(test.origin + "/staff/recovery")
@@ -186,6 +195,9 @@ def identity_workflow(test):
     assert test.get(staff, "/auth/session").status == 401
     login("staff", staff_email, staff_password, status=401)
     login("staff", staff_email, reset_password)
+    # The factor survives the password reset: the second factor is asked again (one-time recovery code, see browser_mfa).
+    assert complete_mfa(staff, test.origin, staff_email, cfg.get("server_now"))
+    assert test.get(staff, "/auth/session").json()["data"]["mfa_state"] == "SATISFIED"
     print("MS3_IDENTITY password-reset-and-session-revoked", flush=True)
     test.go(admin, "/administration/users/" + created["public_id"])
     button(admin, "Revoca tutte le sessioni").click()
@@ -201,8 +213,14 @@ def identity_workflow(test):
                      "#fiscal-code": "QAMACRO333", "#email": patient_email})
     patient_id = test.action(reception, "/api/v2/patients", lambda: button(reception, "Crea paziente").click(), 201)["public_id"]
     expect(reception).to_have_url(test.origin + "/app/reception/patients/" + patient_id)
-    invited = test.action(reception, "/portal-invitations", lambda: button(reception, "Reinvia invito").click(), 202)
+    # C10.1 B (was: "Reinvia invito"). C03 8e59ee0: a patient without portal access gets "Invia invito"; after the
+    # delivery the card shows "Invito inviato" and the button becomes "Reinvia invito".
+    expect(reception.locator(".reception-portal-card")).to_contain_text("Nessun accesso al portale")
+    expect(button(reception, "Reinvia invito")).to_have_count(0)
+    invited = test.action(reception, "/portal-invitations", lambda: button(reception, "Invia invito").click(), 202)
     assert invited["delivery_succeeded"]
+    expect(reception.locator(".reception-portal-card")).to_contain_text("Invito inviato")
+    expect(button(reception, "Reinvia invito")).to_be_visible()
     patient = test.browser.new_page(viewport={"width": 390, "height": 844})
     code_form("patient", "activate", mailbox(cfg, "patient-invitation", patient_email), staff_password, 204, patient)
     login("patient", patient_email, staff_password, patient)
@@ -211,11 +229,18 @@ def identity_workflow(test):
     expect(reception.get_by_role("heading", name="Accesso portale")).to_be_visible()
     assert not reception.get_by_role("button", name="Raccogli consenso").count()
     test.go(patient, "/app/patient/privacy")
-    expect(patient.get_by_role("heading", name="Privacy")).to_be_visible()
+    # C10.1 B (was: name="Privacy", not exact). The page now also has the h2 "Informativa privacy", so the inexact name
+    # matched two headings (strict mode); the page title is the h1 "Privacy".
+    expect(patient.get_by_role("heading", name="Privacy", exact=True, level=1)).to_be_visible()
     assert test.get(patient, "/patients/me/consents").ok
     assert test.get(patient, "/patients/me/access-log").ok
     test.shot(patient, "patient-privacy")
     print("MS3_IDENTITY patient-privacy-own-read", flush=True)
+    # C10.1 B (was: "Revoca accesso" on the page loaded before the activation). C03/C04: the Reception card shows the state
+    # read when the page was loaded ("Invito inviato", "Ritira invito"); after the patient activated the account in another
+    # session the page is reloaded and shows "Accesso attivo" with "Revoca accesso".
+    reception.reload()
+    expect(reception.locator(".reception-portal-card")).to_contain_text("Accesso attivo")
     button(reception, "Revoca accesso").click()
     portal = test.action(reception, "/portal-link/revoke",
                          lambda: button(reception.get_by_role("dialog"), "Revoca accesso").click(), 200)

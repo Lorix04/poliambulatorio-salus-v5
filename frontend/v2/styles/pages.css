@@ -355,6 +355,12 @@
 @media(max-width:47.99rem){
   .patient-service-search{padding-inline:.65rem}
 }
+/* C10.1 D: at 320 px the placeholder «Cerca una prestazione» was cut next to the clear button. The leading search icon is
+   decorative (aria-hidden): below 22.5rem it gives its column to the text; the clear button keeps its size and focus order. */
+@media(max-width:22.49rem){
+  .patient-book-page .patient-service-search{grid-template-columns:minmax(0,1fr) auto}
+  .patient-book-page .patient-service-search>.icon{display:none}
+}
 .patient-booking-steps--confirmation li.is-complete>span>.icon{width:1rem;height:1rem}
 .patient-confirmation-card__actions .button:disabled{opacity:1}
 

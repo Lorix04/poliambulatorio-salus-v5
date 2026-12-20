@@ -57,11 +57,15 @@ const SECURITY_EVENTS = { ...auditEvents, LOGOUT: "Uscita dal sistema", ROLE_CON
   USER_CREATED: "Account creato", USER_ACTIVATED: "Account attivato", USER_LOCKED: "Account bloccato", USER_UNLOCKED: "Account sbloccato", USER_SUSPENDED: "Account sospeso",
   USER_DISABLED: "Account disabilitato", USER_REENABLED: "Account riattivato", INVITATION_CREATED: "Invito creato", INVITATION_USED: "Invito usato",
   PASSWORD_RESET_REQUESTED: "Recupero password richiesto", PASSWORD_RESET_COMPLETED: "Password reimpostata", PASSWORD_CHANGED: "Password cambiata", PASSWORD_CHANGE_FAILED: "Cambio password non riuscito" };
-const FILTER_EVENTS = ["LOGIN_SUCCESS", "LOGIN_FAILED", "LOGOUT", "ACCESS_DENIED", "AUTH_THROTTLE_ACTIVATED", "USER_CREATED", "USER_ACTIVATED", "USER_LOCKED", "USER_UNLOCKED", "USER_SUSPENDED", "USER_REENABLED", "USER_DISABLED",
+// C10.1 C10-D1: AUDIT_EXPORT_CREATED is in SECURITY_EVENT_CODES, so it can be filtered here too (label from auditEvents).
+export const SECURITY_FILTER_EVENTS = ["LOGIN_SUCCESS", "LOGIN_FAILED", "LOGOUT", "ACCESS_DENIED", "AUTH_THROTTLE_ACTIVATED", "USER_CREATED", "USER_ACTIVATED", "USER_LOCKED", "USER_UNLOCKED", "USER_SUSPENDED", "USER_REENABLED", "USER_DISABLED",
   "USER_ROLE_ASSIGNED", "USER_ROLE_REASSIGNED", "SESSION_REVOKED", "INVITATION_CREATED", "INVITATION_USED", "PASSWORD_CHANGED", "PASSWORD_CHANGE_FAILED", "PASSWORD_RESET_REQUESTED", "PASSWORD_RESET_COMPLETED",
-  "MFA_FACTOR_ENROLLED", "MFA_FACTOR_REVOKED", "MFA_FACTORS_RESET", "MFA_CHALLENGE_FAILED", "MFA_RECOVERY_CODE_USED", "AUDIT_QUERY"];
+  "MFA_FACTOR_ENROLLED", "MFA_FACTOR_REVOKED", "MFA_FACTORS_RESET", "MFA_CHALLENGE_FAILED", "MFA_RECOVERY_CODE_USED", "AUDIT_QUERY", "AUDIT_EXPORT_CREATED"];
+export const securityEventName = (code) => nameOf(SECURITY_EVENTS, code);
 const REASONS = { ADMIN_REQUEST: "Richiesta amministrativa", SECURITY_CHECK: "Verifica di sicurezza", LEFT_ORGANIZATION: "Cessazione del rapporto con la struttura", ADMINISTRATIVE_CORRECTION: "Correzione amministrativa",
-  STAFF_PROVISIONING: "Creazione account", STATUS_CHANGE: "Cambio di stato", SELF_TARGET: "Operazione sul proprio account", OUT_OF_SCOPE: "Fuori dal perimetro", DEVICE_LOST: "Dispositivo o codici persi", FACTOR_COMPROMISED: "Fattore compromesso" };
+  STAFF_PROVISIONING: "Creazione account", STATUS_CHANGE: "Cambio di stato", SELF_TARGET: "Operazione sul proprio account", OUT_OF_SCOPE: "Fuori dal perimetro", DEVICE_LOST: "Dispositivo o codici persi", FACTOR_COMPROMISED: "Fattore compromesso",
+  // C10.1 C10-D1: the export reason the server shows on AUDIT_EXPORT_CREATED only (app/v2/audit/projection.py EVENT_REASONS).
+  VERIFICA_ACCESSI: "Verifica accessi" };
 /** The words of a recorded reason code. Any other recorded value is not repeated: older entries may contain free text. */
 export const reasonText = (code) => (code ? REASONS[code] || "Altro motivo" : "—");
 
@@ -74,7 +78,7 @@ export function administrationSecurity({ api }) {
   const select = (name, options) => h("select", { name }, ...options.map(([value, text]) => h("option", { value, text })));
   const form = h("form", { className: "admin-filters admin-security-filters", noValidate: true },
     account ? field("Eventi dell’account", select("side", [["target", "Sull’account"], ["actor", "Dall’account"]])) : null,
-    field("Evento", select("event_code", [["", "Tutti"], ...FILTER_EVENTS.map((code) => [code, nameOf(SECURITY_EVENTS, code)])])),
+    field("Evento", select("event_code", [["", "Tutti"], ...SECURITY_FILTER_EVENTS.map((code) => [code, securityEventName(code)])])),
     field("Esito", select("outcome", [["", "Tutti"], ["SUCCESS", "Riuscito"], ["FAILURE", "Fallito"], ["DENIED", "Negato"]])),
     field("Dal", h("input", { type: "date", name: "from" })), field("Al", h("input", { type: "date", name: "to" })),
     h("div", { className: "admin-filter-actions" }, h("button", { type: "submit", className: "button", text: "Cerca" })));

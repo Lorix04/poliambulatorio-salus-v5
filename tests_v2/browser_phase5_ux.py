@@ -5,7 +5,7 @@ import sys
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_macro_sprint import Rehearsal, button
+from browser_macro_sprint import Rehearsal, acknowledge_identity, button
 
 
 def clipped(page):
@@ -108,11 +108,14 @@ def reception(rehearsal):
     page.set_viewport_size({"width":390,"height":844})
     checkin.press("Enter")
     dialog=page.get_by_role("dialog")
-    expect(dialog).to_contain_text("Verifica l’identità")
+    # C10.1 B (was: "Verifica l’identità"). C03 8e59ee0 / C03-F16: identity comparison text plus an explicit check.
+    expect(dialog).to_contain_text("Confronta nome, cognome e data di nascita con un documento d’identità del paziente prima di confermare.")
+    expect(dialog.get_by_label("Ho verificato l’identità del paziente con un documento")).not_to_be_checked()
     page.keyboard.press("Escape")
     expect(checkin).to_be_focused()
     checkin.click()
-    rehearsal.action(page,"/check-in",lambda: button(dialog,"Registra check-in").click(),200)
+    confirm = acknowledge_identity(dialog)
+    rehearsal.action(page,"/check-in",confirm.click,200)
     expect(page.get_by_text("Check-in registrato",exact=True).first).to_be_visible()
     expect(page.locator(".reception-checkin-success")).to_be_focused()
     page.reload()

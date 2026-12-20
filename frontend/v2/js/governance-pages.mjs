@@ -168,7 +168,7 @@ const civilDay = (value) => value.split('-').reverse().join('/');      // the da
 const count = (value) => Number(value).toLocaleString('it-IT',{useGrouping:'always'});
 /** C09: what is certain after an export that gave no file. A repetition is a new export with its own trace, so it is the reader
  * who decides it, from a new dialog, when the first request may have been recorded. */
-function exportFailure(error){
+export function exportFailure(error){
   const outcome=commandOutcome(error);
   if(outcome==='uncertain')return 'Esito non confermato: il file non è arrivato, ma l’esportazione potrebbe essere già stata registrata. Non viene ripetuta da sola: una nuova richiesta sarebbe registrata come un’altra esportazione.';
   if(outcome==='confirmed')return 'La risposta non è leggibile: l’esportazione è stata registrata, ma nessun file è stato salvato. Una nuova richiesta sarebbe registrata come un’altra esportazione.';
@@ -176,6 +176,8 @@ function exportFailure(error){
   if(outcome==='rate_limited')return rateLimitedText('nessuna esportazione è stata eseguita');
   if(outcome==='busy')return busyText('nessuna esportazione è stata eseguita');
   if(outcome==='validation')return 'Motivo o filtri non accettati: nessuna esportazione è stata eseguita. Correggi il motivo o cambia i filtri.';
+  // C10.1 D4 (error-catalog: CSRF/Origin refused, no automatic retry): the page is stale, the reader is not unauthorized.
+  if(error?.status===403&&(error.code==='INVALID_CSRF'||error.code==='INVALID_ORIGIN'))return 'La pagina non è più aggiornata: nessuna esportazione è stata eseguita. Ricaricala e riprova.';
   if(error?.status===403)return 'Operazione non autorizzata: nessuna esportazione è stata eseguita.';
   return 'Richiesta rifiutata: nessuna esportazione è stata eseguita.';
 }

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_macro_sprint import Rehearsal, button, data
+from browser_macro_sprint import Rehearsal, acknowledge_identity, button, data
 from browser_patient_home_refinement import platform_fonts
 
 
@@ -217,12 +217,14 @@ def workspace(run, cfg, reference):
     page.set_viewport_size({"width": 390, "height": 844})
     checkin.press("Enter")
     confirm = page.get_by_role("dialog", name="Confermare il check-in?")
-    expect(confirm).to_contain_text("Verifica l’identità")
+    # C10.1 B (was: "Verifica l’identità"). C03 8e59ee0 / C03-F16: identity comparison text plus an explicit check.
+    expect(confirm).to_contain_text("Confronta nome, cognome e data di nascita con un documento d’identità del paziente prima di confermare.")
+    expect(confirm.get_by_label("Ho verificato l’identità del paziente con un documento")).not_to_be_checked()
     capture(page, "conferma-checkin", 390, ".state-dialog")
     page.keyboard.press("Escape")
     expect(checkin).to_be_focused()
     checkin.click()
-    run.action(page, "/check-in", lambda: button(confirm, "Registra check-in").click(), 200)
+    run.action(page, "/check-in", acknowledge_identity(confirm).click, 200)
     expect(page.locator(".reception-checkin-success")).to_be_focused()
     page.reload()
     expect(page.get_by_text("Note amministrative", exact=True)).to_be_visible()
@@ -409,7 +411,7 @@ def dense_agenda(run, cfg, reference):
     row_link(upcoming).click()
     button(page, "Registra check-in").click()
     confirm = page.get_by_role("dialog", name="Confermare il check-in?")
-    run.action(page, "/check-in", lambda: button(confirm, "Registra check-in").click(), 200)
+    run.action(page, "/check-in", acknowledge_identity(confirm).click, 200)
     page.reload()
     expect(page.locator(".reception-checkin-success")).to_be_visible()
     assert data(run.get(page, endpoint(upcoming)))["status"] == "CHECKED_IN"

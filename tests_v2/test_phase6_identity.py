@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.v2.appointments.models import Appointment
 from app.v2.organization.models import ClinicalCode, Patient
-from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset
+from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset, move_booked_visit_to_today
 from tests_v2.test_mobile_ux_sprint1 import mobile_dataset
 from tests_v2.test_phase53_clinical import clinical_dataset
 
@@ -21,6 +21,9 @@ def test_clinical_identity_stays_visible_during_edit(runtime_settings, identity_
     if not python:
         pytest.skip("Requires the guarded Playwright lane")
     now, config = clinical_dataset
+    # C10.1 B: ADR-043 D1 (C03), check-in only on the local day of the visit; the generator books it a week ahead.
+    # Moved before the near-match visit is derived from it (+3 h), so both are on the same local day.
+    move_booked_visit_to_today(identity_database, config, now)
     with identity_database.begin() as db:
         original = db.scalar(select(Appointment).where(Appointment.public_id == config["booked"]))
         person = db.get(Patient, original.patient_id)

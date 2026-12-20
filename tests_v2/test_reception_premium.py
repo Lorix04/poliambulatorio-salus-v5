@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.v2.appointments.models import Appointment
 from app.v2.identity.models import User, UserRole
 from app.v2.organization.models import Location, Patient, Room
-from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset
+from tests_v2.test_macro_sprint_journeys import local_application, macro_dataset, move_booked_visit_to_today
 from tests_v2.test_phase5_ux import home_dataset
 
 
@@ -69,6 +69,16 @@ def test_reception_premium(scenario, runtime_settings, request):
     now, fixture = request.getfixturevalue("dense_agenda" if scenario == "dense" else "home_dataset")
     if scenario == "no-show":
         now += timedelta(days=7, minutes=20)
+    if scenario == "workspace":  # C10.1 B: the scenario checks the visit in (ADR-043 D1, C03: local visit day only)
+        identity_database = request.getfixturevalue("identity_database")
+        move_booked_visit_to_today(identity_database, fixture, now)
+        # The isolation check needs the other organization to have its own visit on the same day (as before the move).
+        with identity_database.begin() as db:
+            own = db.scalar(select(Appointment).where(Appointment.public_id == fixture["booked"]))
+            foreign = db.scalar(select(Appointment).where(Appointment.organization_id != own.organization_id,
+                                                          Appointment.status == "BOOKED").order_by(Appointment.starts_at))
+            foreign_id = foreign.public_id
+        move_booked_visit_to_today(identity_database, {"booked": foreign_id}, now)
     fixture["accounts"]["FOREIGN_RECEPTION"] = f"reception.{2026111602:08x}@demo.example.com"
     with local_application(runtime_settings, now) as origin:
         result = subprocess.run(

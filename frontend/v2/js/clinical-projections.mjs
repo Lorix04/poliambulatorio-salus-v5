@@ -267,7 +267,7 @@ export const mayOpenWithoutRefresh = (group, latestStatus) =>
   Boolean(group?.invalidated) || (latestStatus !== undefined && latestStatus !== "ENTERED_IN_ERROR");
 
 // No specialty is inferred from the report type (ADR-029): VISIT_REPORT is a neutral visit report.
-export const reportLabel = (type) => {
-  const label = String(type || "Referto").replaceAll("_", " ");
-  return /^VISIT REPORT$/i.test(label) ? "Referto di visita" : label;
-};
+// C10.1 D: the neutral codes in Italian; no specialty is inferred (ADR-029). Any other catalogue code keeps the previous
+// rendering (the code, underscores as spaces), so two report types of one encounter stay distinguishable (review F1).
+const REPORT_LABELS = { VISIT_REPORT: "Referto di visita", CLINICAL: "Referto clinico", V1_LEGACY: "Referto clinico", REPORT: "Referto" };
+export const reportLabel = (type) => REPORT_LABELS[String(type || "").toUpperCase()] || String(type || "Referto").replaceAll("_", " ");

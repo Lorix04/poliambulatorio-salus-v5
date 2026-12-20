@@ -13,7 +13,19 @@ export function patientGreeting(now = Date.now(), firstName = null) {
   return first ? `${salutation}, ${first}` : salutation;
 }
 
-const CHANGE_WINDOW_MS = 24 * 60 * 60 * 1000;
+// C10.2 A (D-C101-01 B): the server clock decides the 24-hour window; these only bound the automatic re-reads.
+export const PATIENT_WINDOW_LIMITS = Object.freeze({
+  afterThresholdMs: 1000,      // the window is still open AT closes_at (>= 24 h): re-read one second after it
+  maxAutomaticReads: 3,        // timer re-reads per page load; a return to the tab or «Aggiorna» are separate
+  returnThrottleMs: 15000,     // at most one re-read per 15 s when the tab becomes visible again
+  maxTimerMs: 2147483647,      // setTimeout limit: a farther threshold gets no timer (the tab return still re-reads)
+});
+const WINDOW_CLOSED_TEXT = "Mancano meno di 24 ore alla visita: per spostarla o annullarla contatta la segreteria del centro.";
+/** C10.2.1 Q-C102-03 A: BOOKED and the server instant has reached the start. No no-show is inferred, the status is the server's. */
+export const PATIENT_STARTED_TEXT = "L’orario previsto per la visita è stato raggiunto. Contatta la segreteria del centro.";
+/** C10.2.1 Q-C102-01 B: neutral wording, the Patient DTO does not say who changed the visit (DECISIONS_C10_2_1 D-C1021-04). */
+export const PATIENT_STALE_TEXT = "L’appuntamento è stato aggiornato. Ricarica i dettagli prima di continuare.";
+const WINDOW_UNKNOWN_TEXT = "Non è stato possibile verificare se la visita si può ancora spostare o annullare online. Premi «Aggiorna» per ricontrollare; se il problema continua, contatta la segreteria del centro.";
 // api-client aborts a request on navigation (AbortError) or after 15 s (AbortSignal.timeout -> TimeoutError).
 const TRANSPORT_ABORTS = new Set(["AbortError", "TimeoutError"]);
 
@@ -41,12 +53,36 @@ export function patientBookingOutcome(error) {
   return { kind: "failed", text: "Prenotazione non riuscita. Riprova o contatta la segreteria del centro." };
 }
 
-/** C04 D5 (C04-F20): mirrors the server rule (appointments/service.py _patient_change_window): a BOOKED visit can be
- * moved or cancelled online until 24 hours before it starts; afterwards the reason is shown as text. */
-export function patientChangeWindow(row, now = Date.now()) {
-  if (row?.status !== "BOOKED") return { allowed: false, reason: null };
-  if (new Date(now).valueOf() <= new Date(row.starts_at).valueOf() - CHANGE_WINDOW_MS) return { allowed: true, reason: null };
-  return { allowed: false, reason: "Mancano meno di 24 ore alla visita: per spostarla o annullarla contatta la segreteria del centro." };
+/** C04 D5 (C04-F20) and C10.2 A (D-C101-01 B): what the Patient detail offers for a visit, from the server's answer only.
+ * `row.patient_change_window` ({open, closes_at, evaluated_at}) is evaluated on the server clock with the same predicate as
+ * the commands (appointments/service.py patient_change_open). The browser clock is never read: `refreshInMs` is the
+ * remaining time as a difference of two server instants, plus one second, for a single re-read after the threshold.
+ * Missing or malformed data is «unknown»: nothing is offered and the text asks to refresh, without claiming a closure. */
+export function patientChangeWindow(row) {
+  if (row?.status !== "BOOKED") return { allowed: false, reason: null, unknown: false, refreshInMs: null };
+  const window = row.patient_change_window;
+  const closes = Date.parse(window?.closes_at ?? "");
+  const evaluated = Date.parse(window?.evaluated_at ?? "");
+  const starts = Date.parse(row.starts_at ?? "");
+  if (typeof window?.open !== "boolean" || !Number.isFinite(closes) || !Number.isFinite(evaluated) || !Number.isFinite(starts)) {
+    return { allowed: false, reason: WINDOW_UNKNOWN_TEXT, unknown: true, refreshInMs: null };
+  }
+  // C10.2.1 Q-C102-03 A: two server instants decide it (inclusive: at the start the time «has been reached").
+  if (evaluated >= starts) return { allowed: false, reason: PATIENT_STARTED_TEXT, unknown: false, refreshInMs: null };
+  if (!window.open) return { allowed: false, reason: WINDOW_CLOSED_TEXT, unknown: false, refreshInMs: null };
+  const delay = closes - evaluated + PATIENT_WINDOW_LIMITS.afterThresholdMs;
+  return { allowed: true, reason: null, unknown: false, refreshInMs: delay >= 0 && delay <= PATIENT_WINDOW_LIMITS.maxTimerMs ? delay : null };
+}
+
+/** C10.2.1 Q-C102-01 B: whether a re-read of the visit differs from the reading the page was built on (version, ETag, start
+ * instant, status). The page then suspends its commands until «Ricarica i dettagli» (no If-Match from an old reading). A failed
+ * re-read is not a change (it is «unknown»). */
+export function changedSince(loaded, fresh, freshEtag) {
+  if (!loaded || !fresh) return false;
+  if (fresh.version !== undefined && fresh.version !== loaded.version) return true;
+  if (freshEtag && loaded.etag && freshEtag !== loaded.etag) return true;
+  if (fresh.status !== undefined && fresh.status !== loaded.status) return true;
+  return fresh.starts_at !== undefined && Date.parse(fresh.starts_at) !== Date.parse(loaded.starts_at);
 }
 
 /** C04 D5 (C04-F15): upcoming = BOOKED visits not yet started (soonest first); past = every other visit, newest first. */

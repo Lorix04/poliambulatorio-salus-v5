@@ -3,8 +3,8 @@ import {
   alertBox, confirmationDialog, emptyState, formatDate, h, loadingState, pagination,
   pageHeader, serviceError, setBusy, staleDataAlert, statusBadge, validationSummary,
 } from "./components.mjs";
-import { consentView, closureState, contactSaveFailure, daySummary, dayTotalDetail, greeting, homonymMatches, isVisitDay, patientChoiceFacts, portalAccessView, portalConflictNotice, portalFailure, receptionStatusCode, romeDay, welcomeQueue, workplaceFacts } from "./reception-logic.mjs";
-import { busyText, commandOutcome, isConflict } from "./manager-logic.mjs";
+import { consentView, closureState, contactSaveFailure, daySummary, dayTotalDetail, greeting, homonymMatches, isVisitDay, patientChoiceFacts, portalAccessView, portalConflictNotice, patientCreateFailure, portalFailure, receptionStatusCode, romeDay, welcomeQueue, workplaceFacts } from "./reception-logic.mjs";
+import { commandOutcome } from "./manager-logic.mjs";
 
 const ROME_TZ = "Europe/Rome";
 const appointmentTime = (value) => new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit", timeZone: ROME_TZ }).format(new Date(value));
@@ -274,10 +274,40 @@ export function receptionPatientNew({ reception, navigate }) {
         h("button", { className: "button button--secondary", type: "button", text: "Modifica i dati", onClick: () => form.elements.first_name.focus() })));
     form.prepend(warning); warning.focus();
   };
+  // C10.2.1 EXT-C102-02: the create sends no Idempotency-Key. `inFlight` refuses a second submit while one is running (Enter,
+  // double click, «Crea comunque», form.requestSubmit), whatever the button state; `verifyLock` (the focused notice) refuses
+  // any creation after an answer that may have been applied, until the operator has checked the patient list from here.
+  let inFlight = false; let verifyLock = null;
+  // review R1021-01/02: the check searches the values that were sent (`sent`); the fields stay visible but read-only meanwhile,
+  // and a «Crea comunque» given before the uncertain answer never covers the next submit.
+  const lockUntilVerified = (failure, sent) => {
+    homonymsAccepted = false;   // review R1021-01
+    const fields = [...form.querySelectorAll("input")].filter((field) => !field.readOnly);
+    fields.forEach((field) => { field.readOnly = true; });
+    const status = h("p", { className: "reception-create-verify-status", role: "status" });
+    const verify = h("button", { className: "button button--secondary", type: "button", onClick: async () => {
+      setBusy(verify, true); status.textContent = "";
+      try {
+        const matches = homonymMatches((await reception.patientPage(sent.last_name, 1, 100)).items, sent);
+        verifyLock = null; failure.remove(); submit.disabled = false;
+        fields.forEach((field) => { field.readOnly = false; });
+        if (matches.length) { showHomonyms(matches); return; }      // the existing card is offered first; «Crea comunque» stays explicit
+        const clear = h("div", { className: "reception-create-error", tabindex: "-1" }, alertBox("Nell’elenco dei pazienti non risulta una scheda con questi dati. Puoi confermare la registrazione.", "info"));
+        form.prepend(clear); clear.focus();
+      } catch { status.textContent = "La verifica dell’elenco non è riuscita: la registrazione resta bloccata. Puoi ripetere soltanto la verifica."; }
+      // final review R1021F-03: a failed check re-enables the button the busy state had disabled; the focus returns to it
+      finally { if (verify.isConnected) { setBusy(verify, false); if (!document.activeElement || document.activeElement === document.body) verify.focus(); } }
+    } }, icon("search"), h("span", { text: "Verifica nell’elenco pazienti" }));
+    failure.append(h("div", { className: "reception-form-actions" }, verify), status);
+    verifyLock = failure; submit.disabled = true;
+  };
   form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (inFlight) return;
+    if (verifyLock) { verifyLock.focus(); return; }
     // C03 a11y A7: an earlier creation error never stays above the outcome of a new submit.
-    event.preventDefault(); clearServerValidation(); form.querySelector(".error-summary")?.remove(); form.querySelector(".reception-create-error")?.remove(); if (validationSummary(form)) return;
-    setBusy(submit, true); const values = Object.fromEntries(new FormData(form)); Object.keys(values).forEach((key) => { if (values[key] === "") values[key] = null; });
+    clearServerValidation(); form.querySelector(".error-summary")?.remove(); form.querySelector(".reception-create-error")?.remove(); if (validationSummary(form)) return;
+    inFlight = true; setBusy(submit, true); const values = Object.fromEntries(new FormData(form)); Object.keys(values).forEach((key) => { if (values[key] === "") values[key] = null; });
     try {
       if (!homonymsAccepted) {
         let matches = null;
@@ -289,11 +319,18 @@ export function receptionPatientNew({ reception, navigate }) {
       navigate(`/app/reception/patients/${row.public_id}`, { replace: true });
     }
     catch (error) {
-      if (isConflict(error)) showFiscalCodeError();
+      // C10.2 B (BL-C101-03): one classifier (reception-logic patientCreateFailure) for the fiscal-code conflict, a wait,
+      // a request still in progress and any other failure.
+      const failed = patientCreateFailure(error);
+      if (failed.duplicate) showFiscalCodeError();
       // Round-4 review S4: focus the prepended error, as the contact save does (J-BUG-01); the old one was cleared on submit.
-      else { const failure = h("div", { className: "reception-create-error", tabindex: "-1" }, alertBox(commandOutcome(error) === "busy" ? busyText("il paziente non è stato registrato") : "Non è stato possibile creare il paziente. Verifica la connessione e riprova.", "danger")); form.prepend(failure); failure.focus(); }
+      else {
+        const failure = h("div", { className: "reception-create-error", tabindex: "-1" }, alertBox(failed.text, failed.lock ? "warning" : "danger"));
+        if (failed.lock) lockUntilVerified(failure, values);
+        form.prepend(failure); failure.focus();
+      }
     }
-    finally { setBusy(submit, false); }
+    finally { inFlight = false; setBusy(submit, false); if (verifyLock) submit.disabled = true; }
   };
   node.append(h("div", { className: "reception-two-column reception-two-column--form" }, form, aside)); return node;
 }

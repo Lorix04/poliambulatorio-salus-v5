@@ -9,8 +9,8 @@ import { appointmentFacts, iconFacts, patientCatalog, reportServiceLabel, report
 import { appointmentStatusCode, reportStatusText } from "./clinical-projections.mjs";
 import { describeSlotAlternatives, patientAppointmentError } from "./scheduling-appointments.mjs";
 import { ACCESS_LOG_FILTERS, accessCountText, accessRowView, consentRowView, PURPOSE_NOTE } from "./patient-privacy-logic.mjs";
-import { appointmentTabs, patientChangeWindow, uniquePatientSlots } from "./patient-logic.mjs";
-import { AFTER_START_RESCHEDULE_REASONS, RECTIFICATION_REASONS, administrativeTimeline, agendaTitle, bookingFailure, closureState, commandFailure, homonymMatches, isVisitDay, lastCheckInAt, patientChoiceFacts, receptionStatusCode, rectificationFailure, startedAlready, visitDayHint } from "./reception-logic.mjs";
+import { appointmentTabs, changedSince, patientChangeWindow, PATIENT_STALE_TEXT, PATIENT_WINDOW_LIMITS, uniquePatientSlots } from "./patient-logic.mjs";
+import { AFTER_START_RESCHEDULE_REASONS, RECTIFICATION_REASONS, administrativeTimeline, agendaTitle, bookingFailure, closureState, commandDialogFailure, commandSettles, homonymMatches, isVisitDay, lastCheckInAt, patientChoiceFacts, receptionStatusCode, rectificationFailure, startedAlready, visitDayHint } from "./reception-logic.mjs";
 
 const PAGE_SIZE = 25;
 const ROME_TZ = "Europe/Rome";
@@ -544,7 +544,7 @@ export function appointmentActions(row, { actor, canManage = true, canCheckIn = 
 // Exported for the C03.5 browser component contract (round-4 review S2).
 // C03.1 F10/F15: `reasons` ([{code, label}]) replaces the free text with a closed list (no option preselected);
 // `consequences` lists what the command changes, shown before the reason.
-export function reasonDialog({ title, message, contextRows = [], consequences = [], reasons = null, confirmLabel, danger = false, onConfirm, errorMessage = commandFailure }) {
+export function reasonDialog({ title, message, contextRows = [], consequences = [], reasons = null, confirmLabel, danger = false, onConfirm, errorMessage = commandDialogFailure }) {
   const summary = contextRows.length ? h("dl", { className: "state-dialog__summary" }, ...contextRows.flatMap(([label, value]) => [h("dt", { text: label }), h("dd", { text: value })])) : null;
   const effects = consequences.length ? h("div", { className: "reason-dialog__consequences" }, h("strong", { text: "Cosa succede" }), h("ul", {}, ...consequences.map((text) => h("li", { text })))) : null;
   const field = reasons
@@ -557,18 +557,22 @@ export function reasonDialog({ title, message, contextRows = [], consequences = 
   const cancel = h("button", { className: "button button--secondary", type: "button", text: "Indietro", onClick: () => dialog.close() });
   const confirm = h("button", { className: `button${danger ? " button--danger" : ""}`, type: "submit", text: confirmLabel });
   form.lastChild.append(cancel, confirm);
+  // C10.2.1 EXT-C102-02: removing Confirm is not enough, Enter in the text field still submits the form (implicit submission
+  // without a submit button): once settled, or while the command runs, no submit reaches onConfirm again.
+  let settledNow = false; let running = false;
   form.onsubmit = async (event) => {
-    event.preventDefault(); if (validationSummary(form)) return; setBusy(confirm, true); cancel.disabled = true;
+    event.preventDefault(); if (settledNow || running) return; if (validationSummary(form)) return; running = true; setBusy(confirm, true); cancel.disabled = true;
     try { await onConfirm(form.elements.reason.value); dialog.close(); }
     catch (error) {
       // C05.1 A11Y-C051-02: errorMessage may return { text, tone, settled } for a write that may already be applied; then
       // the dialog shows a warning (not an error) and drops Confirm so the same command is not sent again from here.
       const result = errorMessage(error); const { text, tone = "danger", settled = false } = result && typeof result === "object" ? result : { text: result };
       form.querySelector(".alert")?.remove(); const failure = alertBox(text, tone); failure.tabIndex = -1; form.firstChild.append(failure);
+      settledNow = settledNow || settled;
       if (settled) confirm.remove();
     }
     finally {
-      setBusy(confirm, false); cancel.disabled = false;
+      running = false; setBusy(confirm, false); cancel.disabled = false;
       // Round-4 review S2 (as A1): disabling the focused confirm moved focus to <body>; after a failure the error takes it.
       if (dialog.open && !dialog.contains(document.activeElement)) form.querySelector(".alert")?.focus();
     }
@@ -587,8 +591,35 @@ async function allCatalog(api, { includeRooms = false } = {}) {
     roomLabels: new Map(rooms.items.map((room) => [room.public_id, [room.name, room.code].filter(Boolean).join(" · ")])) };
 }
 
-function reschedulePanel({ api, scheduling, row, actor, onSuccess, catalog: knownCatalog = null }) {
-  const panel = h("section", { className: "card stack", hidden: true }, h("h2", { text: "Sposta appuntamento" }), loadingState("Caricamento opzioni…"));
+// C10.2.1 EXT-C102-03: a Patient command refused locally because the detail it was offered from is no longer reliable.
+const SUSPENDED = "C1021_SUSPENDED";
+const suspendedError = (text) => Object.assign(new Error(text), { code: SUSPENDED });
+const patientDialogError = (error) => (error?.code === SUSPENDED ? error.message : patientAppointmentError(error));
+// Q-C102-02 A: after BOOKING_WINDOW_CLOSED (or a local suspension) the dialog offers no second Confirm; Indietro stays.
+const patientRetryAfter = (error) => error?.code !== SUSPENDED && error?.code !== "BOOKING_WINDOW_CLOSED";
+const VERIFY_FIRST_TEXT = "Verifica lo stato aggiornato della visita prima di qualsiasi altra operazione";
+
+function reschedulePanel({ api, scheduling, row, actor, onSuccess, catalog: knownCatalog = null, onSettled = () => {},
+  initial = null, isSuspended = () => null, onWindowClosed = () => {} }) {
+  const panel = h("section", { className: "card stack", hidden: !initial?.open }, h("h2", { text: "Sposta appuntamento" }), loadingState("Caricamento opzioni…"));
+  // C10.2.1 EXT-C102-03: while the Patient detail is suspended (stale reading, window closed or unknown) the typed values stay
+  // visible but no search, no slot and no confirmation can be used; the reason is announced in the panel (role=status).
+  let suspendedReason = null; let formRef = null;
+  const applySuspension = () => {
+    // review R1021-05: a control that loses its usability while focused would leave the focus on <body>; it moves to the notice
+    const focusInside = Boolean(suspendedReason) && panel.contains(document.activeElement) && document.activeElement.matches("input, select, button");
+    for (const control of panel.querySelectorAll("form input, form select, form button, .slot-button")) control.disabled = Boolean(suspendedReason);
+    let notice = panel.querySelector(".patient-reschedule-suspended");
+    if (!suspendedReason) {           // final review R1021F-06: a focused notice hands the focus to the first usable control
+      const hadNoticeFocus = Boolean(notice) && notice === document.activeElement;
+      notice?.remove(); if (hadNoticeFocus) panel.querySelector("form input, form select, form button")?.focus(); return;
+    }
+    if (!notice) { notice = h("p", { className: "patient-reschedule-suspended", role: "status", tabindex: "-1" }); panel.querySelector("h2")?.after(notice); }
+    if (notice.textContent !== suspendedReason) notice.textContent = suspendedReason;
+    if (focusInside) notice.focus();
+  };
+  panel.setSuspended = (reason) => { suspendedReason = reason || null; applySuspension(); };
+  panel.values = () => ({ open: !panel.hidden, date: formRef?.elements.date.value || "", practitioner: formRef?.elements.practitioner.value || "" });
   (async () => {
     try {
       const catalog = knownCatalog || await allCatalog(api, { includeRooms: actor === "RECEPTION" });
@@ -598,8 +629,11 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess, catalog: know
           h("label", { className: "field", for: "reschedule-practitioner" }, "Professionista (facoltativo)", h("select", { id: "reschedule-practitioner", name: "practitioner" }, h("option", { value: "", text: "Prima disponibilità" }), ...catalog.practitioners.map((item) => h("option", { value: item.public_id, text: `${item.first_name} ${item.last_name}` }))))),
         h("button", { className: "button button--secondary", type: "submit", text: "Cerca nuovi orari" }));
       const slots = h("div", { "aria-live": "polite" });
+      formRef = form;
+      if (initial?.date) form.elements.date.value = initial.date;
+      if (initial?.practitioner) form.elements.practitioner.value = initial.practitioner;
       form.onsubmit = async (event) => {
-        event.preventDefault(); if (validationSummary(form)) return; slots.replaceChildren(loadingState());
+        event.preventDefault(); if (suspendedReason) return; if (validationSummary(form)) return; slots.replaceChildren(loadingState());
         try {
           const items = await scheduling.search({ service_public_id: row.service_public_id, location_public_id: row.location_public_id, date_from: form.elements.date.value, date_to: form.elements.date.value, practitioner_public_id: form.elements.practitioner.value || undefined });
           if (!items.length) { slots.replaceChildren(emptyState("Nessun orario disponibile", "Prova una data diversa.")); return; }
@@ -627,9 +661,11 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess, catalog: know
               if (actor === "PATIENT") {
                 confirmationDialog({
                   title: "Conferma nuovo orario", message, confirmLabel: "Sposta appuntamento",
-                  reasonLabel: "Richiesta del paziente", errorMessage: patientAppointmentError,
+                  reasonLabel: "Richiesta del paziente", errorMessage: patientDialogError, retryAfter: patientRetryAfter,
                   onConfirm: async () => {
+                    if (isSuspended()) throw suspendedError(isSuspended());     // no If-Match from a reading that is no longer valid
                     try { await change("PATIENT_REQUEST"); } catch (error) {
+                      if (error?.code === "BOOKING_WINDOW_CLOSED") onWindowClosed();
                       if (error?.code === "SLOT_ALREADY_BOOKED") form.requestSubmit();
                       throw error;
                     }
@@ -645,6 +681,7 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess, catalog: know
                   try { await change(reason); } catch (error) {
                     // C03 review R3: a slot taken meanwhile refreshes the options behind the dialog.
                     if (error?.code === "SLOT_ALREADY_BOOKED") form.requestSubmit();
+                    onSettled(error);            // C10.2.1: an outcome that may be applied locks the page until it is re-read
                     throw error;
                   }
                 } });
@@ -655,11 +692,13 @@ function reschedulePanel({ api, scheduling, row, actor, onSuccess, catalog: know
               h("span", { text: professional }), option && h("span", { text: option })));
           }
           slots.replaceChildren(h("p", { className: "muted", text: context }), list);
+          applySuspension();
         } catch (error) { slots.replaceChildren(serviceError(error)); }
       };
       // C03-F15: the server accepts a reschedule after the start time (evidence D12); the operator is told explicitly.
       const started = actor === "RECEPTION" && startedAlready(row) ? alertBox("L’orario di inizio di questa visita è già passato: per spostarla indica uno dei motivi previsti. Lo spostamento non risulta come assenza.", "warning") : null;
       panel.replaceChildren(...[h("h2", { text: "Sposta appuntamento" }), started, form, slots].filter(Boolean));
+      applySuspension();
     } catch (error) { panel.replaceChildren(serviceError(error)); }
   })();
   return panel;
@@ -1020,7 +1059,30 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
       const organizationCard = h("article", { className: "card reception-appointment-context" }, h("h2", { text: "Organizzazione" }), h("div", { className: "reception-context-row" }, h("span", { className: "reception-guidance-card__icon" }, icon("building")), h("div", {}, h("strong", { text: location?.name || "Centro Salus" }), h("p", { text: [location?.address, roomLabel !== "Non indicato" ? roomLabel : null].filter(Boolean).join(" · ") || "Sede assegnata" }))), h("div", { className: "reception-context-row" }, h("span", { className: "reception-guidance-card__icon" }, icon("user-round")), h("div", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista assegnato" }), practitioner?.registration_scheme ? h("p", { text: practitioner.registration_scheme }) : null)));
       const controls = h("section", { className: "card reception-appointment-actions" }, h("h2", { text: "Azioni" }));
       const actionGrid = h("div", { className: "reception-action-grid" });
-      const reschedule = reschedulePanel({ api, scheduling, row, actor: "RECEPTION", catalog, onSuccess: async () => {
+      // C10.2.1 EXT-C102-02 (Q-C102-04): after an answer that may have been applied (accepted with an unreadable body, unknown
+      // outcome, in progress) no command of this page is sent again before the detail is re-read: every command control is
+      // disabled and the only way on is «Verifica lo stato aggiornato» (a GET). Refusals answered before any change keep the page.
+      const settleUnknown = (error) => {
+        if (!commandSettles(error)) return;
+        // review R1021-03: the reschedule panel keeps its own lock (a slot search answering later redraws it still disabled)
+        reschedule.setSuspended(VERIFY_FIRST_TEXT);
+        for (const part of [summaryCard, closureCard, controls, reschedule].filter(Boolean)) {
+          for (const control of part.querySelectorAll("button, input, select")) control.disabled = true;
+        }
+        if (body.querySelector(".reception-verify-required")) return;
+        // final review R1021F-02: one re-read (the busy button takes no second click); the focus then goes to the page heading
+        const verify = h("button", { className: "button", type: "button", onClick: async () => {
+          setBusy(verify, true); await load();
+          const active = document.activeElement;
+          if (!active || active === document.body || !active.isConnected) { const heading = pageHeaderNode?.querySelector("h1"); if (heading) { heading.tabIndex = -1; heading.focus(); } }
+        } }, icon("rotate-ccw"), h("span", { text: "Verifica lo stato aggiornato" }));
+        body.querySelector(".reception-appointment-main")?.prepend(h("section", { className: "card reception-verify-required", role: "status" },
+          h("p", { text: `${VERIFY_FIRST_TEXT}: da questa pagina non viene inviato nessun altro comando.` }), verify));
+        const open = document.querySelector("#overlay-root dialog[open]");
+        if (open) open.addEventListener("close", () => { if (verify.isConnected) verify.focus(); }, { once: true });
+      };
+      const guarded = async (command) => { try { return await command(); } catch (error) { settleUnknown(error); throw error; } };
+      const reschedule = reschedulePanel({ api, scheduling, row, actor: "RECEPTION", catalog, onSettled: (error) => settleUnknown(error), onSuccess: async () => {
         report("Nuovo orario confermato", `La visita è ora fissata per ${dateTime(scheduling.selectedAppointment()?.starts_at)}.`);
         await load();
       } });
@@ -1035,9 +1097,10 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
             contextRows: visitSummary,
             acknowledgeLabel: "Ho verificato l’identità del paziente con un documento",
             confirmLabel: "Registra check-in",
-            errorMessage: commandFailure,
+            errorMessage: commandDialogFailure,
+            retryAfter: (error) => !commandSettles(error),   // C10.2 review B4 / C10.2.1: no second submission of a possibly applied write
             onConfirm: async () => {
-              await scheduling.checkIn();
+              await guarded(() => scheduling.checkIn());
               report("Check-in registrato", `${patientName} è registrato come presente ed è ora disponibile nel flusso assistenziale previsto.`);
               await load();
             },
@@ -1068,7 +1131,7 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
           ],
           reasons: RECTIFICATION_REASONS, confirmLabel: "Rettifica check-in", danger: true, errorMessage: rectificationFailure,
           onConfirm: async (reason) => {
-            await scheduling.rectifyCheckIn(reason, patient.public_id);
+            await guarded(() => scheduling.rectifyCheckIn(reason, patient.public_id));
             report("Check-in rettificato", "L’appuntamento è tornato «Prenotato»; l’orario resta occupato.");
             await load();
           },
@@ -1084,12 +1147,12 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
       if (actions.includes("cancel")) actionGrid.append(h("button", { className: "button button--danger-outline", type: "button", onClick: () => reasonDialog({
         title: "Annullare l’appuntamento?", message: "L’orario tornerà disponibile per altre prenotazioni.", contextRows: visitSummary,
         confirmLabel: "Annulla appuntamento", danger: true,
-        onConfirm: async (reason) => { await scheduling.cancel(reason); report("Appuntamento annullato", "L’orario è di nuovo disponibile per altre prenotazioni."); await load(); },
+        onConfirm: async (reason) => { await guarded(() => scheduling.cancel(reason)); report("Appuntamento annullato", "L’orario è di nuovo disponibile per altre prenotazioni."); await load(); },
       }) }, icon("trash"), h("span", { text: "Annulla appuntamento" })));
       if (actions.includes("no-show")) actionGrid.append(h("button", { className: "button button--quiet", type: "button", onClick: () => reasonDialog({
         title: "Registrare l’assenza?", message: "Il paziente risulterà assente alla visita.", contextRows: visitSummary,
         confirmLabel: "Segna assente",
-        onConfirm: async (reason) => { await scheduling.noShow(reason); report("Assenza registrata", `${patientName} risulta assente alla visita.`); await load(); },
+        onConfirm: async (reason) => { await guarded(() => scheduling.noShow(reason)); report("Assenza registrata", `${patientName} risulta assente alla visita.`); await load(); },
       }) }, icon("x"), h("span", { text: "Segna assente" })));
       controls.append(actionGrid.childElementCount ? actionGrid : h("div", { className: "reception-inline-info" }, icon("info"), h("p", { text: "Nessuna azione amministrativa disponibile per lo stato corrente." })));
       // MB-03 / ADR-043 D3: closure of a started visit invalidated by the responsible Doctor.
@@ -1102,7 +1165,7 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
             title: "Chiudere amministrativamente la visita?",
             message: "La visita resta registrata come avvenuta, l’orario non viene riassegnato e il paziente non riceve notifiche.",
             contextRows: visitSummary, confirmLabel: "Chiudi amministrativamente",
-            onConfirm: async (reason) => { await scheduling.closeAdministratively(reason); report("Visita chiusa amministrativamente", "Per una nuova prestazione crea una nuova prenotazione."); await load(); },
+            onConfirm: async (reason) => { await guarded(() => scheduling.closeAdministratively(reason)); report("Visita chiusa amministrativamente", "Per una nuova prestazione crea una nuova prenotazione."); await load(); },
           }) }, icon("file-text"), h("span", { text: "Chiudi amministrativamente" })) : null,
           closure === "closed" ? h("a", { className: "button button--secondary", href: "/app/reception/book", "data-route": true, text: "Nuova prenotazione" }) : null)) : null;
       const day = new Intl.DateTimeFormat("en-CA", { timeZone: ROME_TZ }).format(new Date(row.starts_at));
@@ -1178,13 +1241,30 @@ export function patientAppointments({ scheduling, api }) {
   load(); return node;
 }
 
-export function patientAppointment({ id, scheduling, api, store }) {
+export function patientAppointment({ id, scheduling, api, store, signal }) {
   const node = h("main", { className: "patient-main patient-appointment-page", id: "main-content", tabindex: "-1" });
   const body = h("section", {}, loadingState()); node.append(body);
+  // C10.2 A (D-C101-01 B): the server's patient_change_window decides what is offered. It is re-read by one timer derived
+  // from server instants, by a throttled return to the tab and by «Aggiorna». A re-read redraws only the action area: no
+  // command is sent, the controller's If-Match ETag is untouched (api.getAppointment, not scheduling.load), and an open
+  // dialog or the reschedule panel with its values stays as it is; the server re-checks the window on every command.
+  // C10.2.1 EXT-C102-01: the timer and the tab return are unattended reads (X-Salus-Background: 1, no idle extension); «Aggiorna»
+  // and «Ricarica i dettagli» are the user's reads. EXT-C102-03: `loaded` is what the page was built on; a re-read that differs
+  // (changedSince) suspends every command until «Ricarica i dettagli»; `suspension` is the reason shown to an open dialog/panel.
+  let timer = null; let automaticReads = 0; let lastReturnRead = -Infinity; let refreshControls = null;
+  let loaded = null; let suspension = null; let carried = null; let reloading = false;
+  const stopTimer = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  signal?.addEventListener("abort", stopTimer, { once: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || !refreshControls || signal?.aborted) return;
+    const at = performance.now(); if (at - lastReturnRead < PATIENT_WINDOW_LIMITS.returnThrottleMs) return;
+    lastReturnRead = at; refreshControls({ background: true });
+  }, signal ? { signal } : undefined);
   // C04-F40: a completed reschedule/cancellation is confirmed by a focused notice above the refreshed detail.
   const load = async (notice) => {
     try {
       const row = await scheduling.load(id);
+      loaded = { version: row.version, etag: row.etag, starts_at: row.starts_at, status: row.status }; suspension = null;
       let catalog = null; try { catalog = await patientCatalog(api); } catch { /* Detail remains usable without catalog labels. */ }
       const practitioner = catalog?.practitionerById?.get(row.practitioner_public_id);
       const location = catalog?.locationById?.get(row.location_public_id);
@@ -1212,14 +1292,78 @@ export function patientAppointment({ id, scheduling, api, store }) {
         row.status === "CHECKED_IN" && row.clinical_access_invalidated ? alertBox("La registrazione di questa visita è stata invalidata dalla struttura e non costituisce documentazione clinica valida. Per informazioni contatta la struttura sanitaria.", "warning") : h("div", { className: "patient-before-visit" }, h("span", { className: "patient-before-visit__icon" }, icon("info")), h("div", {}, h("strong", { text: "Prima della visita" }), h("p", { text: "Presentati qualche minuto prima dell’orario previsto." })))
       );
       // C04 D5 (C04-F20): offer only what the server accepts; inside 24 hours the reason is shown as text
-      const changeWindow = patientChangeWindow(row);
-      const actions = changeWindow.allowed ? appointmentActions(row, { actor: "PATIENT", canManage: store.hasCapability("appointment.create") }) : [];
       const controls = h("div", { className: "patient-appointment-detail__actions" });
-      const reschedule = reschedulePanel({ api, scheduling, row, actor: "PATIENT", onSuccess: () => load("Appuntamento spostato. Il nuovo orario è indicato qui sotto.") });
-      if (changeWindow.reason) controls.append(h("p", { className: "patient-appointment-detail__note", role: "note" }, icon("info"), h("span", { text: changeWindow.reason })));
-      if (actions.includes("reschedule")) controls.append(h("button", { className: "button button--secondary", type: "button", onClick: () => { reschedule.hidden = !reschedule.hidden; if (!reschedule.hidden) reschedule.querySelector("input")?.focus(); } }, icon("calendar-days"), h("span", { text: "Sposta appuntamento" })));
-      if (actions.includes("cancel")) controls.append(h("button", { className: "button button--danger", type: "button", onClick: () => confirmationDialog({ title: "Annullare l’appuntamento?", message: "L’operazione è definitiva. Potrai effettuare una nuova prenotazione.", confirmLabel: "Annulla appuntamento", danger: true, contextRows: [["Prestazione", row.service_name], ["Data e ora", dateTime(row.starts_at)]], reasonLabel: "Richiesta del paziente", onConfirm: async () => { await scheduling.cancel("PATIENT_REQUEST"); await load("Appuntamento annullato."); }, errorMessage: patientAppointmentError }) }, icon("trash"), h("span", { text: "Annulla appuntamento" })));
-      if (controls.childElementCount) card.append(controls);
+      // Q-C102-02 A: one re-read of the eligibility after BOOKING_WINDOW_CLOSED (the blocked Confirm makes it one per dialog)
+      const windowClosed = () => { setSuspension(patientAppointmentError({ code: "BOOKING_WINDOW_CLOSED" })); refreshControls(); };
+      const reschedule = reschedulePanel({ api, scheduling, row, actor: "PATIENT", initial: carried, isSuspended: () => suspension,
+        onWindowClosed: windowClosed, onSuccess: () => load("Appuntamento spostato. Il nuovo orario è indicato qui sotto.") });
+      carried = null;
+      const live = h("p", { className: "sr-only", role: "status" });
+      let drawn = false;
+      const setSuspension = (reason) => {
+        const next = reason || null; const changed = next !== suspension; suspension = next; reschedule.setSuspended(next);
+        if (drawn && changed && next) live.textContent = next;      // a change after the first drawing is announced once
+      };
+      // «Ricarica i dettagli»: a normal read of everything (detail, version, ETag via scheduling.load, actions); typed values stay
+      // review R1021-04/06: one reload at a time (a double click reads once and keeps the values); the focus goes to the new detail
+      const reloadDetails = async (event) => {
+        if (reloading) return; reloading = true; setBusy(event?.currentTarget, true);
+        carried = reschedule.values();
+        try { await load(); } finally { reloading = false; }
+        if (document.activeElement && document.activeElement !== document.body && document.activeElement.isConnected) return;
+        const heading = body.querySelector(".patient-appointment-detail h2");
+        if (heading) { heading.tabIndex = -1; heading.focus(); } else body.querySelector("button")?.focus();   // the retry of a failed read
+      };
+      const moveButton = h("button", { className: "button button--secondary", type: "button", onClick: () => { reschedule.hidden = !reschedule.hidden; if (!reschedule.hidden) reschedule.querySelector("input")?.focus(); } }, icon("calendar-days"), h("span", { text: "Sposta appuntamento" }));
+      const cancelButton = h("button", { className: "button button--danger", type: "button", onClick: () => confirmationDialog({ title: "Annullare l’appuntamento?", message: "L’operazione è definitiva. Potrai effettuare una nuova prenotazione.", confirmLabel: "Annulla appuntamento", danger: true, contextRows: [["Prestazione", row.service_name], ["Data e ora", dateTime(row.starts_at)]], reasonLabel: "Richiesta del paziente", onConfirm: async () => {
+        if (suspension) throw suspendedError(suspension);
+        await scheduling.cancel("PATIENT_REQUEST"); await load("Appuntamento annullato."); }, errorMessage: patientDialogError,
+        // confirmationDialog asks retryAfter once per failure: a 409 BOOKING_WINDOW_CLOSED also starts the single re-read
+        retryAfter: (error) => { if (error?.code === "BOOKING_WINDOW_CLOSED") windowClosed(); return patientRetryAfter(error); } }) }, icon("trash"), h("span", { text: "Annulla appuntamento" }));
+      const renderControls = (row) => {         // the row of this reading (first load or a re-read), never the browser clock
+        stopTimer();
+        const stale = staleSeen;
+        const changeWindow = stale ? { allowed: false, reason: PATIENT_STALE_TEXT, unknown: false, refreshInMs: null } : patientChangeWindow(row);
+        const actions = changeWindow.allowed ? appointmentActions(row, { actor: "PATIENT", canManage: store.hasCapability("appointment.create") }) : [];
+        const hadFocus = controls.contains(document.activeElement);
+        const note = changeWindow.reason ? h("p", { className: "patient-appointment-detail__note", role: "note", tabindex: "-1" }, icon("info"), h("span", { text: changeWindow.reason })) : null;
+        const retry = stale ? h("button", { className: "button", type: "button", onClick: reloadDetails }, icon("rotate-ccw"), h("span", { text: "Ricarica i dettagli" }))
+          : changeWindow.unknown ? h("button", { className: "button button--secondary", type: "button", onClick: () => refreshControls() }, icon("rotate-ccw"), h("span", { text: "Aggiorna" })) : null;
+        const children = [note, retry, actions.includes("reschedule") ? moveButton : null, actions.includes("cancel") ? cancelButton : null].filter(Boolean);
+        const focused = document.activeElement; const before = [...controls.children];
+        const openDialog = document.querySelector("#overlay-root dialog[open]");
+        // review F1: an unchanged action area is left in place (re-inserting a node drops its focus in Chromium)
+        if (before.length !== children.length || before.some((child, index) => child !== children[index])) controls.replaceChildren(...children);
+        controls.hidden = !children.length;
+        const fallback = retry || note || children[0];
+        if (hadFocus && !controls.contains(document.activeElement)) (children.includes(focused) ? focused : fallback)?.focus();   // the focused command was withdrawn
+        // review F2: a dialog opened from a command that this reading withdrew returns the focus here when it closes
+        if (openDialog && before.some((child) => child.tagName === "BUTTON" && !children.includes(child))) {
+          openDialog.addEventListener("close", () => {
+            const current = document.activeElement;
+            if ((!current || current === document.body || !current.isConnected) && fallback?.isConnected) fallback.focus();
+          }, { once: true });
+        }
+        setSuspension(changeWindow.allowed ? null : changeWindow.reason || "La visita non si può più spostare o annullare online.");
+        if (changeWindow.refreshInMs !== null && automaticReads < PATIENT_WINDOW_LIMITS.maxAutomaticReads) {
+          timer = setTimeout(() => { timer = null; automaticReads += 1; refreshControls({ background: true }); }, changeWindow.refreshInMs);
+        }
+      };
+      let reads = 0; let staleSeen = false;
+      refreshControls = async ({ background = false } = {}) => {
+        const mine = ++reads;          // review F3: only the latest re-read is drawn; an older answer arriving later is ignored
+        let fresh; let freshEtag = null;
+        try { const result = await api.getAppointment(id, { background }); fresh = result.payload.data; freshEtag = result.headers?.get?.("ETag") ?? null; }
+        catch { fresh = { ...row, patient_change_window: undefined }; }   // no reliable answer: «Aggiorna»
+        // review R1021-12: a reading equal to what this page's own command just returned is not a change made by someone else
+        const own = scheduling.selectedAppointment();
+        const stale = changedSince(loaded, fresh, freshEtag) && (!own || changedSince(own, fresh, freshEtag));
+        // once the reading is superseded only «Ricarica i dettagli» makes the page coherent again (renderControls reads staleSeen)
+        if (mine === reads) staleSeen = staleSeen || stale;
+        if (mine === reads && !signal?.aborted && controls.isConnected) renderControls(fresh);
+      };
+      renderControls(row); drawn = true;
+      card.append(controls, live);
       const help = h("aside", { className: "card patient-appointment-help" },
         h("h2", { text: "Serve aiuto?" }),
         h("div", { className: "patient-appointment-help__body" },

@@ -293,9 +293,12 @@ def patient_service(test):
         skew = cfg.get("browser_skew_minutes", -2 if cfg["inside"] else 2)
         page.clock.set_fixed_time(now + timedelta(minutes=skew))
         test.go(page, path)
-        if cfg["inside"] and skew == 0:
-            # Inside the window with aligned clocks: UI and server agree. The UI shows the reason and no command; the
-            # server refuses the command anyway (API check, not a UI proof).
+        if cfg["inside"]:
+            # C10.2 (D-C101-01 B, owner decision): the server clock alone decides the window, so inside the window the
+            # initial UI shows the reason and no command whatever the browser clock (was, with the browser 2 min behind:
+            # both commands offered, then 409). The UI 409 checks (alert, focus, no second request, persisted outcome)
+            # moved to tests_v2/browser_c102_patient_window.py open_page_409, where the page or dialog is already open
+            # and the server time passes the threshold before the write. The server still refuses (API check, not UI).
             expect(page.get_by_role("note")).to_contain_text("Mancano meno di 24 ore alla visita")
             expect(button(page, "Sposta appuntamento")).to_have_count(0)
             expect(button(page, "Annulla appuntamento")).to_have_count(0)
@@ -304,6 +307,7 @@ def patient_service(test):
             refused = test.post(page, f"/appointments/{cfg['booked']}/cancel", {"reason_code": "PATIENT_REQUEST"},
                                 etag=current.headers.get("etag"))
             assert refused.status == 409 and refused.json()["code"] == "BOOKING_WINDOW_CLOSED", refused.status
+            assert test.get(test.open("OTHER_PATIENT"), "/appointments/" + cfg["booked"]).status == 404
             return
         expect(button(page, "Sposta appuntamento")).to_be_visible()
         capture(page, "patient-" + label)
@@ -328,28 +332,15 @@ def patient_service(test):
             expect(stale_dialog.get_by_role("alert")).to_contain_text("I dati sono cambiati")
         button(page, "Annulla appuntamento").click()
         dialog = page.get_by_role("dialog")
-        expected = 409 if cfg["inside"] else 200
-        test.action(page, "/cancel", lambda: button(dialog, "Annulla appuntamento").click(), expected)
-        if cfg["inside"]:
-            capture(page, "patient-cutoff")
-            expect(dialog.get_by_role("alert")).to_contain_text("24 ore", timeout=3000)
-            dialog.press("Escape")
-            expect(button(page, "Annulla appuntamento")).to_be_focused()
-            button(page, "Sposta appuntamento").click()
-            later = (date.fromisoformat(cfg["available"]) + timedelta(days=7)).isoformat()
-            page.locator("#reschedule-date").fill(later)
-            button(page, "Cerca nuovi orari").click()
-            page.locator(".slot-button").first.click()
-            test.action(page, "/reschedule", lambda: button(dialog, "Sposta appuntamento").click(), 409)
-            expect(dialog.get_by_role("alert")).to_contain_text("24 ore")
-        else:
-            page.reload()
-            # C10.1 B (was: to_be_disabled). For a cancelled visit the detail offers no command at all (appointmentActions,
-            # C04 D5); the state itself is checked through the API here and in the database by the pytest wrapper.
-            expect(button(page, "Annulla appuntamento")).to_have_count(0)
-            expect(button(page, "Sposta appuntamento")).to_have_count(0)
-            assert data(test.get(page, "/appointments/" + cfg["booked"]))["status"] == "CANCELLED"
-            capture(page, "patient-cancelled")
+        # C10.2: only the outside-window cases reach this point (the inside ones return above), so the cancel succeeds.
+        test.action(page, "/cancel", lambda: button(dialog, "Annulla appuntamento").click(), 200)
+        page.reload()
+        # C10.1 B (was: to_be_disabled). For a cancelled visit the detail offers no command at all (appointmentActions,
+        # C04 D5); the state itself is checked through the API here and in the database by the pytest wrapper.
+        expect(button(page, "Annulla appuntamento")).to_have_count(0)
+        expect(button(page, "Sposta appuntamento")).to_have_count(0)
+        assert data(test.get(page, "/appointments/" + cfg["booked"]))["status"] == "CANCELLED"
+        capture(page, "patient-cancelled")
         assert test.get(test.open("OTHER_PATIENT"), "/appointments/" + cfg["booked"]).status == 404
 
 

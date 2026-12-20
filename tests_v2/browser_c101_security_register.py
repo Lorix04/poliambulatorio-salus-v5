@@ -4,7 +4,10 @@ Real Chromium against the guarded in-process application (synthetic accounts, sy
 counts and event codes: no password, token, reason text typed by people, or clinical content.
 """
 
+from hashlib import sha256
 import json
+import os
+from pathlib import Path
 import sys
 
 from playwright.sync_api import expect, sync_playwright
@@ -23,6 +26,23 @@ def export(test, page, reason):
         button(dialog, "Esporta JSON").click()
     assert sent.value.ok, sent.value.status
     print(f"C101_D1 export-{'recognized' if reason == 'VERIFICA_ACCESSI' else 'unrecognized'} {sent.value.status}", flush=True)
+    return sent.value.json()["data"]                  # {"data": {"manifest": ..., "items": [...]}} (audit/api.py export)
+
+
+def keep_example(exported):
+    """C10.2 C (BL-C101-11): one synthetic-only export kept with its fingerprint; the manifest is verified against the items
+    with the server's canonical form (audit/service.py: sort_keys, compact separators)."""
+    canonical = json.dumps(exported["items"], sort_keys=True, separators=(",", ":")).encode()
+    assert sha256(canonical).hexdigest() == exported["manifest"]["sha256"], "manifest fingerprint"
+    assert exported["manifest"]["row_count"] == len(exported["items"])
+    out = os.environ.get("SALUS_C10_OUT")
+    if out:
+        folder = Path(out) / "c102" / "d1-example"
+        folder.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(exported, ensure_ascii=False, indent=2).encode()
+        (folder / "audit-export-synthetic.json").write_bytes(raw)
+        (folder / "audit-export-synthetic.json.sha256").write_text(f"{sha256(raw).hexdigest()}  audit-export-synthetic.json\n")
+    print(f"C101_D1 example rows={len(exported['items'])} manifest-sha256-verified", flush=True)
 
 
 def listed(test, page, **params):
@@ -50,10 +70,21 @@ def rows(page):
 
 def run(test):
     auditor = test.open("AUDITOR", 1440)
-    export(test, auditor, "VERIFICA_ACCESSI")
-    export(test, auditor, UNRECOGNIZED)
-
     admin = test.open("SYSADMIN", 1440)
+    # C10.2 C (BL-C101-11): each export is bound to its own event. The two actions are isolated and the event ids are read
+    # before and after each one (the export answer carries no event id and the client sends no request id), so each event
+    # is compared with the reason of the export that created it, not with a set of reasons.
+    ids = lambda: {row["public_id"] for row in listed(test, admin, event_code="AUDIT_EXPORT_CREATED")["items"]}
+    bound = {}
+    for reason, stored in (("VERIFICA_ACCESSI", "VERIFICA_ACCESSI"), (UNRECOGNIZED, "UNCODED_REASON")):
+        before = ids()
+        exported = export(test, auditor, reason)
+        created = ids() - before
+        assert len(created) == 1, len(created)
+        bound[created.pop()] = stored
+        if reason == "VERIFICA_ACCESSI":
+            keep_example(exported)
+
     api = listed(test, admin, event_code="AUDIT_EXPORT_CREATED")
     assert api["total"] == 2 and [row["event_code"] for row in api["items"]] == ["AUDIT_EXPORT_CREATED"] * 2, api["total"]
     # The server masks the unrecognized code (projection.py EVENT_REASONS). C10.1 (R133): the server clock is frozen, so both
@@ -61,6 +92,7 @@ def run(test):
     # not the export order: the reasons are compared as a set and the order is checked against that rule.
     reasons = [row.get("metadata", {}).get("reason_code") for row in api["items"]]
     assert sorted(reasons) == ["UNCODED_REASON", "VERIFICA_ACCESSI"], reasons
+    assert {row["public_id"]: row["metadata"]["reason_code"] for row in api["items"]} == bound, (reasons, sorted(bound.values()))
     keys = [(row["occurred_at"], row["public_id"]) for row in api["items"]]
     assert keys == sorted(keys, reverse=True), keys
     print("C101_D1 api AUDIT_EXPORT_CREATED total=2 reasons=UNCODED_REASON,VERIFICA_ACCESSI", flush=True)
@@ -73,7 +105,8 @@ def run(test):
     expect(admin.locator(".admin-security-count")).to_have_text("2 eventi trovati")
     shown = rows(admin)
     label = {"UNCODED_REASON": "Altro motivo", "VERIFICA_ACCESSI": "Verifica accessi"}
-    assert [(row[1], row[4]) for row in shown] == [("Esportazione audit", label[code]) for code in reasons], shown
+    # C10.2 C (BL-C101-11): each row's reason is the one of the export that created that event (bound by id above)
+    assert [(row[1], row[4]) for row in shown] == [("Esportazione audit", label[bound[row["public_id"]]]) for row in page_payload["items"]], shown
     assert UNRECOGNIZED not in admin.locator(".admin-security-table").inner_text()
     test.shot(admin, "c101-d1-export-filter")
     print("C101_D1 page AUDIT_EXPORT_CREATED rows=2 same public_ids as the API", flush=True)

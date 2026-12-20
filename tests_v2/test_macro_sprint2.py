@@ -88,6 +88,8 @@ def test_reception_no_show(runtime_settings, macro_dataset, identity_database):
 # C10.1 B: the two original cases keep their deliberately skewed browser clock (+2 min at exactly 24 h, -2 min at 24 h -1 s).
 # The aligned cases put the browser clock on the server's FrozenClock instant and test the contractual threshold
 # (appointments/service.py _patient_change_window: allowed while now <= starts_at - 24 h) at 0 and +-1 s, in UI and API.
+# C10.2 (D-C101-01 B): the detail now follows the server's patient_change_window, so the original skewed cases expect the
+# server outcome in the UI as well (exact-24h: commands offered; inside-24h: reason, no command).
 @pytest.mark.parametrize(("inside", "offset", "skew"), [
     (False, 0, None), (True, -1, None), (False, 0, 0), (True, -1, 0), (False, 1, 0),
 ], ids=("exact-24h", "inside-24h", "exact-24h-aligned", "inside-24h-aligned", "beyond-24h-aligned"))

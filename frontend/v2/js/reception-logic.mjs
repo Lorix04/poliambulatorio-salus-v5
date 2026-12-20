@@ -1,6 +1,6 @@
 /** C03 Reception: pure rules behind the Reception pages. The server stays authoritative (ADR-043). */
 import { appointmentStatusCode } from "./clinical-projections.mjs";
-import { busyText, commandOutcome, isConflict, rateLimitedText } from "./manager-logic.mjs";
+import { busyText, commandOutcome, inProgressText, isConflict, rateLimitedText } from "./manager-logic.mjs";
 
 export const ROME_TZ = "Europe/Rome";
 const dayParts = new Intl.DateTimeFormat("en-GB", { timeZone: ROME_TZ, year: "numeric", month: "2-digit", day: "2-digit" });
@@ -168,20 +168,48 @@ export function bookingFailure(error) {
   return { message: "Prenotazione non confermata dal server. Puoi riprovare senza creare duplicati.", clearSlot: false };
 }
 
+/** C10.2.1 EXT-C102-02 (Q-C102-04): the outcome of the write is not known (no answer, 408, 5xx). Never «failed», never «retry». */
+export const UNCONFIRMED_TEXT = "Esito non confermato. Verifica lo stato aggiornato prima di ripetere l’operazione.";
+const VISIT_ACCEPTED_TEXT = "La richiesta è stata accettata dal server, ma non è stato possibile leggere i dettagli della risposta. Verifica l’esito nel dettaglio aggiornato della visita prima di procedere.";
+const SESSION_TEXT = "La sessione non è più valida: accedi di nuovo per continuare.";
+const FORBIDDEN_TEXT = "Non hai l’autorizzazione per questa operazione. Se ritieni che sia un errore, contatta l’amministratore.";
+/** C10.2.1: the two answers after which the same keyless command must not be sent again before a verification. A 2xx whose body
+ * could not be read is «accepted» (commandOutcome "confirmed"); an unknown outcome (commandOutcome "uncertain", not the in-progress
+ * 409, which keeps its own text) may have been committed. */
+const acceptedUnreadable = (error) => Boolean(error?.bodyUnreadable);
+// status 0 is the conventional «no HTTP answer» (an opaque or failed transport), not an answered refusal.
+const unconfirmed = (error) => Number(error?.status) === 0
+  || (commandOutcome(error) === "uncertain" && error?.code !== "IDEMPOTENCY_REQUEST_IN_PROGRESS");
+
 /** Appointment command failure (check-in, cancel, no-show, reschedule, closure): what changed and what to do. */
 export function commandFailure(error) {
   const status = Number(error?.status);
+  if (acceptedUnreadable(error)) return VISIT_ACCEPTED_TEXT;
+  if (unconfirmed(error)) return UNCONFIRMED_TEXT;
   const wait = waitText(error);
   if (wait) return wait;
+  // C10.2 B (BL-C101-03): still running, outcome unknown; the dialogs drop or disable Confirm (commandDialogFailure, check-in retryAfter).
+  if (error?.code === "IDEMPOTENCY_REQUEST_IN_PROGRESS") return inProgressText("ricarica il dettaglio della visita per vederne l’esito");
   if (status === 412) return "I dati della visita sono cambiati nel frattempo. Chiudi e ricarica il dettaglio.";
   if (error?.code === "SLOT_ALREADY_BOOKED") return "L’orario scelto è stato appena occupato. Chiudi e scegli un altro orario tra quelli aggiornati.";
   if (status === 404) return "La visita non è più disponibile o non rientra più nel tuo perimetro. Chiudi e ricarica il dettaglio.";
   if (error?.code === "INVALID_STATE_TRANSITION") return "Lo stato della visita non consente più questa operazione. Chiudi e ricarica il dettaglio.";
-  if (status === 401 || status === 403) return "Non hai l’autorizzazione per questa operazione. Accedi di nuovo o contatta l’amministratore.";
+  // C10.2.1: 401 is handled centrally (sign in again); 403 is a missing permission. Both are refused before any change.
+  if (status === 401) return SESSION_TEXT;
+  if (status === 403) return FORBIDDEN_TEXT;
   // C03.1 F15: the start time passed while the dialog was open; a dedicated reason is now required.
   if (error?.code === "RESCHEDULE_REASON_REQUIRED") return "Nel frattempo è passato l’orario di inizio della visita: chiudi e scegli di nuovo l’orario per indicare il motivo dello spostamento dopo l’inizio.";
   if (status === 422) return "Il motivo indicato non è valido: usa da 1 a 64 caratteri.";
-  return "Operazione non completata. Verifica la connessione e riprova.";
+  return "Operazione non eseguita: il server l’ha rifiutata. Chiudi e ricarica il dettaglio della visita.";
+}
+
+/** C10.2 review B4 / C10.2.1: the reason and check-in dialogs settle when the write may already be applied (in progress, unknown
+ * outcome, accepted with an unreadable answer): a warning and no Confirm for a second submission until the detail is re-read.
+ * Every refusal answered before any change keeps the shared text and Confirm. */
+export const commandSettles = (error) => error?.code === "IDEMPOTENCY_REQUEST_IN_PROGRESS" || acceptedUnreadable(error) || unconfirmed(error);
+export function commandDialogFailure(error) {
+  if (commandSettles(error)) return { text: commandFailure(error), tone: "warning", settled: true };
+  return commandFailure(error);
 }
 
 /** C03.1 F10 / ADR-044 D1: closed list of the check-in rectification reasons (server `RECTIFICATION_REASONS`). */
@@ -201,8 +229,28 @@ const REASON_LABELS = new Map([...RECTIFICATION_REASONS, ...AFTER_START_RESCHEDU
   .map(({ code, label }) => [code, label]));
 const reasonText = (code) => REASON_LABELS.get(code) || code;
 
+/** C10.2 B (BL-C101-03): what a failed patient registration means. `duplicate` is the fiscal-code conflict shown on its field;
+ * an in-progress request asks to check the list first (the create has no Idempotency-Key, a blind repeat could duplicate). */
+/** C10.2.1 EXT-C102-02: `lock` forbids a second creation until the page has verified the list (reception-pages): the create
+ * sends no Idempotency-Key, so after an accepted-unreadable, unknown or in-progress answer a repeat could duplicate the patient. */
+export function patientCreateFailure(error) {
+  const status = Number(error?.status);
+  if (acceptedUnreadable(error)) return { duplicate: false, lock: true, text: "La richiesta di registrazione è stata accettata dal server, ma non è stato possibile leggere i dettagli della risposta. Verifica nell’elenco dei pazienti se la scheda risulta creata prima di procedere." };
+  if (unconfirmed(error)) return { duplicate: false, text: UNCONFIRMED_TEXT, lock: true };
+  if (error?.code === "IDEMPOTENCY_REQUEST_IN_PROGRESS") return { duplicate: false, lock: true, text: inProgressText("cerca il paziente nell’elenco dei pazienti per verificare se risulta registrato") };
+  if (isConflict(error)) return { duplicate: true, text: null, lock: false };
+  const wait = waitText(error, "il paziente non è stato registrato");
+  if (wait) return { duplicate: false, text: wait, lock: false };
+  if (status === 401) return { duplicate: false, text: SESSION_TEXT, lock: false };
+  if (status === 403) return { duplicate: false, text: "Non hai l’autorizzazione per registrare pazienti. Se ritieni che sia un errore, contatta l’amministratore.", lock: false };
+  if (status === 400 || status === 422) return { duplicate: false, text: "Alcuni dati non sono stati accettati: il paziente non è stato registrato. Controlla i campi e correggili prima di confermare.", lock: false };
+  return { duplicate: false, text: "Il paziente non è stato registrato: il server ha rifiutato la richiesta. Controlla i dati prima di confermare.", lock: false };
+}
+
 /** ADR-044 D2: a refused rectification (409) leaves the responsible Doctor's path; other failures use the shared messages. */
 export function rectificationFailure(error) {
+  // C10.2 B / C10.2.1: outcome unknown or accepted, so the reason dialog shows a warning and drops Confirm (as A11Y-C051-02).
+  if (commandSettles(error)) return commandDialogFailure(error);
   if (isConflict(error)) return "La rettifica non è più possibile: la visita risulta avviata o con attività cliniche, oppure il check-in non è più quello mostrato. Ricarica il dettaglio; se serve, contatta il medico responsabile.";
   return commandFailure(error);
 }

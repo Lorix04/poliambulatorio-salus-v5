@@ -62,7 +62,8 @@ function settledOutcome(error, { retrySafe, confirmed }) {
     detail: "Il server ha confermato l’operazione ma la risposta non è leggibile. Ricarica la pagina per vedere i dati aggiornati." };
   if (!status || status >= 500) return uncertain(retrySafe);
   // CS-C051-05: the first request with this key may still commit; keep the key and treat it as uncertain.
-  if (status === 409 && error?.code === "IDEMPOTENCY_REQUEST_IN_PROGRESS") return uncertain(true);
+  // C10.2 B (BL-C101-03): a safe retry is claimed only where the command carries a key (was: always, also for keyless ones).
+  if (status === 409 && error?.code === "IDEMPOTENCY_REQUEST_IN_PROGRESS") return uncertain(retrySafe);
   if (status === 401) return SESSION;
   return null;
 }

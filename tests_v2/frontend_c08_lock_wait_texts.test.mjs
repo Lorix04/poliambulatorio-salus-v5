@@ -34,7 +34,13 @@ test("the availability rules and the pages name the given up wait before they re
   assert.match(deactivationError(BUSY), WAIT);
   const source = (page) => readFile(new URL(`../frontend/v2/js/${page}.mjs`, import.meta.url), "utf8");
   const reception = await source("reception-pages");
-  assert.match(reception, /if \(isConflict\(error\)\) showFiscalCodeError\(\)/);
+  // C10.2 B (BL-C101-03): the registration now decides through reception-logic patientCreateFailure (was, inline:
+  // `if (isConflict(error)) showFiscalCodeError()`); the same intent is checked there: a given up wait is never the
+  // fiscal-code conflict and keeps the wait text (frontend_c102_in_progress.test.mjs covers the in-progress answer).
+  assert.match(reception, /const failed = patientCreateFailure\(error\);\n\s*if \(failed\.duplicate\) showFiscalCodeError\(\)/);
+  const { patientCreateFailure } = await import("../frontend/v2/js/reception-logic.mjs");
+  assert.equal(patientCreateFailure(BUSY).duplicate, false);
+  assert.match(patientCreateFailure(BUSY).text, WAIT);
   assert.match(reception, /commandOutcome\(error\) !== "busy" && \(error\.status === 404 \|\| error\.status === 409\)\) \{ report\("Invito non inviato"/);
   for (const title of ["Ricollegamento non avviato", "Revoca non eseguita"]) {
     assert.match(reception, new RegExp(`=== "busy"\\) throw error;[^\\n]*\\n\\s*if \\(error\\.status === 404 \\|\\| error\\.status === 409\\) \\{ report\\("${title}"`));

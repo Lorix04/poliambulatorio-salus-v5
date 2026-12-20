@@ -53,6 +53,20 @@ if TYPE_CHECKING:
 AFTER_START_RESCHEDULE_REASONS = frozenset({"LATE_ARRIVAL", "PATIENT_REQUEST_AFTER_START", "ORGANIZATIONAL_DELAY"})
 # C04.1 F08: the only reason a Patient change (cancel, reschedule from the portal) may carry.
 PATIENT_CHANGE_REASONS = frozenset({"PATIENT_REQUEST"})
+# C10.2 A (D-C101-01 option B): the Patient may move or cancel a BOOKED visit online while at least 24 effective hours
+# remain before it starts, measured on the server's injected clock (UTC instants, no rounding, exactly 24 h included).
+PATIENT_CHANGE_NOTICE = timedelta(hours=24)
+
+
+def patient_change_open(starts_at: datetime, now: datetime) -> bool:
+    """The one rule for both the read model and the commands: open while starts_at - now >= 24 h. Compared as UTC instants:
+    two datetimes sharing a named zone would otherwise subtract on the wall clock across a DST change (review F5)."""
+    return starts_at.astimezone(UTC) - now.astimezone(UTC) >= PATIENT_CHANGE_NOTICE
+
+
+def patient_change_closes_at(starts_at: datetime) -> datetime:
+    """The last instant at which the Patient window is still open: 24 effective hours before the start, in UTC."""
+    return starts_at.astimezone(UTC) - PATIENT_CHANGE_NOTICE
 
 
 @dataclass(frozen=True, slots=True)
@@ -627,9 +641,19 @@ class AppointmentService:
         if principal.active_role_code == "PATIENT" and reason_code not in PATIENT_CHANGE_REASONS:
             raise ReasonNotAllowedError()
 
+    def patient_change_window(self, row: Appointment) -> dict[str, object] | None:
+        """C10.2 A: what the Patient read model reports for a BOOKED visit, evaluated now on the injected clock (the same
+        predicate as the commands). `closes_at` is the last instant at which the window is still open; `evaluated_at` is
+        the server instant of this answer, so a client can derive the remaining time without reading its own clock."""
+        if row.status != "BOOKED":
+            return None
+        now = self.clock.now()
+        return {"open": patient_change_open(row.starts_at, now), "closes_at": patient_change_closes_at(row.starts_at).isoformat(),
+                "evaluated_at": now.isoformat()}
+
     def _patient_change_window(self, principal: Principal, row: Appointment) -> None:
         if principal.active_role_code == "PATIENT":
-            if self.clock.now() > row.starts_at - timedelta(hours=24):
+            if not patient_change_open(row.starts_at, self.clock.now()):
                 raise BookingWindowClosedError()
         elif principal.active_role_code != "RECEPTION":
             raise ForbiddenError()

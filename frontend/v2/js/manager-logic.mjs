@@ -101,8 +101,15 @@ export function commandOutcome(error) {
   return "refused";
 }
 
-/** A 409 that speaks of the data. A given up lock wait (Q05) is a 409 too, but nothing changed and nothing is in conflict. */
-export const isConflict = (error) => Number(error?.status) === 409 && error.code !== "LOCK_WAIT_TIMEOUT";
+/** A 409 that speaks of the data. A given up lock wait (Q05) is a 409 too, but nothing changed and nothing is in conflict;
+ * C10.2 B (BL-C101-03): a request still in progress (IDEMPOTENCY_REQUEST_IN_PROGRESS) is not a conflict either, its outcome
+ * is unknown. Same classification as commandOutcome. */
+export const isConflict = (error) => Number(error?.status) === 409 && commandOutcome(error) === "conflict";
+
+/** C10.2 B: the same request is still running on the server. Its outcome is not known yet: never «nothing changed», never a
+ * second submission before `check` (where the user sees whether it was applied). */
+export const inProgressText = (check) =>
+  `La stessa richiesta risulta ancora in elaborazione e il suo esito non è ancora noto. Non inviarla di nuovo: attendi qualche secondo e ${check} prima di procedere.`;
 
 /** A blocked confirmation is never re-enabled in the same dialog: the user closes it and starts again from the re-read list. */
 export const blocksRetry = (outcome) => outcome === "conflict" || outcome === "uncertain" || outcome === "session" || outcome === "confirmed";

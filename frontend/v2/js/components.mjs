@@ -190,7 +190,10 @@ export function confirmationDialog({ title, message, confirmLabel = "Conferma", 
       if (dialog.isConnected) {
         const fallback = error.status === 412 ? "I dati sono cambiati. Chiudi e ricarica la pagina." : "Operazione non completata. Verifica lo stato aggiornato prima di riprovare.";
         dialog.querySelector(".alert")?.remove();
-        const failure = alertBox(errorMessage?.(error) ?? fallback, "danger"); failure.tabIndex = -1;
+        // C10.2.1: a caller may return { text, tone } (a write that may be applied is a warning, not an error).
+        const shown = errorMessage?.(error) ?? fallback;
+        const { text, tone = "danger" } = shown && typeof shown === "object" ? shown : { text: shown };
+        const failure = alertBox(text, tone); failure.tabIndex = -1;
         dialog.firstChild.append(failure);
       }
     }

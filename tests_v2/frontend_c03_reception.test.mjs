@@ -158,7 +158,8 @@ test("appointment command failures say what changed and what to do", () => {
   assert.match(commandFailure({ status: 412 }), /cambiati nel frattempo/);
   assert.match(commandFailure({ status: 409, code: "INVALID_STATE_TRANSITION" }), /non consente più questa operazione/);
   assert.match(commandFailure({ status: 403 }), /autorizzazione/);
-  assert.match(commandFailure({ status: 0 }), /Verifica la connessione/);
+  // C10.2.1 (DECISIONS_C10_2_1 §3): no answer is an unknown outcome, verified before any repeat (was /Verifica la connessione/).
+  assert.equal(commandFailure({ status: 0 }), "Esito non confermato. Verifica lo stato aggiornato prima di ripetere l’operazione.");
 });
 
 test("C03-F22: portal card states follow portal_access and the server rules for invite and revoke", () => {

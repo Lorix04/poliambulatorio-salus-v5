@@ -157,7 +157,11 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     availabilityLocations: (servicePublicId) => request(`/api/v2/availability/locations?${query({ service_public_id: servicePublicId })}`, { unwrap: false }),
     listAppointments: (values = {}) => request(`/api/v2/appointments?${query(values)}`, { unwrap: false }),
     listReceptionAgenda: (values = {}) => request(`/api/v2/appointments/agenda?${query(values)}`, { unwrap: false }),
-    getAppointment: (publicId) => request(`/api/v2/appointments/${publicId}`, { unwrap: false }),
+    // C10.2.1 EXT-C102-01 (D-C1021-01): as listNotifications, `background` marks an unattended re-read (the Patient detail's timer
+    // and tab return) that must not extend the idle session expiry. Default: a normal read (first load, «Aggiorna», other callers).
+    getAppointment: (publicId, { background = false } = {}) => request(`/api/v2/appointments/${publicId}`, {
+      unwrap: false, extraHeaders: background ? { "X-Salus-Background": "1" } : {},
+    }),
     createAppointment: (body, idempotencyKey) => request("/api/v2/appointments", {
       method: "POST", authenticated: true, body, unwrap: false,
       extraHeaders: { "Idempotency-Key": idempotencyKey },

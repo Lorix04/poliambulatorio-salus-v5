@@ -122,6 +122,10 @@ def _detail(db: DbSession, row: Appointment, principal: Principal, service: Appo
             "late": service.late_status(db, row),
         }
     )
+    if principal.active_role_code == "PATIENT":
+        # C10.2 A (D-C101-01 B): the server clock decides the online change window; additive, body only (the ETag stays
+        # version-based), null when the visit is not BOOKED.
+        result["patient_change_window"] = service.patient_change_window(row)
     if principal.active_role_code != "PATIENT":
         result["room_public_id"] = str(db.get(Room, row.room_id).public_id)
         # ADR-043 D3: the administrative closure is a staff fact; the Patient DTO is unchanged.

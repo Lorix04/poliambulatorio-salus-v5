@@ -32,7 +32,7 @@ export const reachableEvents = (orgWide) => (orgWide ? [...SITE_EVENTS, ...ORGAN
 export const reachableTargets = (orgWide) => (orgWide ? [...SITE_TARGETS, ...ORGANIZATION_TARGETS] : SITE_TARGETS);
 
 const REASONS = Object.freeze({
-  OUT_OF_SCOPE: "Risorsa fuori dal perimetro autorizzato", VERIFICA_ACCESSI: "Verifica degli accessi", UNCODED_REASON: "Motivo scritto a mano o non riconosciuto: non mostrato", UNRECOGNIZED_VALUE: "Valore non riconosciuto, non mostrato",
+  OUT_OF_SCOPE: "Risorsa fuori dal perimetro autorizzato", VERIFICA_ACCESSI: "Verifica accessi", UNCODED_REASON: "Motivo scritto a mano o non riconosciuto: non mostrato", UNRECOGNIZED_VALUE: "Valore non riconosciuto, non mostrato",
   PATIENT_REQUEST: "Richiesta del paziente", PATIENT_REQUEST_AFTER_START: "Richiesta del paziente dopo l’inizio", LATE_ARRIVAL: "Arrivo in ritardo", ORGANIZATIONAL_DELAY: "Ritardo organizzativo",
   NO_SHOW: "Paziente assente", CHECKED_IN: "Arrivo registrato", RESCHEDULED: "Appuntamento spostato", APPOINTMENT_CANCELLED: "Appuntamento annullato", CHECK_IN_RECTIFIED: "Arrivo rettificato",
   WRONG_APPOINTMENT_SELECTED: "Selezionato l’appuntamento sbagliato", WRONG_PATIENT_IDENTIFIED: "Paziente identificato in modo errato", PATIENT_NOT_PRESENT: "Paziente non presente", DUPLICATE_ARRIVAL_REGISTRATION: "Arrivo registrato due volte",

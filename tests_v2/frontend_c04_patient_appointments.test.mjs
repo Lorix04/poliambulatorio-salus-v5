@@ -8,15 +8,21 @@ import { appointmentTabs, patientChangeWindow } from "../frontend/v2/js/patient-
 const at = (iso) => Date.parse(iso);
 const visit = (status, starts_at) => ({ public_id: `${status}-${starts_at}`, status, starts_at });
 
-test("the change window mirrors the server rule: allowed until 24 hours before the visit", () => {
+// C10.2 A (owner decision D-C101-01 option B): the instant is the server's, carried by patient_change_window and evaluated
+// with the command predicate; the browser no longer passes its own clock. Same three facts as before: open at exactly 24 h,
+// closed one second later with the reason, nothing offered for a visit that is not BOOKED.
+test("the change window follows the server rule: allowed until 24 hours before the visit", () => {
   const row = visit("BOOKED", "2026-12-10T09:00:00Z");
-  assert.deepEqual(patientChangeWindow(row, at("2026-12-09T09:00:00Z")), { allowed: true, reason: null });
-  const late = patientChangeWindow(row, at("2026-12-09T09:00:01Z"));
+  const answer = (open, evaluated) => ({ ...row, patient_change_window: { open, closes_at: "2026-12-09T09:00:00+00:00", evaluated_at: evaluated } });
+  const exact = patientChangeWindow(answer(true, "2026-12-09T09:00:00+00:00"));
+  assert.equal(exact.allowed, true); assert.equal(exact.reason, null);
+  const late = patientChangeWindow(answer(false, "2026-12-09T09:00:01+00:00"));
   assert.equal(late.allowed, false);
   assert.match(late.reason, /24 ore/);
   assert.match(late.reason, /segreteria/);
   // a visit that is not BOOKED offers nothing and needs no explanation
-  assert.deepEqual(patientChangeWindow(visit("CANCELLED", "2026-12-20T09:00:00Z"), at("2026-12-09T09:00:00Z")), { allowed: false, reason: null });
+  const cancelled = patientChangeWindow({ ...visit("CANCELLED", "2026-12-20T09:00:00Z"), patient_change_window: null });
+  assert.equal(cancelled.allowed, false); assert.equal(cancelled.reason, null);
 });
 
 test("tabs: upcoming, past and all are three different views", () => {

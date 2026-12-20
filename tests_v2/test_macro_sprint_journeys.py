@@ -92,13 +92,30 @@ def macro_dataset(identity_database, owner_settings, runtime_settings):
 
 
 @contextmanager
-def local_application(runtime_settings, now, identity_delivery=None):
+def local_application(runtime_settings, now, identity_delivery=None, clock=None, qa_routes=None):
+    """C10.2: `clock` (default FrozenClock(now), unchanged for every existing caller) may be a settable test clock with an
+    `instant` attribute; only then the harness (not the application) exposes POST /__qa/clock {"instant": ISO-8601} on this
+    loopback-only test server, so a browser lane can move the server's injected clock while a page is open.
+    `qa_routes` (default None, unchanged for every existing caller) registers further harness-only /__qa/ routes on the
+    static side of this test server; the application itself is never changed."""
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        api = create_app(runtime_settings.model_copy(update={"trusted_origins": origin}), clock=FrozenClock(now),
+        api = create_app(runtime_settings.model_copy(update={"trusted_origins": origin}), clock=clock or FrozenClock(now),
                          identity_delivery=identity_delivery if identity_delivery is not None else InMemoryIdentityDelivery())
         spa = FastAPI(docs_url=None, openapi_url=None, redoc_url=None)
+
+        if clock is not None and hasattr(clock, "instant"):
+            @spa.post("/__qa/clock")
+            def set_clock(payload: dict):
+                instant = datetime.fromisoformat(payload["instant"])
+                if instant.utcoffset() is None:
+                    raise ValueError("aware instant required")
+                clock.instant = instant
+                return {"instant": clock.instant.isoformat()}
+
+        if qa_routes is not None:
+            qa_routes(spa)
 
         @spa.get("/staff/{route:path}")
         @spa.get("/patient/{route:path}")

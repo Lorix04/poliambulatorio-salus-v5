@@ -136,6 +136,11 @@ def verify_confirmation(run, doctor, encounter, reference):
     # C10.1 review F6: the dialog repeats the patient (doctor-pages.mjs contextRows "Paziente"), not just the row label.
     expect(confirm).to_contain_text(patient["display_name"])
     expect(confirm).to_contain_text("Referto")
+    # C10.2 C (BL-C101-10): the line above is met by the title «Finalizzare il referto?» alone; the report kind is the value of
+    # the «Referto» row (doctor-pages.mjs contextRows, reportLabel(report.report_type)), distinct from the title.
+    summary = confirm.locator(".state-dialog__summary")
+    rows = dict(zip(summary.locator("dt").all_inner_texts(), summary.locator("dd").all_inner_texts()))
+    assert rows.get("Referto") == "Referto di visita", rows
     run.action(doctor, "/finalize", lambda: button(confirm, "Finalizza").click(), 200)
     assert data(run.get(doctor, "/reports/" + report["public_id"]))["status"] == "FINAL"
 

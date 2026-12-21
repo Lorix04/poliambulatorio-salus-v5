@@ -411,6 +411,8 @@
 .patient-booking-steps li:before{top:1.08rem}
 .patient-booking-steps li>span{width:2.25rem;height:2.25rem}
 .patient-booking-layout{grid-template-columns:minmax(0,2.05fr) minmax(20.5rem,.95fr);gap:1.15rem}
+/* C11-QA phase 3: the booking page has no help card beside the form (doubled class: wins at every width). */
+.patient-booking-layout.patient-booking-layout--single{grid-template-columns:minmax(0,1fr)}
 .patient-booking-form{padding:1.3rem 1.25rem;gap:.78rem}
 .patient-booking-form>h2{font-size:1.38rem}
 .patient-booking-advanced{position:absolute!important;width:1px!important;height:1px!important;margin:-1px!important;overflow:hidden!important;clip:rect(0 0 0 0)!important;white-space:nowrap!important}
@@ -1806,7 +1808,7 @@
 .reception-booking-steps{display:grid;grid-template-columns:repeat(4,1fr);max-width:58rem;margin:.15rem auto 1.25rem;padding:0;list-style:none}.reception-booking-steps li{position:relative;display:grid;justify-items:center;gap:.35rem;color:var(--salus-secondary);font-size:.76rem;text-align:center}.reception-booking-steps li:not(:last-child)::after{content:"";position:absolute;z-index:0;top:1rem;left:calc(50% + 1.4rem);width:calc(100% - 2.8rem);height:2px;background:var(--salus-border)}.reception-booking-steps li.is-complete::after{background:var(--salus-primary)}.reception-booking-steps li>span{position:relative;z-index:1;display:grid;width:2rem;height:2rem;place-items:center;border:2px solid var(--salus-control-border);border-radius:50%;background:var(--salus-surface);color:var(--salus-secondary);font-weight:var(--font-weight-bold)}.reception-booking-steps li.is-active,.reception-booking-steps li.is-complete{color:var(--salus-primary-strong)}.reception-booking-steps li.is-active>span,.reception-booking-steps li.is-complete>span{border-color:var(--salus-primary);background:var(--salus-primary);color:var(--salus-on-primary)}
 .reception-booking-layout{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(19rem,.8fr);gap:1rem;align-items:start}.reception-booking-form{display:grid;gap:1rem}.reception-booking-card{padding:1.15rem}.reception-booking-section-head{display:grid;grid-template-columns:2.9rem minmax(0,1fr);align-items:start;gap:.75rem;margin-bottom:1rem}.reception-booking-section-icon{display:grid;width:2.75rem;height:2.75rem;place-items:center;border-radius:50%;background:var(--salus-light);color:var(--salus-primary)}.reception-booking-section-icon>.icon{width:1.35rem;height:1.35rem}.reception-booking-section-head h2{margin:.05rem 0 .15rem;font-size:1.18rem}.reception-booking-section-head p{margin:0;font-size:.8rem}.reception-booking-section-head .eyebrow{color:var(--salus-primary);font-size:.68rem;font-weight:var(--font-weight-bold);letter-spacing:.04em;text-transform:uppercase}.reception-booking-fields{gap:.75rem}.reception-booking-actions{display:flex;justify-content:flex-end;gap:.65rem}.reception-booking-guidance{position:sticky;top:calc(var(--header-height) + 1rem);padding:1.25rem;background:var(--salus-light)}.reception-booking-guidance>h2{margin:.7rem 0 .15rem;font-size:1.15rem}.reception-booking-guidance>p{margin:0 0 1rem}.reception-booking-guidance .reception-inline-info{margin-top:1rem;background:rgb(255 255 255 / 72%)}
 .reception-booking-results{display:grid;gap:1rem;margin-top:1rem}.reception-booking-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;padding:0;overflow:hidden}.reception-summary-fact{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:.65rem;min-height:4.6rem;padding:.85rem 1rem;border-right:1px solid var(--salus-border)}.reception-summary-fact:last-child{border-right:0}.reception-summary-fact>.icon{width:1.2rem;height:1.2rem;color:var(--salus-primary)}.reception-summary-fact>span{display:grid;gap:.08rem}.reception-summary-fact small{color:var(--salus-secondary);font-size:.72rem}
-.reception-availability-card{padding:1.1rem}.reception-date-tabs{display:flex;gap:.5rem;margin:.25rem 0 .8rem;overflow-x:auto}.reception-date-tab{display:grid;min-width:7rem;min-height:3.2rem;place-items:center;border:1px solid var(--salus-control-border);border-radius:var(--radius-sm);background:var(--salus-surface);color:var(--salus-heading);font:inherit}.reception-date-tab strong{text-transform:lowercase}.reception-date-tab small{color:var(--salus-secondary)}.reception-date-tab.is-active{border-color:var(--salus-primary);background:var(--salus-primary);color:var(--salus-on-primary)}.reception-date-tab.is-active small{color:var(--salus-on-primary)}
+.reception-availability-card{padding:1.1rem}.reception-date-tab{position:relative}.reception-date-tabs{display:flex;gap:.5rem;margin:.25rem 0 .8rem;overflow-x:auto}.reception-date-tab{display:grid;min-width:7rem;min-height:3.2rem;place-items:center;border:1px solid var(--salus-control-border);border-radius:var(--radius-sm);background:var(--salus-surface);color:var(--salus-heading);font:inherit}.reception-date-tab strong{text-transform:lowercase}.reception-date-tab small{color:var(--salus-secondary)}.reception-date-tab.is-active{border-color:var(--salus-primary);background:var(--salus-primary);color:var(--salus-on-primary)}.reception-date-tab.is-active small{color:var(--salus-on-primary)}
 .reception-slot-list{display:grid;border:1px solid var(--salus-border);border-radius:var(--radius-sm);overflow:hidden}.reception-slot-row{display:grid;grid-template-columns:6.1rem minmax(10rem,1.2fr) minmax(10rem,1.15fr) 7rem 8.5rem;align-items:center;gap:.65rem;width:100%;min-height:4.5rem;border:0;border-bottom:1px solid var(--salus-border);background:var(--salus-surface);padding:.6rem .75rem;color:var(--salus-text);font:inherit;text-align:left}.reception-slot-row:last-child{border-bottom:0}.reception-slot-row:hover,.reception-slot-row:focus-visible{background:var(--salus-light)}.reception-slot-row__time,.reception-slot-row__detail,.reception-slot-row__price{display:flex;align-items:center;gap:.55rem}.reception-slot-row__time>.icon,.reception-slot-row__detail>.icon,.reception-slot-row__price>.icon{width:1.1rem;height:1.1rem;color:var(--salus-primary)}.reception-slot-row__detail>span,.reception-slot-row__price>span{display:grid}.reception-slot-row small{color:var(--salus-secondary);font-size:.72rem}.reception-slot-row>.button{min-height:2.45rem;pointer-events:none}
 .reception-booking-review{display:grid;gap:1rem;max-width:62rem;margin:0 auto}.reception-review-header{display:flex;align-items:end;justify-content:space-between;gap:1rem}.reception-review-header h2{margin:.1rem 0;font-size:1.75rem}.reception-review-header p{margin:0}.reception-review-card{padding:1.2rem}.reception-review-patient{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:.8rem;border-bottom:1px solid var(--salus-border);padding-bottom:1rem}.reception-review-patient h3{margin:.1rem 0;font-size:1.2rem}.reception-review-patient p{margin:0;color:var(--salus-secondary)}.reception-review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:.25rem}.reception-review-grid .reception-summary-fact{border-right:0;border-bottom:1px solid var(--salus-border)}.reception-review-actions{display:flex;justify-content:space-between;gap:.75rem}.reception-review-actions .button{min-width:12rem}.reception-booking-success{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:1rem;border:1px solid var(--salus-border);border-radius:var(--radius-md);background:var(--salus-success-surface);padding:1.35rem}.reception-success-icon{display:grid;width:4rem;height:4rem;place-items:center;border-radius:50%;background:var(--salus-success);color:var(--salus-on-primary)}.reception-success-icon>.icon{width:2rem;height:2rem}.reception-booking-success__copy h2{margin:0;color:var(--salus-success-text)}.reception-booking-success__copy>p{margin:.18rem 0 .55rem}.reception-success-facts{display:flex;flex-wrap:wrap;gap:.5rem 1rem}.reception-success-facts .reception-summary-fact{display:flex;min-height:0;border:0;padding:0;font-size:.82rem}.reception-booking-success__actions{display:grid;gap:.55rem;min-width:12rem}
 
@@ -2573,6 +2575,73 @@
 .patient-privacy-section .patient-access-filter{width:min(24rem,100%);margin:0 0 .25rem}
 /* C04.1 F61: first-availability card reuses the summary list and the confirmation note */
 .patient-first-card{display:grid;gap:1rem}.patient-first-card>h2{margin:0}.patient-first-card>.muted{margin:-.5rem 0 0}.patient-first-card__facts{border-top:1px solid var(--salus-border)}.patient-first-card__actions{margin-top:0}
+/* C11 P1/P2/P3 (owner mockup 01_paziente_dettaglio_sposta_annulla_mobile): Patient visit detail. The action bar sits above
+   the bottom navigation while that navigation is fixed (below 64rem); from 64rem it follows the content. */
+.patient-main.visit-detail{width:min(40rem,calc(100% - 3rem));padding-top:2rem}
+.visit-detail .visit-detail__back{display:inline-flex;align-items:center;gap:4px;min-height:0;margin:0;color:var(--salus-primary);font-size:13px;font-weight:400}
+.visit-detail .visit-detail__back .icon{width:1rem;height:1rem}
+.visit-detail__state{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--salus-badge-neutral-surface);color:var(--salus-text-secondary);font-size:13px}
+.visit-detail__state .icon{flex:none;width:18px;height:18px}
+.visit-detail__state--moved{align-items:flex-start;background:var(--salus-success-surface);color:var(--salus-success-text)}
+.visit-detail__state-text{display:grid;gap:4px;min-width:0}.visit-detail__state-text>strong{font-size:14px}
+.visit-detail__compare{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0;color:var(--salus-text-secondary)}
+.visit-detail__compare .icon{width:14px;height:14px;color:var(--salus-success-text)}.visit-detail__compare>strong{color:var(--salus-success-text);font-weight:600}
+.visit-detail__compare-label{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.visit-detail__state:focus{outline:0}
+.visit-detail__state:focus-visible{outline:2px solid var(--salus-primary);outline-offset:2px}
+.visit-detail>section>.alert{margin-top:10px}
+.visit-detail .patient-appointment-detail.visit-detail__content{display:block;padding:0;border:0;background:none;box-shadow:none}
+.visit-detail__content.is-cancelled{opacity:.55}
+.visit-detail__hero{display:flex;align-items:center;gap:14px;margin-top:10px}
+.visit-detail__date{display:flex;flex:none;flex-direction:column;align-items:center;width:70px;padding:8px 0;border-radius:14px;background:var(--salus-primary-surface);color:var(--salus-primary-strong);text-align:center}
+.is-cancelled .visit-detail__date{background:var(--salus-badge-neutral-surface);color:var(--salus-text-secondary)}
+.visit-detail__weekday,.visit-detail__month{font-size:11px}
+.visit-detail__weekday{letter-spacing:.06em}
+.visit-detail__day{font-family:var(--font-display);font-size:27px;font-weight:700;line-height:1.1;letter-spacing:-.01em}
+.visit-detail__heading{min-width:0}
+.visit-detail__heading h1{margin:0;font-size:21px;line-height:1.25;letter-spacing:-.01em}
+.visit-detail__meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}
+.visit-detail__pill{padding:3px 10px;border-radius:999px;background:var(--salus-primary-surface);color:var(--salus-primary-strong);font-size:12px}
+.visit-detail__pill--neutral{background:var(--salus-badge-neutral-surface);color:var(--salus-text-secondary)}
+.visit-detail__time{display:inline-flex;align-items:center;gap:4px;color:var(--salus-text-secondary);font-size:14px}
+.visit-detail__time .icon{width:14px;height:14px}
+.visit-detail__facts{margin-top:16px;border:1px solid var(--salus-border);border-radius:16px;background:var(--salus-surface)}
+.visit-detail__fact{padding:12px 14px;border-bottom:1px solid var(--salus-border)}
+.visit-detail__pair{display:grid;grid-template-columns:1fr 1fr}
+.visit-detail__pair .visit-detail__fact{border-bottom:0}
+.visit-detail__pair .visit-detail__fact+.visit-detail__fact{border-left:1px solid var(--salus-border)}
+.visit-detail__pair.is-single{grid-template-columns:1fr}
+.visit-detail__facts>.visit-detail__fact:last-child{border-bottom:0}
+.visit-detail__label{margin:0;color:var(--salus-text-secondary);font-size:12px;line-height:normal}
+.visit-detail__value{margin:2px 0 0;font-size:15px;font-weight:500;line-height:normal}
+.visit-detail__tip{display:flex;align-items:flex-start;gap:10px;margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--salus-badge-neutral-surface)}
+.visit-detail__tip .icon{flex:none;width:18px;height:18px;margin-top:1px;color:var(--salus-text-secondary)}
+.visit-detail__tip p{margin:0;color:var(--salus-text-secondary);font-size:13px;line-height:1.5}
+.visit-detail__content>.alert{margin-top:12px}
+.visit-detail__help{display:flex;align-items:center;gap:12px;margin-top:12px;padding:10px 12px;border:1px solid var(--salus-border);border-radius:12px;background:var(--salus-surface)}
+.visit-detail__help-icon{display:flex;flex:none;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background:var(--salus-primary-surface);color:var(--salus-primary-strong)}
+.visit-detail__help-icon .icon{width:18px;height:18px}
+.visit-detail__help-title{margin:0;font-family:var(--font);font-size:14px;font-weight:500;letter-spacing:0}
+.visit-detail__help p{margin:0;color:var(--salus-text-secondary);font-size:12px}
+.visit-detail .patient-appointment-detail__actions.visit-detail__bar{display:grid;grid-template-columns:1fr;gap:10px;margin-top:16px;padding:12px 0 0;border-top:1px solid var(--salus-border)}
+.visit-detail .visit-detail__bar[hidden]{display:none}
+.visit-detail .visit-detail__bar.has-pair{grid-template-columns:1fr 1fr}
+.visit-detail .visit-detail__bar.has-pair>.patient-appointment-detail__note,.visit-detail .visit-detail__bar.has-pair>.button:not(.visit-detail__move):not(.visit-detail__cancel){grid-column:1/-1}
+.visit-detail .visit-detail__bar .button{min-height:46px;border-radius:12px;font-size:14px;font-weight:500;justify-content:center;gap:6px}
+.visit-detail .visit-detail__bar .button .icon{width:15px;height:15px}
+.visit-detail .visit-detail__bar .visit-detail__move,.visit-detail .visit-detail__bar .visit-detail__book{border-color:var(--salus-primary);background:var(--salus-primary);color:var(--salus-on-primary)}
+.visit-detail .visit-detail__bar .visit-detail__cancel{border:1px solid var(--salus-danger);background:var(--salus-surface);color:var(--salus-danger)}
+.visit-detail .visit-detail__bar .patient-appointment-detail__note{display:flex;align-items:flex-start;gap:8px;margin:0;color:var(--salus-text-secondary);font-size:13px}
+.visit-detail .visit-detail__bar .patient-appointment-detail__note .icon{flex:none;width:16px;height:16px;margin-top:2px}
+@media (max-width:63.99rem){
+  .patient-main.visit-detail{width:calc(100% - 32px);padding-top:12px}
+  .patient-main.visit-detail.has-action-bar{padding-bottom:calc(5.5rem + env(safe-area-inset-bottom, 0px))}
+  .visit-detail .patient-appointment-detail__actions.visit-detail__bar{position:fixed;z-index:calc(var(--z-header) - 1);right:0;bottom:4.85rem;left:0;margin:0;padding:12px 16px;border-top:1px solid var(--salus-border);background:var(--salus-surface)}
+}
+@media (min-width:64rem){
+  .visit-detail__heading h1{font-size:26px}
+}
+
 /* C03 FASE J polish (real-Chrome findings J-UI-01/02/07/10), Reception selectors only */
 .reception-table .reception-row-actions .button{white-space:nowrap}
 .reception-search-input:focus-within{border-color:var(--salus-focus);outline:var(--focus-width,2px) solid var(--salus-focus);outline-offset:2px}

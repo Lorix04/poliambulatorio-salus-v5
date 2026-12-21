@@ -1,7 +1,8 @@
-import { alertBox, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pageHeader,
+import { alertBox, emptyState, formatDate, h, loadingState, mountDialog, pageHeader,
   serviceError, setBusy, summaryList, validationSummary } from "./components.mjs";
 import { blocksRetry, busyText, commandOutcome, confirmedText, rateLimitedText, sessionText } from "./manager-logic.mjs";
 import { createAvailabilityRuleList } from "./availability-rule-list.mjs";
+import { collectAllPages } from "./pagination-state.mjs";
 
 const TIME_ZONE = "Europe/Rome";
 const OFFSET = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, timeZoneName: "longOffset" });
@@ -86,6 +87,13 @@ function addOffsets(grid, kind, label, input) {
   };
 }
 
+/** C11-QA Q-14: booked visits of one practitioner at one site whose Rome-time interval overlaps `start`–`end` of `day`. */
+export function bookedInWindow(rows, { practitioner, location, day, start, end }) {
+  const local = (value) => CIVIL.format(new Date(value)).replace(" ", "T");
+  return rows.filter((row) => row.practitioner_public_id === practitioner && row.location_public_id === location
+    && local(row.starts_at) < `${day}T${end}` && local(row.ends_at) > `${day}T${start}`).length;
+}
+
 /** R01-BL-22: what the server guarantees about a rule not registered. A conflict may be corrected here (another interval). */
 export function availabilityFailure(error) {
   const outcome = commandOutcome(error); const nothing = "la regola non è stata registrata";
@@ -97,7 +105,7 @@ export function availabilityFailure(error) {
   return { text, blocked: outcome !== "conflict" && blocksRetry(outcome) };
 }
 
-function showConfirmation({ payload, rows, command, onSuccess, trigger, signal }) {
+function showConfirmation({ payload, rows, command, onSuccess, trigger, signal, warning = null }) {
   const cancel = h("button", { type: "button", className: "button button--secondary", text: "Indietro" });
   const confirm = h("button", { type: "button", className: "button", text: "Conferma" });
   const feedback = h("div");
@@ -105,7 +113,7 @@ function showConfirmation({ payload, rows, command, onSuccess, trigger, signal }
     h("div", { className: "dialog__body" },
       h("h2", { id: "availability-confirm-title", text: "Conferma registrazione" }),
       h("p", { text: "Controlla il periodo e le risorse interessate prima di registrare la regola." }),
-      summaryList(rows), feedback),
+      warning ? alertBox(warning, "warning") : null, summaryList(rows), feedback),
     h("div", { className: "dialog__actions" }, cancel, confirm));
   cancel.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => { if (confirm.disabled && cancel.disabled) event.preventDefault(); });
@@ -148,10 +156,10 @@ function formFor(kind, api, catalogs, state) {
     grid.append(field(label, node));
     return node;
   };
-  if (kind !== "block") select("location_public_id", "Sede", optionsFor(catalogs.sites, (site) => labelWithCode(site.name, site.code)));
+  if (kind !== "block") select("location_public_id", "Sede", optionsFor(catalogs.sites, (site) => site.name)   /* C11-QA Q-06: names, no internal codes */);
   if (kind === "template" || kind === "exception") {
     select("practitioner_public_id", "Professionista", optionsFor(catalogs.practitioners, (row) =>
-      [row.display_name, row.employee_code].filter(Boolean).join(" · ")));
+      row.display_name));
     select("service_public_id", "Prestazione", optionsFor(catalogs.services, (row) => row.name),
       { required: false, placeholder: "Tutte le prestazioni compatibili" });
     if (kind === "template") select("weekday", "Giorno della settimana", WEEKDAYS.map((label, index) => [index, label]));
@@ -171,7 +179,7 @@ function formFor(kind, api, catalogs, state) {
   let endOffset;
   if (kind === "block") {
     select("room_public_id", "Stanza", optionsFor(catalogs.rooms, (room) =>
-      [room.location_name, room.name, room.code].filter(Boolean).join(" · ")));
+      [room.location_name, room.name].filter(Boolean).join(" · ")));
     const starts = input("starts_at", "Inizio blocco", "datetime-local");
     const ends = input("ends_at", "Fine blocco", "datetime-local");
     startOffset = addOffsets(grid, kind, "Offset dell’inizio", starts);
@@ -189,7 +197,7 @@ function formFor(kind, api, catalogs, state) {
   function showScope() {
     const sites = kind === "block" ? catalogs.rooms : catalogs.sites;
     const resource = sites.find(row => row.public_id === siteControl.value);
-    const site = kind === "block" ? resource?.location_name : labelWithCode(resource?.name, resource?.code);
+    const site = kind === "block" ? resource?.location_name : resource?.name;
     scopeValue.textContent = site || (kind === "block"
       ? "Scegli una stanza per identificare la sede."
       : "Scegli la sede a cui applicare la regola.");
@@ -204,7 +212,7 @@ function formFor(kind, api, catalogs, state) {
     event.target.setCustomValidity("");
     state.drafts.add(kind);
   });
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     for (const control of form.elements) control.setCustomValidity?.("");
     const initial = Object.fromEntries(new FormData(form));
@@ -248,15 +256,28 @@ function formFor(kind, api, catalogs, state) {
     if (kind === "block") rows.push(["Stanza", selectedLabel(form, "room_public_id")],
       ["Inizio", initial.starts_at.replace("T", " ")], ["Fine", initial.ends_at.replace("T", " ")]);
     if (initial.reason) rows.push(["Motivo", initial.reason]);
+    // C11-QA Q-14: removing hours does not move or cancel booked visits; say how many stay without the practitioner.
+    let warning = null;
+    if (kind === "exception" && initial.kind === "REMOVE") {
+      setBusy(review, true, "Verifica delle visite…");
+      try {
+        const booked = await collectAllPages((page, size) => api.listAppointments({ local_date: day, status: "BOOKED", page, page_size: size }));
+        const count = bookedInWindow(booked.items, { practitioner: initial.practitioner_public_id, location: initial.location_public_id, day, start, end });
+        rows.push(["Visite già prenotate", count ? `${count} nell’orario rimosso` : "Nessuna nell’orario rimosso"]);
+        if (count) warning = `${count === 1 ? "1 visita prenotata resta" : `${count} visite prenotate restano`} in agenda con questo professionista: la regola non le sposta né le annulla. Avvisa i pazienti e spostale prima o dopo aver confermato.`;
+      } catch {
+        warning = "Non è stato possibile verificare le visite già prenotate in questo orario: controlla l’agenda prima di confermare.";
+      } finally { setBusy(review, false); }
+    }
     showConfirmation({
-      payload: initial, rows, command: api[operation.command], trigger: review, signal: state.signal,
+      payload: initial, rows, command: api[operation.command], trigger: review, signal: state.signal, warning,
       onSuccess(receipt) {
         form.reset();
         showScope();
         startOffset?.sync();
         endOffset?.sync();
         state.drafts.delete(kind);
-        const notice = alertBox(`Registrazione salvata. ${operation.label}. Riferimento ${receipt.public_id}.`, "success");
+        const notice = alertBox(`Registrazione salvata. ${operation.label}.`, "success");
         notice.removeAttribute("role");
         state.receipt.replaceChildren(notice);
         state.inventory.showCreated(kind, initial.location_public_id);

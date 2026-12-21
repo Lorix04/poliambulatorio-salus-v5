@@ -35,7 +35,8 @@ export function displayName(session) { return session?.patient?.display_name || 
 export function formatDate(value, options = { dateStyle: "medium" }) { if (!value) return "Non disponibile"; const date = new Date(value); return Number.isNaN(date.valueOf()) ? String(value) : new Intl.DateTimeFormat("it-IT", options).format(date); }
 export function statusBadge(code) { const [label, tone] = STATUS[code] || [String(code || "Non disponibile").replaceAll("_", " "), ""]; return h("span", { className: `badge${tone ? ` badge--${tone}` : ""}`, dataset: { status: code || "" }, text: label }); }
 export function loadingState(label = "Caricamento…") { return h("div", { role: "status", "aria-busy": "true" }, h("p", { text: label }), h("div", { className: "skeleton skeleton--row", "aria-hidden": "true" }), h("div", { className: "skeleton skeleton--row", "aria-hidden": "true" })); }
-export function emptyState(title, message, action) { const body = h("div", { className: "empty-state" }, h("span", { className: "empty-state__icon", "aria-hidden": "true" }, icon("circle")), h("h2", { text: title }), h("p", { className: "muted", text: message })); if (action) body.append(action); return body; }
+// C11-QA (REGOLE §3/§4.12): an icon of meaning, never the empty circle; callers pass the specific one.
+export function emptyState(title, message, action, iconName = "info") { const body = h("div", { className: "empty-state" }, h("span", { className: "empty-state__icon", "aria-hidden": "true" }, icon(iconName)), h("h2", { text: title }), h("p", { className: "muted", text: message })); if (action) body.append(action); return body; }
 export function serviceError(error, retry, { title: retryableTitle, message: retryableMessage, icon: retryableIcon = "settings", className = "", headingLevel = 2 } = {}) {
   const status = Number(error?.status);
   const unauthenticated = status === 401;

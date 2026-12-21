@@ -340,7 +340,9 @@ def case(p, key):
         area = p.locator("textarea[name=body]")
         area.fill("Testo non ancora salvato")
         p.set_input_files("input[type=file]", files=[{"name": "esame.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 synthetic"}])
-        expect(p.locator(".doctor-document-list")).to_contain_text("esame.pdf")
+        # C11 D-FIG-54: the server stores every file as document.<ext>; the row shows type, size and upload time
+        expect(p.locator(".doctor-document-list")).to_contain_text("Documento PDF")
+        expect(p.locator(".doctor-document-list")).to_contain_text("2 KB · Caricato il 08/11/2026 alle 12:30")
         expect(area).to_have_value("Testo non ancora salvato")
         assert len(calls(p, "getEncounter")) == before, "the whole page was reloaded"
         return {}

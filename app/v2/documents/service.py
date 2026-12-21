@@ -236,9 +236,11 @@ class DocumentService:
 
     @staticmethod
     def summary(row):
-        # C04 D6: display metadata only (the stored name is always the generic document.<ext>); never storage key or hash
+        # C04 D6: display metadata only (the stored name is always the generic document.<ext>); never storage key or hash.
+        # C11 D-FIG-54: the upload time tells two attachments apart in the Doctor and Patient lists.
         return {"public_id": str(row.public_id), "kind": row.kind, "category": row.category, "status": row.status, "version": row.version,
-                "file_name": row.display_filename, "mime_type": row.detected_mime, "size_bytes": row.byte_size}
+                "file_name": row.display_filename, "mime_type": row.detected_mime, "size_bytes": row.byte_size,
+                "created_at": row.created_at.isoformat() if row.created_at else None}
 
     def _audit(self, db, principal, code, row, request_id, *, outcome=None, reason=None):
         outcome = outcome or ("FAILURE" if code == "DOCUMENT_INTEGRITY_FAILED" else "SUCCESS")

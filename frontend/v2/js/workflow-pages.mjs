@@ -4,13 +4,15 @@ import {
 } from "./components.mjs";
 import { collectAllPages, normalizePage } from "./pagination-state.mjs";
 import { icon } from "./icons.mjs";
+import { datePicker, stripDayLabel } from "./date-picker.mjs";
+import { patientChangeSheet, visitDateBox, visitFacts } from "./patient-change-sheet.mjs";
 import { NOTIFICATIONS_CHANGED, notificationTarget } from "./audit-notifications.mjs";
 import { appointmentFacts, iconFacts, patientCatalog, reportServiceLabel, reportTitle } from "./patient-pages.mjs";
 import { appointmentStatusCode, reportStatusText } from "./clinical-projections.mjs";
 import { describeSlotAlternatives, patientAppointmentError } from "./scheduling-appointments.mjs";
 import { ACCESS_LOG_FILTERS, accessCountText, accessRowView, consentRowView, PURPOSE_NOTE } from "./patient-privacy-logic.mjs";
 import { appointmentTabs, changedSince, patientChangeWindow, PATIENT_STALE_TEXT, PATIENT_WINDOW_LIMITS, uniquePatientSlots } from "./patient-logic.mjs";
-import { AFTER_START_RESCHEDULE_REASONS, RECTIFICATION_REASONS, administrativeTimeline, agendaTitle, bookingFailure, closureState, commandDialogFailure, commandSettles, homonymMatches, isVisitDay, lastCheckInAt, patientChoiceFacts, receptionStatusCode, rectificationFailure, startedAlready, visitDayHint } from "./reception-logic.mjs";
+import { AFTER_START_RESCHEDULE_REASONS, RECTIFICATION_REASONS, administrativeTimeline, agendaTitle, bookingFailure, closureState, commandDialogFailure, commandSettles, homonymMatches, isVisitDay, lastCheckInAt, maskFiscalCode, patientChoiceFacts, receptionStatusCode, rectificationFailure, staffPatientIdentity, startedAlready, visitDayHint } from "./reception-logic.mjs";
 
 const PAGE_SIZE = 25;
 const ROME_TZ = "Europe/Rome";
@@ -441,7 +443,7 @@ function receptionAgendaTable(rows, catalog, canCheckIn, now = Date.now()) {
         h("strong", { text: row.service_name }), siteName ? h("small", { text: siteName }) : null,
         // C03.1 U4: shown only where the Stanza column folds (intermediate desktop widths), so the room stays readable.
         roomLabel !== "—" ? h("small", { className: "reception-room-inline", text: roomLabel }) : null)),
-      h("td", { "data-label": "Professionista" }, h("span", { className: "reception-cell-stack" }, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Assegnato" }), practitioner?.registration_scheme ? h("small", { text: practitioner.registration_scheme }) : null)),
+      h("td", { "data-label": "Professionista" }, h("span", { className: "reception-cell-stack" }, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Assegnato" }))),
       h("td", { "data-label": "Stanza", text: roomLabel }),
       h("td", { "data-label": "Stato" }, statusBadge(receptionStatusCode(row)),
         row.late ? h("small", { className: "reception-late", text: "Arrivo in ritardo" }) : null,
@@ -488,7 +490,7 @@ export function receptionPatients({ reception }) {
     for (const row of items) table.tBodies[0].append(h("tr", {},
       h("td", { "data-label": "Paziente" }, h("div", { className: "reception-person reception-person--compact" }, h("span", { className: "reception-avatar", text: `${row.first_name?.[0] || ""}${row.last_name?.[0] || ""}`.toUpperCase() }), h("span", { className: "reception-person__copy" }, h("strong", { text: `${row.first_name} ${row.last_name}` })))),
       h("td", { "data-label": "Data di nascita", text: formatDate(row.date_of_birth) }),
-      h("td", { "data-label": "Codice fiscale", text: row.fiscal_code || "Non disponibile" }),
+      h("td", { "data-label": "Codice fiscale", text: maskFiscalCode(row.fiscal_code) || "Non disponibile" }),
       h("td", { "data-label": "Contatto" }, h("span", { className: "reception-cell-stack" }, h("span", { text: row.email || "Non disponibile" }), row.phone ? h("small", { text: row.phone }) : null)),
       h("td", { "data-label": "Stato" }, statusBadge(row.status || "ACTIVE")),
       h("td", { "data-label": "Azioni" }, h("a", { className: "button button--secondary button--compact", href: `/app/reception/patients/${row.public_id}`, "data-route": true, text: "Apri" }))
@@ -588,7 +590,7 @@ async function allCatalog(api, { includeRooms = false } = {}) {
     includeRooms ? collectAllPages((page, size) => api.listRooms(page, size)).catch(() => ({ items: [] })) : { items: [] },
   ]);
   return { services: services.items, locations: locations.items, practitioners: practitioners.items,
-    roomLabels: new Map(rooms.items.map((room) => [room.public_id, [room.name, room.code].filter(Boolean).join(" · ")])) };
+    roomLabels: new Map(rooms.items.map((room) => [room.public_id, room.name || "Ambulatorio assegnato"])) };   // C11-QA Q-06: no room code
 }
 
 // C10.2.1 EXT-C102-03: a Patient command refused locally because the detail it was offered from is no longer reliable.
@@ -835,11 +837,6 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
       const selected = () => ({ patient: chosenPatient, service: catalog.services.find((item) => item.public_id === serviceSelect.value), location: catalog.locations.find((item) => item.public_id === locationSelect.value) });
       const filters = (dateOverride = null) => ({ service_public_id: serviceSelect.value, location_public_id: locationSelect.value, date_from: dateOverride || bookingDate.value, date_to: dateOverride || bookingDate.value, practitioner_public_id: practitionerSelect.value || undefined });
       const invalidate = () => { scheduling.invalidateSlot(); review.hidden = true; review.replaceChildren(); slots.replaceChildren(); bookingLayout.hidden = false; setStep(chosenPatient ? 2 : 1); setPageCopy("Nuova prenotazione", "Segui i passaggi per prenotare una visita per il paziente."); };
-      const changeBookingDate = () => {
-        invalidate();
-        bookingDate.scrollIntoView({ block: "center" });
-        bookingDate.focus({ preventScroll: true });
-      };
       serviceSelect.addEventListener("change", invalidate); locationSelect.addEventListener("change", invalidate); practitionerSelect.addEventListener("change", invalidate); bookingDate.addEventListener("change", invalidate);
       const patientFact = (name, value, secondary = null, className = "") => h("div", { className: `reception-summary-fact${className ? ` ${className}` : ""}` }, icon(name), h("span", {}, h("strong", { text: value }), secondary ? h("small", { text: secondary }) : null));
 
@@ -847,10 +844,10 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
         scheduling.selectSlot(slot); const { patient, service, location } = selected(); const practitioner = catalog.practitioners.find((item) => item.public_id === slot.practitioner_public_id); const parts = appointmentLongParts(slot.starts_at);
         setPageCopy("Conferma prenotazione", "Verifica i dettagli e completa la prenotazione.", "Disponibilità");
         const summaryRows = [
-          ["user-round", "Paziente", patient ? `${patient.first_name} ${patient.last_name}` : "Paziente", patient ? [formatDate(patient.date_of_birth), patient.fiscal_code].filter(Boolean).join(" · ") : null],
+          ["user-round", "Paziente", patient ? `${patient.first_name} ${patient.last_name}` : "Paziente", patient ? staffPatientIdentity(patient) || null : null],
           ["activity", "Prestazione", service?.name || "Prestazione", null],
           ["calendar-days", "Data e ora", parts.date, parts.time],
-          ["user-round", "Professionista", practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista disponibile", practitioner?.registration_scheme || null],
+          ["user-round", "Professionista", practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista disponibile", null],
           ["map-pin", "Sede", location?.name || "Sede", catalog.roomLabels.get(slot.room_public_id) || "Ambulatorio assegnato"],
           ["clock", "Durata", service?.duration_minutes ? `${service.duration_minutes} minuti` : "Non indicata", null],
           ["euro", "Tariffa", money(service?.price_amount, service?.price_currency), null],
@@ -897,7 +894,8 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
           let slotLost = false;
           review.querySelector(".reception-booking-failure")?.remove();
           try {
-            const appointment = await scheduling.book(chosenPatient.public_id); setStep(4);
+            const appointment = await scheduling.book(chosenPatient.public_id); setStep(5);
+            setPageCopy("Nuova prenotazione", "La visita è stata registrata in agenda.", "Agenda");   // C11-QA Q-10 (D-FIG-21): the card h2 says «Prenotazione confermata»
             // C03-F18: a confirmed booking cannot be edited into a second booking from this summary.
             review.querySelectorAll(".reception-review-modify").forEach((button) => button.remove());
             const successCard = h("section", { className: "reception-booking-success", role: "status", tabindex: "-1" }, h("span", { className: "reception-success-icon" }, icon("circle-check-big")), h("div", { className: "reception-booking-success__copy" }, h("h2", { text: "Prenotazione confermata" }), h("p", { text: "La prenotazione è stata registrata con successo." }), h("div", { className: "reception-success-facts" }, patientFact("user-round", patient ? `${patient.first_name} ${patient.last_name}` : "Paziente"), patientFact("activity", appointment.service_name || service?.name || "Prestazione"), patientFact("calendar-days", dateTime(appointment.starts_at)), patientFact("map-pin", location?.name || "Sede"))), h("div", { className: "reception-booking-success__actions" }, routeButton(`/app/reception/appointments/${appointment.public_id}`, "Apri appuntamento"), routeButton("/app/reception/agenda", "Vai all’agenda", true), h("button", { className: "button button--quiet", type: "button", text: "Nuova prenotazione", onClick: resetBooking })));
@@ -922,6 +920,8 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
         const tabs = h("div", { className: "reception-date-tabs", role: "group", "aria-label": "Date disponibilità" });
         const list = h("div", { className: "reception-slot-list" });
         const selectedBar = h("div", { className: "reception-selected-slot", hidden: true });
+        // C11-QA Q-08: «Continua» without a time says why, next to the button (REGOLE §4.14).
+        const continueHint = h("p", { className: "field__error", role: "alert", tabindex: "-1", hidden: true, text: "Scegli un orario dall’elenco per continuare." });
         let chosenSlot = null;
         const setSelectedRow = (selectedRow) => {
           for (const row of list.querySelectorAll(".reception-slot-row")) {
@@ -935,8 +935,19 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
           }
         };
         const renderSelectedBar = (slot, practitioner) => { const parts = appointmentLongParts(slot.starts_at); selectedBar.hidden = false; selectedBar.replaceChildren(h("span", { className: "reception-selected-slot__check" }, icon("check")), h("div", {}, h("strong", { text: "Orario selezionato" }), h("span", { text: `${parts.date} · ${parts.time}` })), h("div", { className: "reception-selected-slot__meta" }, icon("user-round"), h("span", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista" }), h("small", { text: catalog.roomLabels.get(slot.room_public_id) || "Ambulatorio assegnato" }))), h("button", { className: "button button--quiet button--compact", type: "button", text: "Cambia orario", onClick: () => { chosenSlot = null; selectedBar.hidden = true; setSelectedRow(null); } })); };
+        // C11-QA Q-07 (REGOLE §4.12): an empty day offers the first day with free times (same service, site and practitioner).
+        const firstDayButton = (from) => h("button", { className: "button button--secondary", type: "button", onClick: async (event) => {
+          const button = event.currentTarget; setBusy(button, true);
+          try {
+            const slot = await api.firstAvailable({ ...filters(from), date_to: addCivilDays(from, 59) });
+            if (!slot?.starts_at) { button.replaceWith(h("p", { className: "muted", role: "status", text: "Nessun orario libero nei prossimi 60 giorni." })); return; }
+            const [year, month, day] = dayInRome(new Date(slot.starts_at)).split("-").map(Number);
+            baseDate.setFullYear(year, month - 1, day); buildTabs(); tabs.querySelector(".reception-date-tab")?.click();
+          } catch (error) { if (error.name !== "AbortError") list.replaceChildren(serviceError(error)); }
+          finally { if (button.isConnected) setBusy(button, false); }
+        } }, icon("calendar-days"), h("span", { text: "Vai al primo giorno disponibile" }));
         const renderSlotRows = (rows) => {
-          list.replaceChildren(); if (!rows.length) { list.append(emptyState("Nessuna disponibilità", "Scegli un’altra data.")); return; }
+          list.replaceChildren(); if (!rows.length) { list.append(emptyState("Nessuna disponibilità", "Scegli un’altra data.", firstDayButton(bookingDate.value), "calendar-x")); return; }
           const choices = describeSlotAlternatives(rows);
           for (const slot of rows) {
             const practitioner = catalog.practitioners.find((item) => item.public_id === slot.practitioner_public_id); const slotLocation = catalog.locations.find((item) => item.public_id === slot.location_public_id) || location;
@@ -945,19 +956,28 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
               practitioner && (practitioner.first_name + " " + practitioner.last_name), room].filter(Boolean).join(" · ");
             const selectButton = h("button", { className: "button button--secondary reception-slot-select", type: "button",
               text: "Seleziona", "aria-pressed": "false", "aria-label": "Seleziona " + description, "data-description": description });
-            const row = h("div", { className: "reception-slot-row" }, h("span", { className: "reception-slot-row__time" }, h("strong", { text: formatDate(slot.starts_at, { timeStyle: "short", timeZone: ROME_TZ }) })), h("span", { className: "reception-slot-row__detail" }, icon("user-round"), h("span", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista disponibile" }), practitioner?.registration_scheme ? h("small", { text: practitioner.registration_scheme }) : null)), h("span", { className: "reception-slot-row__detail" }, icon("door-open"), h("span", {}, h("strong", { text: room }), slot.room_floor ? h("small", { text: slot.room_floor }) : null)), h("span", { className: "reception-slot-row__price" }, icon("euro"), h("span", {}, h("strong", { text: money(service?.price_amount, service?.price_currency) }), h("small", { text: "Tariffa privata" }))), selectButton);
+            const row = h("div", { className: "reception-slot-row" }, h("span", { className: "reception-slot-row__time" }, h("strong", { text: formatDate(slot.starts_at, { timeStyle: "short", timeZone: ROME_TZ }) })), h("span", { className: "reception-slot-row__detail" }, icon("user-round"), h("span", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista disponibile" }))), h("span", { className: "reception-slot-row__detail" }, icon("door-open"), h("span", {}, h("strong", { text: room }), slot.room_floor ? h("small", { text: slot.room_floor }) : null)), h("span", { className: "reception-slot-row__price" }, icon("euro"), h("span", {}, h("strong", { text: money(service?.price_amount, service?.price_currency) }), h("small", { text: "Tariffa privata" }))), selectButton);
             selectButton.onclick = () => { chosenSlot = slot; setSelectedRow(row); renderSelectedBar(slot, practitioner); };
             list.append(row);
           }
         };
         const searchDate = async (value) => { bookingDate.value = value; list.replaceChildren(loadingState("Ricerca disponibilità…")); try { const found = await scheduling.search(filters(value)); renderSlotRows(found); } catch (error) { if (error.name !== "AbortError") list.replaceChildren(serviceError(error)); } };
         const baseDate = new Date(`${selectedDate}T12:00:00`);
-        const buildTabs = () => { tabs.replaceChildren(); for (let index = 0; index < 4; index += 1) { const date = new Date(baseDate); date.setDate(baseDate.getDate() + index); const value = new Intl.DateTimeFormat("en-CA").format(date); const day = new Intl.DateTimeFormat("it-IT", { day: "2-digit", month: "short" }).format(date).replace(".", ""); const weekday = new Intl.DateTimeFormat("it-IT", { weekday: "short" }).format(date).replace(".", ""); tabs.append(h("button", { className: `reception-date-tab${index === 0 ? " is-active" : ""}`, type: "button", dataset: { date: value }, onClick: async (event) => { tabs.querySelectorAll(".reception-date-tab").forEach((button) => button.classList.remove("is-active")); event.currentTarget.classList.add("is-active"); selectedBar.hidden = true; chosenSlot = null; await searchDate(value); } }, h("strong", { text: day }), h("small", { text: weekday }))); } };
+        // C11-QA Q-07 (REGOLE §4.9): the strip marks the days with free times, from one /availability/days read per strip.
+        const markStrip = async () => { const dates = [...tabs.querySelectorAll(".reception-date-tab")].map((button) => button.dataset.date); if (!dates.length) return; try { const days = new Set((await api.availabilityDays({ ...filters(dates[0]), date_to: dates.at(-1) })).payload.days || []); for (const button of tabs.querySelectorAll(".reception-date-tab")) if (days.has(button.dataset.date) && !button.querySelector(".date-picker__dot")) button.append(h("span", { className: "date-picker__dot", "aria-hidden": "true" }), h("span", { className: "sr-only", text: "disponibile" })); } catch { /* a hint only: the slot search stays authoritative */ } };
+        const buildTabs = () => { tabs.replaceChildren(); for (let index = 0; index < 4; index += 1) { const date = new Date(baseDate); date.setDate(baseDate.getDate() + index); const value = new Intl.DateTimeFormat("en-CA").format(date); const { day, weekday } = stripDayLabel(value); /* C11 D-FIG-10: the strip always shows the year */ tabs.append(h("button", { className: `reception-date-tab${index === 0 ? " is-active" : ""}`, type: "button", dataset: { date: value }, onClick: async (event) => { tabs.querySelectorAll(".reception-date-tab").forEach((button) => button.classList.remove("is-active")); event.currentTarget.classList.add("is-active"); otherDates.setValue(value); selectedBar.hidden = true; chosenSlot = null; await searchDate(value); } }, h("strong", { text: day }), h("small", { text: weekday }))); } markStrip(); };
         buildTabs();
-        const dateNav = h("div", { className: "reception-date-strip" }, h("button", { className: "icon-button", type: "button", "aria-label": "Date precedenti", onClick: () => { baseDate.setDate(baseDate.getDate()-1); buildTabs(); tabs.querySelector(".reception-date-tab")?.click(); } }, icon("chevron-left")), tabs, h("button", { className: "icon-button", type: "button", "aria-label": "Date successive", onClick: () => { baseDate.setDate(baseDate.getDate()+1); buildTabs(); tabs.querySelector(".reception-date-tab")?.click(); } }, icon("chevron-right")), h("button", { className: "button button--quiet button--compact reception-other-dates", type: "button", onClick: changeBookingDate }, icon("calendar-days"), h("span", { text: "Altre date" })));
-        const resultCard = h("section", { className: "card reception-availability-card" }, h("div", { className: "reception-section-title" }, h("div", {}, h("h2", { text: "Prime disponibilità" }), h("p", { className: "muted", text: "Seleziona una data e scegli l’orario più adatto." }))), dateNav, list, selectedBar, h("div", { className: "reception-availability-actions" }, h("button", { className: "button button--secondary", type: "button", onClick: () => { slots.hidden = true; bookingLayout.hidden = false; setStep(2); } }, icon("arrow-left"), h("span", { text: "Torna indietro" })), h("button", { className: "button", type: "button", onClick: () => { if (chosenSlot) renderReview(chosenSlot); else selectedBar.hidden = false; } }, h("span", { text: "Continua" }), icon("arrow-right"))));
+        // C11 D-FIG-09/32 (owner design): «Altre date» opens the month calendar; dots mark the days with free slots
+        // (GET /availability/days, one call per month) and the chosen day becomes the first day of the strip.
+        const otherDates = datePicker({ id: "booking-other-date", value: selectedDate, min: todayInRome(),
+          loadDays: async (from, to) => (await api.availabilityDays({ ...filters(from), date_to: to })).payload.days,
+          onSelect: (value) => { const [year, month, day] = value.split("-").map(Number); baseDate.setFullYear(year, month - 1, day); buildTabs(); tabs.querySelector(".reception-date-tab")?.click(); } });
+        otherDates.element.classList.add("reception-other-dates");
+        const dateNav = h("div", { className: "reception-date-strip" }, h("button", { className: "icon-button", type: "button", "aria-label": "Date precedenti", onClick: () => { baseDate.setDate(baseDate.getDate()-1); buildTabs(); tabs.querySelector(".reception-date-tab")?.click(); } }, icon("chevron-left")), tabs, h("button", { className: "icon-button", type: "button", "aria-label": "Date successive", onClick: () => { baseDate.setDate(baseDate.getDate()+1); buildTabs(); tabs.querySelector(".reception-date-tab")?.click(); } }, icon("chevron-right")), otherDates.element);
+        const resultCard = h("section", { className: "card reception-availability-card" }, h("div", { className: "reception-section-title" }, h("div", {}, h("h2", { text: "Prime disponibilità" }), h("p", { className: "muted", text: "Seleziona una data e scegli l’orario più adatto." }))), dateNav, list, selectedBar, continueHint, h("div", { className: "reception-availability-actions" }, h("button", { className: "button button--secondary", type: "button", onClick: () => { slots.hidden = true; bookingLayout.hidden = false; setStep(2); } }, icon("arrow-left"), h("span", { text: "Torna indietro" })), h("button", { className: "button", type: "button", onClick: () => { if (chosenSlot) { continueHint.hidden = true; renderReview(chosenSlot); } else { continueHint.hidden = false; continueHint.focus(); } } }, h("span", { text: "Continua" }), icon("arrow-right"))));
         slots.hidden = false; slots.replaceChildren(summary, resultCard); renderSlotRows(items); setStep(3); setPageCopy("Nuova prenotazione", "Segui i passaggi per prenotare una visita per il paziente.");
       };
+      const focusResults = () => { const heading = slots.querySelector("h2"); if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); } };   // C11-QA Q-05
       const resetBooking = () => {
         chosenPatient = null; patientSearch.value = ""; patientResults.replaceChildren(); renderPatientPreview();
         for (const control of [serviceSelect, locationSelect, practitionerSelect]) control.value = "";
@@ -991,8 +1011,9 @@ export function receptionBook({ api, scheduling, reception, patientMode = false 
           bookingDate.value = displayedDay;
           showSlots(found, displayedDay);
           slots.scrollIntoView({ block: "start" });
+          focusResults();
         } catch (error) {
-          if (error.name !== "AbortError") slots.replaceChildren(serviceError(error));
+          if (error.name !== "AbortError") { slots.replaceChildren(serviceError(error)); focusResults(); }
         }
       };
       body.replaceChildren(stepper, bookingLayout, slots, review);
@@ -1029,10 +1050,11 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
       pageHeaderNode?.querySelector(".reception-header-status")?.remove(); pageHeaderNode?.firstElementChild?.append(h("span", { className: "reception-header-status" }, statusBadge(receptionStatusCode(row))));
       const roomLabel = row.room_name || catalog.roomLabels.get(row.room_public_id) || "Non indicato";
       const patientName = `${patient.first_name} ${patient.last_name}`;
-      const visitSummary = [["Paziente", `${patientName} · ${formatDate(patient.date_of_birth)}`], ["Visita", row.service_name || "Visita"], ["Data e ora", dateTime(row.starts_at)], ["Sede", location?.name || "Sede assegnata"]];
+      // C11-QA Q-03: the masked fiscal code tells two patients with the same name and date of birth apart at check-in.
+      const visitSummary = [["Paziente", [patientName, staffPatientIdentity(patient)].filter(Boolean).join(" · ")], ["Visita", row.service_name || "Visita"], ["Data e ora", dateTime(row.starts_at)], ["Sede", location?.name || "Sede assegnata"]];
       const outcome = notice; notice = null;
       const noticeNode = outcome ? h("section", { className: "reception-checkin-success reception-action-notice", role: "status", tabindex: "-1" }, h("span", { className: "reception-checkin-success__icon" }, icon("circle-check-big")), h("div", {}, h("strong", { text: outcome.title }), h("p", { text: outcome.text }))) : null;
-      const statusSuccess = !noticeNode && row.status === "CHECKED_IN" && !row.clinical_access_invalidated ? h("section", { className: "reception-checkin-success", role: "status", tabindex: "-1" }, h("span", { className: "reception-checkin-success__icon" }, icon("circle-check-big")), h("div", {}, h("strong", { text: "Check-in registrato" }), h("p", { text: "Il paziente è stato registrato come presente ed è ora disponibile nel flusso assistenziale previsto." }))) : null;
+      const statusSuccess = !noticeNode && row.status === "CHECKED_IN" && !row.clinical_access_invalidated ? h("section", { className: "reception-checkin-success", role: "status", tabindex: "-1" }, h("span", { className: "reception-checkin-success__icon" }, icon("circle-check-big")), h("div", {}, h("strong", { text: "Check-in registrato" }), h("p", { text: "Presenza registrata: la visita è ora disponibile nel flusso assistenziale previsto." }))) : null;
       const summaryCard = h("article", { className: "card reception-appointment-summary reception-appointment-summary--mockup" }, h("div", { className: "reception-section-title" }, h("h2", { text: "Dati della visita" })), h("div", { className: "reception-appointment-summary-list" },
         patientFactLocal("user-round", "Paziente", patientName),
         patientFactLocal("calendar-days", "Data e ora", `${formatDate(row.starts_at, { dateStyle: "long", timeZone: ROME_TZ })} · ${parts.time}`),
@@ -1056,7 +1078,7 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
           ? h("ol", { className: "reception-admin-timeline" }, ...timelineEvents.map((event) => h("li", { className: event.current ? "is-current" : "" }, h("span", { className: "reception-admin-timeline__dot" }), h("div", {}, h("strong", { text: event.title }), h("p", { text: event.detail })))))
           : h("p", { className: "reception-admin-timeline__note", text: "Cronologia amministrativa non disponibile per questa visita." }));
       const patientCard = h("article", { className: "card reception-appointment-patient" }, h("div", { className: "reception-section-title" }, h("h2", { text: "Paziente" }), h("a", { href: `/app/reception/patients/${patient.public_id}`, "data-route": true }, h("span", { text: "Apri paziente" }), icon("external-link"))), h("div", { className: "reception-patient-hero reception-patient-hero--compact" }, h("span", { className: "reception-avatar reception-avatar--xl", text: `${patient.first_name?.[0] || ""}${patient.last_name?.[0] || ""}`.toUpperCase() }), h("div", {}, h("h3", { text: patientName }), h("p", { text: [formatDate(patient.date_of_birth), receptionAge(patient.date_of_birth)].filter(Boolean).join(" · ") }))), h("dl", { className: "reception-contact-list" }, h("div", {}, icon("mail"), h("dt", { text: "E-mail" }), h("dd", { text: patient.email || "Non disponibile" })), h("div", {}, icon("phone"), h("dt", { text: "Telefono" }), h("dd", { text: patient.phone || "Non disponibile" })), patient.address ? h("div", {}, icon("map-pin"), h("dt", { text: "Indirizzo" }), h("dd", { text: patient.address })) : null));
-      const organizationCard = h("article", { className: "card reception-appointment-context" }, h("h2", { text: "Organizzazione" }), h("div", { className: "reception-context-row" }, h("span", { className: "reception-guidance-card__icon" }, icon("building")), h("div", {}, h("strong", { text: location?.name || "Centro Salus" }), h("p", { text: [location?.address, roomLabel !== "Non indicato" ? roomLabel : null].filter(Boolean).join(" · ") || "Sede assegnata" }))), h("div", { className: "reception-context-row" }, h("span", { className: "reception-guidance-card__icon" }, icon("user-round")), h("div", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista assegnato" }), practitioner?.registration_scheme ? h("p", { text: practitioner.registration_scheme }) : null)));
+      const organizationCard = h("article", { className: "card reception-appointment-context" }, h("h2", { text: "Organizzazione" }), h("div", { className: "reception-context-row" }, h("span", { className: "reception-guidance-card__icon" }, icon("building")), h("div", {}, h("strong", { text: location?.name || "Centro Salus" }), h("p", { text: [location?.address, roomLabel !== "Non indicato" ? roomLabel : null].filter(Boolean).join(" · ") || "Sede assegnata" }))), h("div", { className: "reception-context-row" }, h("span", { className: "reception-guidance-card__icon" }, icon("user-round")), h("div", {}, h("strong", { text: practitioner ? `${practitioner.first_name} ${practitioner.last_name}` : "Professionista assegnato" }))));
       const controls = h("section", { className: "card reception-appointment-actions" }, h("h2", { text: "Azioni" }));
       const actionGrid = h("div", { className: "reception-action-grid" });
       // C10.2.1 EXT-C102-02 (Q-C102-04): after an answer that may have been applied (accepted with an unreadable body, unknown
@@ -1101,7 +1123,7 @@ export function receptionAppointment({ id, reception, scheduling, api, store }) 
             retryAfter: (error) => !commandSettles(error),   // C10.2 review B4 / C10.2.1: no second submission of a possibly applied write
             onConfirm: async () => {
               await guarded(() => scheduling.checkIn());
-              report("Check-in registrato", `${patientName} è registrato come presente ed è ora disponibile nel flusso assistenziale previsto.`);
+              report("Check-in registrato", `${patientName}: presenza registrata. La visita è ora disponibile nel flusso assistenziale previsto.`);
               await load();
             },
           }),
@@ -1242,19 +1264,22 @@ export function patientAppointments({ scheduling, api }) {
 }
 
 export function patientAppointment({ id, scheduling, api, store, signal }) {
-  const node = h("main", { className: "patient-main patient-appointment-page", id: "main-content", tabindex: "-1" });
+  const node = h("main", { className: "patient-main patient-appointment-page visit-detail", id: "main-content", tabindex: "-1" });
   const body = h("section", {}, loadingState()); node.append(body);
   // C10.2 A (D-C101-01 B): the server's patient_change_window decides what is offered. It is re-read by one timer derived
   // from server instants, by a throttled return to the tab and by «Aggiorna». A re-read redraws only the action area: no
   // command is sent, the controller's If-Match ETag is untouched (api.getAppointment, not scheduling.load), and an open
-  // dialog or the reschedule panel with its values stays as it is; the server re-checks the window on every command.
+  // change sheet with its values stays as it is; the server re-checks the window on every command.
   // C10.2.1 EXT-C102-01: the timer and the tab return are unattended reads (X-Salus-Background: 1, no idle extension); «Aggiorna»
   // and «Ricarica i dettagli» are the user's reads. EXT-C102-03: `loaded` is what the page was built on; a re-read that differs
-  // (changedSince) suspends every command until «Ricarica i dettagli»; `suspension` is the reason shown to an open dialog/panel.
+  // (changedSince) suspends every command until «Ricarica i dettagli»; `suspension` is the reason shown to an open sheet.
+  // C11 P1/P2/P3 (owner mockup 01, defaults 2026-12-21): «Sposta» and «Annulla» open the bottom sheet (patient-change-sheet.mjs);
+  // the detail shows «Sede» only (no room, B-01); no help block (C11-QA phase 3).
   let timer = null; let automaticReads = 0; let lastReturnRead = -Infinity; let refreshControls = null;
-  let loaded = null; let suspension = null; let carried = null; let reloading = false;
+  let loaded = null; let suspension = null; let suspensionAction = null; let carried = null; let reloading = false; let sheet = null; let focusAfterSheet = null;
   const stopTimer = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
   signal?.addEventListener("abort", stopTimer, { once: true });
+  signal?.addEventListener("abort", () => sheet?.close(), { once: true });        // the sheet does not outlive the route
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible" || !refreshControls || signal?.aborted) return;
     const at = performance.now(); if (at - lastReturnRead < PATIENT_WINDOW_LIMITS.returnThrottleMs) return;
@@ -1262,64 +1287,78 @@ export function patientAppointment({ id, scheduling, api, store, signal }) {
   }, signal ? { signal } : undefined);
   // C04-F40: a completed reschedule/cancellation is confirmed by a focused notice above the refreshed detail.
   const load = async (notice) => {
+    const before = loaded?.starts_at;        // D-FIG-39: the start the move began from (the reading the sheet was opened on)
+    // D-FIG-37/39 (REGOLE 4.13): an outcome is a specific status box, never the generic left-bordered banner
+    const outcomeBox = (title, from, to) => h("div", { className: "visit-detail__state visit-detail__state--moved", role: "status" }, icon("circle-check-big"),
+      h("div", { className: "visit-detail__state-text" }, h("strong", { text: title }),
+        from && to && from !== to ? h("p", { className: "visit-detail__compare" }, h("span", { className: "visit-detail__compare-label", text: "Prima" }), h("span", { text: dateTime(from) }),
+          icon("arrow-right"), h("span", { className: "visit-detail__compare-label", text: "Ora" }), h("strong", { text: dateTime(to) })) : null));
     try {
       const row = await scheduling.load(id);
       loaded = { version: row.version, etag: row.etag, starts_at: row.starts_at, status: row.status }; suspension = null;
       let catalog = null; try { catalog = await patientCatalog(api); } catch { /* Detail remains usable without catalog labels. */ }
-      const practitioner = catalog?.practitionerById?.get(row.practitioner_public_id);
-      const location = catalog?.locationById?.get(row.location_public_id);
-      const service = catalog?.serviceById?.get(row.service_public_id);
-      const header = h("header", { className: "patient-detail-header" },
-        h("a", { className: "patient-back-link", href: "/app/patient/appointments", "data-route": true }, icon("arrow-left"), h("span", { text: "I miei appuntamenti" })),
-        h("div", { className: "patient-detail-heading patient-appointment-title" }, h("h1", { text: row.service_name }), row.status === "BOOKED" ? h("span", { className: "badge badge--success patient-appointment-status-badge", dataset: { status: row.status } }, icon("calendar-days"), h("span", { text: "Prenotata" })) : statusBadge(appointmentStatusCode(row, "patient")))
-      );
-      const detailRows = [
-        ["calendar-days", "Data e ora", appointmentLongParts(row.starts_at).date, appointmentLongParts(row.starts_at).time],
-        ["map-pin", "Sede e ambulatorio", location?.name, location?.address || null],
-        ["user-round", "Professionista", practitioner ? `Dr. ${practitioner.first_name} ${practitioner.last_name}` : null, practitioner?.specialty || null],
-        ["file-text", "Prestazione", row.service_name, null],
-        ["clock", "Durata", row.duration_minutes ? `${row.duration_minutes} minuti` : null, null],
-        ["euro", "Tariffa", row.price_amount !== null && row.price_amount !== undefined ? money(row.price_amount, row.price_currency || "EUR") : service?.price_amount !== null && service?.price_amount !== undefined ? money(service.price_amount, service.price_currency || "EUR") : "Non indicato", null],
-      ].filter(([, , value]) => value);
-      const card = h("article", { className: "card patient-appointment-detail" }, h("h2", { text: "Dettagli appuntamento" }),
-        h("div", { className: "patient-detail-list" },
-          ...detailRows.map(([iconName, label, value, secondary]) => h("div", { className: "patient-detail-list__row" },
-            h("span", { className: "patient-detail-row-icon", "aria-hidden": "true" }, icon(iconName)),
-            h("span", { className: "patient-detail-row-label", text: label }),
-            h("div", { className: "patient-detail-row-value" }, h("strong", { text: value }), secondary ? h("span", { className: "muted", text: secondary }) : null)
-          ))
-        ),
-        row.status === "CHECKED_IN" && row.clinical_access_invalidated ? alertBox("La registrazione di questa visita è stata invalidata dalla struttura e non costituisce documentazione clinica valida. Per informazioni contatta la struttura sanitaria.", "warning") : h("div", { className: "patient-before-visit" }, h("span", { className: "patient-before-visit__icon" }, icon("info")), h("div", {}, h("strong", { text: "Prima della visita" }), h("p", { text: "Presentati qualche minuto prima dell’orario previsto." })))
-      );
+      const facts = visitFacts(row, catalog);
+      const cancelled = row.status === "CANCELLED";
+      const box = visitDateBox(row.starts_at); const when = appointmentLongParts(row.starts_at);
+      const back = h("a", { className: "patient-back-link visit-detail__back", href: "/app/patient/appointments", "data-route": true }, icon("arrow-left"), h("span", { text: "I miei appuntamenti" }));
+      // owner default 2: the cancellation instant is not in the Patient reading (B-02), so the banner carries no date or time
+      const state = cancelled ? h("div", { className: "visit-detail__state" }, icon("calendar-x"), h("span", { text: "Visita annullata" })) : null;
+      const badge = row.status === "BOOKED" ? h("span", { className: "visit-detail__pill", dataset: { status: row.status }, text: "Prenotata" })
+        : cancelled ? h("span", { className: "visit-detail__pill visit-detail__pill--neutral", dataset: { status: row.status }, text: "Annullata" })
+          : statusBadge(appointmentStatusCode(row, "patient"));
+      const hero = h("div", { className: "visit-detail__hero" },
+        h("div", { className: "visit-detail__date", "aria-hidden": "true" }, h("span", { className: "visit-detail__weekday", text: box.weekday }),
+          h("span", { className: "visit-detail__day", text: box.day }), h("span", { className: "visit-detail__month", text: box.monthYear })),
+        h("div", { className: "visit-detail__heading" }, h("h1", { text: row.service_name }),
+          h("p", { className: "sr-only", text: `${when.date}, ore ${when.time}` }),
+          h("div", { className: "visit-detail__meta" }, badge, h("span", { className: "visit-detail__time", "aria-hidden": "true" }, icon("clock"), h("span", { text: when.time })))));
+      const fact = (label, value) => (value ? h("div", { className: "visit-detail__fact" }, h("p", { className: "visit-detail__label", text: label }), h("p", { className: "visit-detail__value", text: value })) : null);
+      const pair = [fact("Durata", facts.duration), fact("Tariffa", facts.price)].filter(Boolean);
+      const factsCard = h("section", { className: "visit-detail__facts", "aria-labelledby": "visit-detail-facts" },
+        h("h2", { className: "sr-only", id: "visit-detail-facts", text: "Dettagli appuntamento" }),
+        fact("Professionista", facts.practitioner), fact("Sede", facts.site),
+        pair.length ? h("div", { className: `visit-detail__pair${pair.length === 1 ? " is-single" : ""}` }, ...pair) : null);
+      const tip = cancelled ? null : row.status === "CHECKED_IN" && row.clinical_access_invalidated ? alertBox("La registrazione di questa visita è stata invalidata dalla struttura e non costituisce documentazione clinica valida. Per informazioni contatta la struttura sanitaria.", "warning")
+        : h("div", { className: "visit-detail__tip" }, icon("info"), h("p", { text: "Presentati qualche minuto prima dell’orario previsto." }));
+      // C11-QA phase 3: no help block (no site contacts in the API, B-03: it led nowhere).
+      const content = h("div", { className: `patient-appointment-detail visit-detail__content${cancelled ? " is-cancelled" : ""}` }, hero, factsCard, tip);
       // C04 D5 (C04-F20): offer only what the server accepts; inside 24 hours the reason is shown as text
-      const controls = h("div", { className: "patient-appointment-detail__actions" });
-      // Q-C102-02 A: one re-read of the eligibility after BOOKING_WINDOW_CLOSED (the blocked Confirm makes it one per dialog)
+      const controls = h("div", { className: "patient-appointment-detail__actions visit-detail__bar" });
+      // Q-C102-02 A: one re-read of the eligibility after BOOKING_WINDOW_CLOSED (the blocked Confirm makes it one per sheet)
       const windowClosed = () => { setSuspension(patientAppointmentError({ code: "BOOKING_WINDOW_CLOSED" })); refreshControls(); };
-      const reschedule = reschedulePanel({ api, scheduling, row, actor: "PATIENT", initial: carried, isSuspended: () => suspension,
-        onWindowClosed: windowClosed, onSuccess: () => load("Appuntamento spostato. Il nuovo orario è indicato qui sotto.") });
-      carried = null;
+      const openChange = (kind, trigger, initial = null) => {
+        const mine = patientChangeSheet({ kind, api, scheduling, row, catalog, today: todayInRome(), trigger, initial, isSuspended: () => suspension,
+          onWindowClosed: windowClosed, onStale: () => refreshControls(), errorText: patientDialogError, retryAllowed: patientRetryAfter, suspendedError,
+          onRescheduled: () => load("Appuntamento spostato"),
+          onCancelled: () => load("Appuntamento annullato."),
+          // the notice of a completed command takes the focus once the sheet is gone (the page behind a modal is inert)
+          onClose: () => { if (sheet === mine) sheet = null; const done = focusAfterSheet; focusAfterSheet = null; if (done?.isConnected) done.focus(); } });
+        sheet = mine; sheet.setSuspended(suspension, suspensionAction);
+      };
       const live = h("p", { className: "sr-only", role: "status" });
       let drawn = false;
-      const setSuspension = (reason) => {
-        const next = reason || null; const changed = next !== suspension; suspension = next; reschedule.setSuspended(next);
+      const setSuspension = (reason, action = null) => {
+        const next = reason || null; const changed = next !== suspension; suspension = next; suspensionAction = next ? action : null;
+        sheet?.setSuspended(next, suspensionAction);
         if (drawn && changed && next) live.textContent = next;      // a change after the first drawing is announced once
       };
-      // «Ricarica i dettagli»: a normal read of everything (detail, version, ETag via scheduling.load, actions); typed values stay
+      // «Ricarica i dettagli»: a normal read of everything (detail, version, ETag via scheduling.load, actions); the chosen day stays
       // review R1021-04/06: one reload at a time (a double click reads once and keeps the values); the focus goes to the new detail
       const reloadDetails = async (event) => {
         if (reloading) return; reloading = true; setBusy(event?.currentTarget, true);
-        carried = reschedule.values();
+        carried = sheet?.values() ?? null; const previous = sheet;      // it stays open (busy button) until the new reading
         try { await load(); } finally { reloading = false; }
+        const again = carried; carried = null;
+        const trigger = again?.open ? body.querySelector(again.kind === "annulla" ? ".visit-detail__cancel" : ".visit-detail__move") : null;
+        if (previous) previous.close();                                  // the sheet of the old reading never sends a command
+        if (trigger) { openChange(again.kind, trigger, again); return; }
         if (document.activeElement && document.activeElement !== document.body && document.activeElement.isConnected) return;
         const heading = body.querySelector(".patient-appointment-detail h2");
         if (heading) { heading.tabIndex = -1; heading.focus(); } else body.querySelector("button")?.focus();   // the retry of a failed read
       };
-      const moveButton = h("button", { className: "button button--secondary", type: "button", onClick: () => { reschedule.hidden = !reschedule.hidden; if (!reschedule.hidden) reschedule.querySelector("input")?.focus(); } }, icon("calendar-days"), h("span", { text: "Sposta appuntamento" }));
-      const cancelButton = h("button", { className: "button button--danger", type: "button", onClick: () => confirmationDialog({ title: "Annullare l’appuntamento?", message: "L’operazione è definitiva. Potrai effettuare una nuova prenotazione.", confirmLabel: "Annulla appuntamento", danger: true, contextRows: [["Prestazione", row.service_name], ["Data e ora", dateTime(row.starts_at)]], reasonLabel: "Richiesta del paziente", onConfirm: async () => {
-        if (suspension) throw suspendedError(suspension);
-        await scheduling.cancel("PATIENT_REQUEST"); await load("Appuntamento annullato."); }, errorMessage: patientDialogError,
-        // confirmationDialog asks retryAfter once per failure: a 409 BOOKING_WINDOW_CLOSED also starts the single re-read
-        retryAfter: (error) => { if (error?.code === "BOOKING_WINDOW_CLOSED") windowClosed(); return patientRetryAfter(error); } }) }, icon("trash"), h("span", { text: "Annulla appuntamento" }));
+      const moveButton = h("button", { className: "button visit-detail__move", type: "button", "aria-label": "Sposta appuntamento", onClick: (event) => openChange("sposta", event.currentTarget) }, icon("calendar-days"), h("span", { text: "Sposta" }));
+      const cancelButton = h("button", { className: "button button--danger visit-detail__cancel", type: "button", "aria-label": "Annulla appuntamento", onClick: (event) => openChange("annulla", event.currentTarget) }, icon("trash"), h("span", { text: "Annulla" }));
+      const bookAgain = cancelled && store.hasCapability("appointment.create") ? h("a", { className: "button visit-detail__book", href: "/app/patient/book", "data-route": true }, icon("calendar-plus"), h("span", { text: "Prenota una nuova visita" })) : null;
       const renderControls = (row) => {         // the row of this reading (first load or a re-read), never the browser clock
         stopTimer();
         const stale = staleSeen;
@@ -1329,12 +1368,14 @@ export function patientAppointment({ id, scheduling, api, store, signal }) {
         const note = changeWindow.reason ? h("p", { className: "patient-appointment-detail__note", role: "note", tabindex: "-1" }, icon("info"), h("span", { text: changeWindow.reason })) : null;
         const retry = stale ? h("button", { className: "button", type: "button", onClick: reloadDetails }, icon("rotate-ccw"), h("span", { text: "Ricarica i dettagli" }))
           : changeWindow.unknown ? h("button", { className: "button button--secondary", type: "button", onClick: () => refreshControls() }, icon("rotate-ccw"), h("span", { text: "Aggiorna" })) : null;
-        const children = [note, retry, actions.includes("reschedule") ? moveButton : null, actions.includes("cancel") ? cancelButton : null].filter(Boolean);
+        const children = [note, retry, actions.includes("reschedule") ? moveButton : null, actions.includes("cancel") ? cancelButton : null, stale ? null : bookAgain].filter(Boolean);
         const focused = document.activeElement; const before = [...controls.children];
         const openDialog = document.querySelector("#overlay-root dialog[open]");
         // review F1: an unchanged action area is left in place (re-inserting a node drops its focus in Chromium)
         if (before.length !== children.length || before.some((child, index) => child !== children[index])) controls.replaceChildren(...children);
         controls.hidden = !children.length;
+        controls.classList.toggle("has-pair", Boolean(children.includes(moveButton) && children.includes(cancelButton)));
+        node.classList.toggle("has-action-bar", !controls.hidden);
         const fallback = retry || note || children[0];
         if (hadFocus && !controls.contains(document.activeElement)) (children.includes(focused) ? focused : fallback)?.focus();   // the focused command was withdrawn
         // review F2: a dialog opened from a command that this reading withdrew returns the focus here when it closes
@@ -1344,7 +1385,8 @@ export function patientAppointment({ id, scheduling, api, store, signal }) {
             if ((!current || current === document.body || !current.isConnected) && fallback?.isConnected) fallback.focus();
           }, { once: true });
         }
-        setSuspension(changeWindow.allowed ? null : changeWindow.reason || "La visita non si può più spostare o annullare online.");
+        setSuspension(changeWindow.allowed ? null : changeWindow.reason || "La visita non si può più spostare o annullare online.",
+          stale ? { label: "Ricarica i dettagli", run: reloadDetails } : changeWindow.unknown ? { label: "Aggiorna", run: () => refreshControls() } : null);
         if (changeWindow.refreshInMs !== null && automaticReads < PATIENT_WINDOW_LIMITS.maxAutomaticReads) {
           timer = setTimeout(() => { timer = null; automaticReads += 1; refreshControls({ background: true }); }, changeWindow.refreshInMs);
         }
@@ -1363,18 +1405,12 @@ export function patientAppointment({ id, scheduling, api, store, signal }) {
         if (mine === reads && !signal?.aborted && controls.isConnected) renderControls(fresh);
       };
       renderControls(row); drawn = true;
-      card.append(controls, live);
-      const help = h("aside", { className: "card patient-appointment-help" },
-        h("h2", { text: "Serve aiuto?" }),
-        h("div", { className: "patient-appointment-help__body" },
-          h("span", { className: "patient-round-icon patient-round-icon--large", "aria-hidden": "true" }, icon("headset")),
-          h("div", {}, h("strong", { text: "Segreteria del centro" }),
-            h("p", { text: "Per informazioni sull’appuntamento usa i recapiti ufficiali forniti dal centro." })))
-      );
-      body.replaceChildren(header, h("div", { className: "patient-appointment-detail-layout" }, card, help), reschedule);
-      if (notice) { const done = alertBox(notice, "success"); done.tabIndex = -1; body.prepend(done); done.scrollIntoView?.({ block: "start" }); // modal dialog still open here
+      body.replaceChildren(...[back, state, content, controls, live].filter(Boolean));
+      if (notice) { const done = cancelled && state ? state : outcomeBox(notice, before, row.starts_at); done.tabIndex = -1; done.classList.add("visit-detail__notice");
+        done.setAttribute("role", "status"); if (done !== state) body.insertBefore(done, content);
+        done.scrollIntoView?.({ block: "start" }); focusAfterSheet = sheet ? done : null;     // a sheet still open keeps the focus
         setTimeout(() => { if (done.isConnected) done.focus(); }, 0); }
-    } catch (error) { body.replaceChildren(...(notice ? [alertBox(notice, "success")] : []), serviceError(error, () => load(notice))); }
+    } catch (error) { body.replaceChildren(...(notice ? [outcomeBox(notice)] : []), serviceError(error, () => load(notice))); }
   };
   load(); return node;
 }

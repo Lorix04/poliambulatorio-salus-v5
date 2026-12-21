@@ -98,9 +98,11 @@ test("F36 replaces improvised shared Unicode glyphs with the reviewed SVG icon h
   assert.match(patient, /icon\("arrow-right"\)/);
 });
 
-test("F36 retains the resilient F35 typography stack and does not add font binaries", async () => {
+// C11 D-FIG-23 (user decision 2026-12-21): the stack is now the local Geist face with system fallbacks; Inter is removed.
+test("F36 retains a resilient typography stack and does not add font binaries", async () => {
   const tokens = await read("../frontend/v2/styles/tokens.css");
-  assert.match(tokens, /Inter,ui-sans-serif|Inter, ui-sans-serif/);
+  assert.match(tokens, /--font: Geist, ui-sans-serif, system-ui, sans-serif;/);
+  assert.doesNotMatch(tokens, /\bInter\b/);
   const readme = await read("../frontend/v2/assets/README.md");
   assert.match(readme, /font binaries/i);
 });

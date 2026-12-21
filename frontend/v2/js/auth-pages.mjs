@@ -86,7 +86,7 @@ function actionInfo(message, tone = "info") {
 }
 
 function loginSupport(context) {
-  if (context === "patient") return h("div", { className: "auth-assistance" }, icon("info"), h("p", { text: "Se hai bisogno di assistenza, contatta il tuo centro Salus." }));
+  if (context === "patient") return null;   // C11-QA phase 3: no generic «assistenza» note
   if (context === "administration") return h("div", { className: "auth-assistance" }, icon("info"), h("p", { text: "Questa area non consente l’accesso ai contenuti clinici dei pazienti." }));
   return h("div", { className: "auth-assistance" }, icon("shield-check"), h("div", {}, h("strong", { text: "Accesso riservato" }), h("p", { text: "L’accesso è riservato al personale autorizzato del Centro Salus." })));
 }

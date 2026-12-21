@@ -335,7 +335,8 @@ def dense_agenda(run, cfg, reference):
         row_link(entries[-1]).scroll_into_view_if_needed()
         expect(row_link(entries[-1])).to_be_in_viewport()
         expect(footer).to_contain_text("Tutti i diritti riservati")
-        expect(footer.get_by_text("Informazioni su accessibilità e assistenza")).to_be_visible()
+        # C11-QA phase 3 (owner mandate): the footer text that led to no page is removed.
+        expect(footer.get_by_text("Informazioni su accessibilità e assistenza")).to_have_count(0)
         if width <= 768:
             assert footer.bounding_box()["height"] <= 64
             menu = button(page, "Apri navigazione")

@@ -95,7 +95,7 @@ export function fakeApi(state, overrides = {}) {
       return Promise.resolve({ payload: { data: { public_id: id, status, version: state.report.version, report_type: row.report_type } }, headers: etag("report", id, state.report.version) });
     }),
     createReport: record("createReport", { payload: { data: { public_id: "r2" } } }),
-    uploadDocument: record("uploadDocument", () => { state.report = { ...state.report, versions: state.report.versions.map((v, i, all) => i === all.length - 1 ? { ...v, documents: [{ public_id: "d1", display_filename: "esame.pdf", byte_size: 2048 }] } : v) }; return Promise.resolve({}); }),
+    uploadDocument: record("uploadDocument", () => { state.report = { ...state.report, versions: state.report.versions.map((v, i, all) => i === all.length - 1 ? { ...v, documents: [{ public_id: "d1", kind: "CLINICAL", category: "REPORT", status: "AVAILABLE", version: 1, file_name: "document.pdf", mime_type: "application/pdf", size_bytes: 2048, created_at: "2026-11-08T11:30:00Z" }] } : v) }; return Promise.resolve({}); }),
     downloadDocument: record("downloadDocument", new Blob(["%PDF-1.4"], { type: "application/pdf" })),
     // C05.2-final ADR-049 (documented fixture adaptation): the Doctor creates now ask the server for an operation token
     // before writing. A minimal in-memory model of /api/v2/operations: issued tokens stay NOT_EXECUTED until the page

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
+import sys
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -95,6 +96,8 @@ class SchedulingService:
     # windows of FIRST_SEARCH_WINDOW_DAYS: at most ceil(60/14) = 5 windows x offering sites `compute_slots(limit=1)` calls.
     FIRST_SEARCH_HORIZON_DAYS = 60
     FIRST_SEARCH_WINDOW_DAYS = 14
+    # C11 calendar: GET /availability/days covers at most the 6 weeks of a month grid in one compute_slots call.
+    AVAILABLE_DAYS_MAX_RANGE = 42
 
     def __init__(
         self,
@@ -352,6 +355,19 @@ class SchedulingService:
                         cursor += self.SLOT_STEP
             current_date += timedelta(days=1)
         return [slots[key] for key in sorted(slots)][:limit]
+
+    def available_days(self, db: DbSession, principal: Principal, *, service_public_id: UUID, location_public_id: UUID,
+                       date_from: date, date_to: date, practitioner_public_id: UUID | None, timezone_name: str) -> list[date]:
+        """C11 calendar: the civil days (organization time zone) with at least one free slot, from the same
+        compute_slots as /availability, so a marked day is a day where /availability lists slots (same permission,
+        scope, horizon, past and occupied time excluded). Dates only; at most AVAILABLE_DAYS_MAX_RANGE days."""
+        if date_to < date_from or (date_to - date_from).days >= self.AVAILABLE_DAYS_MAX_RANGE:
+            raise InvalidStateError()
+        slots = self.compute_slots(db, principal, service_public_id=service_public_id, location_public_id=location_public_id,
+                                   date_from=date_from, date_to=date_to, practitioner_public_id=practitioner_public_id,
+                                   timezone_name=timezone_name, limit=sys.maxsize)
+        zone = ZoneInfo(timezone_name)
+        return sorted({slot.starts_at.astimezone(zone).date() for slot in slots})
 
     def offering_locations(self, db: DbSession, principal: Principal, service_public_id: UUID) -> list[Location]:
         """C04.1 F61: the active sites of the principal's scope that actually offer an ACTIVE service: an active

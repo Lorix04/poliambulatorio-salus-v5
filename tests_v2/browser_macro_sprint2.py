@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 from browser_macro_sprint import Rehearsal, button, data, prepare_encounter
+from browser_c102_patient_window import choose_day, first_time, sheet
 
 ROOT = Path(__file__).resolve().parents[1]
 VIEWPORTS = ((320, 720), (360, 800), (390, 844), (768, 1024),
@@ -205,8 +206,11 @@ def reception_booking(test):
             expect(page.locator(".reception-availability-card")).to_be_visible()
             capture(page, "assisted-date-picker-before-change")
             button(page, "Altre date").click()
-            expect(page.locator("#booking-date")).to_be_focused(timeout=3000)
-            assert page.locator("#booking-date").evaluate("""input => {
+            # C11 D-FIG-09 (owner design): «Altre date» opens the month calendar in step 3, focus on a day of the grid
+            expect(page.locator(".reception-availability-card")).to_be_visible()
+            expect(page.get_by_role("dialog")).to_be_visible()
+            expect(page.locator("#booking-other-date-dialog .date-picker__day:focus")).to_have_count(1, timeout=3000)
+            assert page.locator("#booking-other-date-dialog .date-picker__day:focus").evaluate("""input => {
               const r = input.getBoundingClientRect();
               return input.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
             }"""), "Date input obscured by the sticky header"
@@ -220,9 +224,17 @@ def reception_booking(test):
         expect(page.locator(".reception-availability-card")).to_be_visible()
         capture(page, "assisted-slots")
         button(page, "Altre date").click()
-        expect(page.locator("#booking-date")).to_be_focused()
-        page.locator("#booking-date").fill(cfg["available"])
-        button(page, "Cerca disponibilità").click()
+        # C11 D-FIG-09: the other day is chosen in the calendar of step 3 and its slots are searched without going back
+        expect(page.get_by_role("dialog")).to_be_visible()
+        day = page.locator('#booking-other-date-dialog .date-picker__day[data-date="%s"]' % cfg["available"])
+        for _ in range(7):
+            if day.count():
+                break
+            page.get_by_role("button", name="Mese successivo").click()
+        with page.expect_response(lambda r: "/api/v2/availability?" in r.url and f"date_from={cfg['available']}" in r.url):
+            day.click()
+        expect(page.get_by_role("dialog")).to_be_hidden()
+        expect(page.locator(".reception-availability-card")).to_be_visible()
         page.locator(".reception-slot-select").first.click()
         button(page, "Continua").click()
         capture(page, "assisted-review")
@@ -314,26 +326,39 @@ def patient_service(test):
         if not cfg["inside"]:
             # C10.1 B: the second tab uses the same browser clock as the first one (was: real clock, which in the
             # aligned cases is later than the server FrozenClock instant and hides the commands as in the skew case).
-            stale = test.open("PATIENT", fixed_time=now + timedelta(minutes=skew))
+            # C11: deterministic old reading. At exactly 24 h the detail schedules a background re-read 1 s after its load
+            # (patientChangeWindow: closes_at - evaluated_at + afterThresholdMs); a re-read after the move would hold the
+            # command in this tab (superseded reading), so the outcome used to depend on how fast the move was. This tab's
+            # timers are fake and paused: they run only when the test advances them, always by less than that 1 s, so the
+            # re-read cannot happen and the command reaches the server with the old version (412). No real-time waiting.
+            browser_now = now + timedelta(minutes=skew)
+            stale = test.open("PATIENT", clock_install=browser_now - timedelta(minutes=1))
+            stale.clock.pause_at(browser_now)                  # the same browser clock as the first tab, now frozen
+            background = []
+            stale.on("request", lambda r: background.append(r.url) if r.headers.get("x-salus-background") == "1" else None)
             test.go(stale, path)
+            stale.clock.run_for(300)                           # short UI timers only (focus, indicators); 300 ms < 1 s
             button(stale, "Annulla appuntamento").click()
+            stale.clock.run_for(300)                           # 600 ms in all since the load: the re-read timer has not fired
+            expect(button(sheet(stale), "Sì, annulla la visita")).to_be_enabled()
             button(page, "Sposta appuntamento").click(timeout=3000)
             later = (date.fromisoformat(cfg["available"]) + timedelta(days=7)).isoformat()
-            page.locator("#reschedule-date").fill(later)
-            button(page, "Cerca nuovi orari").click()
-            page.locator(".slot-button").first.click()
-            dialog = page.get_by_role("dialog")
-            test.action(page, "/reschedule", lambda: button(dialog, "Sposta appuntamento").click(), 200)
+            # C11: the «Sposta» sheet - the day in the calendar (month navigation if needed), the first time, the confirmation
+            choose_day(page, later)
+            first_time(page)
+            dialog = sheet(page)
+            test.action(page, "/reschedule", lambda: button(dialog, "Conferma spostamento").click(), 200)
             page.reload()
             expect(button(page, "Annulla appuntamento")).to_be_enabled()
             assert data(test.get(page, "/appointments/" + cfg["booked"]))["starts_at"][:10] == later
-            stale_dialog = stale.get_by_role("dialog")
-            test.action(stale, "/cancel", lambda: button(stale_dialog, "Annulla appuntamento").click(), 412)
+            stale_dialog = sheet(stale)
+            test.action(stale, "/cancel", lambda: button(stale_dialog, "Sì, annulla la visita").click(), 412)
+            assert background == [], background                # the 412 comes from the old reading, not from a race
             expect(stale_dialog.get_by_role("alert")).to_contain_text("I dati sono cambiati")
         button(page, "Annulla appuntamento").click()
-        dialog = page.get_by_role("dialog")
+        dialog = sheet(page)
         # C10.2: only the outside-window cases reach this point (the inside ones return above), so the cancel succeeds.
-        test.action(page, "/cancel", lambda: button(dialog, "Annulla appuntamento").click(), 200)
+        test.action(page, "/cancel", lambda: button(dialog, "Sì, annulla la visita").click(), 200)
         page.reload()
         # C10.1 B (was: to_be_disabled). For a cancelled visit the detail offers no command at all (appointmentActions,
         # C04 D5); the state itself is checked through the API here and in the database by the pytest wrapper.

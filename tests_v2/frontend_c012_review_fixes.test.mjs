@@ -39,9 +39,10 @@ test("C01.2 review R1/CS-01: the patient-context chip is driven only by confirme
 test("C01.2 review R2-R4/CS-02-04: Patient and Reception never show an invalidated clinical access as an ordinary check-in", async () => {
   const [workflow, reception, patient, nurse] = await Promise.all(["workflow-pages.mjs", "reception-pages.mjs", "patient-pages.mjs", "nurse-pages.mjs"].map(read));
   assert.match(workflow, /"patient-appointment-row__status" \}, statusBadge\(appointmentStatusCode\(row, "patient"\)\)/);  // decision 3
-  assert.match(workflow, /h\("span", \{ text: "Prenotata" \}\)\) : statusBadge\(appointmentStatusCode\(row, "patient"\)\)/);
+  // C11 P1/P2/P3: the detail pill reads «Prenotata»/«Annullata»; every other status still delegates to appointmentStatusCode
+  assert.match(workflow, /text: "Prenotata" \}\)\s*: cancelled \? h\("span", \{[^\n]*?text: "Annullata" \}\)\s*: statusBadge\(appointmentStatusCode\(row, "patient"\)\)/);
   assert.match(workflow, /row\.status === "CHECKED_IN" && !row\.clinical_access_invalidated \? h\("section", \{ className: "reception-checkin-success"/);
-  assert.match(workflow, /row\.clinical_access_invalidated \? alertBox\("La registrazione di questa visita è stata invalidata[^"]*contatta la struttura sanitaria\.", "warning"\) : h\("div", \{ className: "patient-before-visit" \}/);  // decision 3
+  assert.match(workflow, /row\.clinical_access_invalidated \? alertBox\("La registrazione di questa visita è stata invalidata[^"]*contatta la struttura sanitaria\.", "warning"\)\s*: h\("div", \{ className: "visit-detail__tip" \}/);  // decision 3 (C11: the tip of the new detail)
   const miniList = reception.slice(reception.indexOf("const appointmentList = (title, rows) =>"));
   assert.match(miniList.split("\n")[0], /statusBadge\(receptionStatusCode\(row\)\)/);  // C03: delegates to appointmentStatusCode
   assert.match(patient, /VISIT_REPORT: "Referto di visita"/);

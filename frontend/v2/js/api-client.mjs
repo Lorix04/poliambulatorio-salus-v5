@@ -151,6 +151,8 @@ export function createApiClient({ fetchImpl = fetch, getCsrfToken, onUnauthorize
     listPractitioners: (page = 1, pageSize = 100) => request(`/api/v2/practitioners?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listSpecialties: (page = 1, pageSize = 25) => request(`/api/v2/specialties?page=${page}&page_size=${pageSize}`, { unwrap: false }),
     listStaff: (page = 1, pageSize = 25, filters = {}) => request(`/api/v2/staff?${query({ page, page_size: pageSize, ...filters })}`, { unwrap: false }),
+    // C11 calendar: the days with at least one free slot (dates only), one call per month view
+    availabilityDays: (values) => request(`/api/v2/availability/days?${query(values)}`, { unwrap: false }),
     firstAvailable: (values) => request(`/api/v2/availability/first?${query(values)}`),
     // C04.1 F61: across the offering sites (no location); not unwrapped, the response also states the searched range
     firstAvailableAcross: (values) => request(`/api/v2/availability/first?${query(values)}`, { unwrap: false }),

@@ -10,6 +10,7 @@ import { REPORT_BODY_LIMIT_TEXT, ENCOUNTER_INVALIDATION_REASONS, OBSERVATION_COR
 // C05.1: the Start/Complete classifier moved to doctor-logic (pure, with the EXT-C05-01 taxonomy); re-exported for callers.
 export { encounterCommandFailure };
 import { isConflict } from "./manager-logic.mjs";
+import { documentFacts } from "./patient-logic.mjs";
 import { reasonDialog } from "./workflow-pages.mjs";
 import { ACTION_LABELS, ACTION_PATHS, ASSERTION_CORRECTION_REASONS, ASSERTION_INVALIDATION_REASONS, ASSERTION_VERIFICATION_METHODS, assertionActions, assertionEtag, assertionProvenance, allergyChainReviewNotice, assessmentFailure, assessmentReconcile, historyEntryText, RECONCILE_RELOAD_KINDS, pendingAllergyNotice, resolveDateMax } from "./doctor-assertion-logic.mjs";
 // C05.1 BR-02 option C: the Q-F05 notice stays as is; the last valid value follows it as a separate, labelled HISTORY
@@ -147,6 +148,8 @@ const main = (className) => h("main", { className: `page-main doctor-main ${clas
 const link = (href, label, iconName = null, className = "button button--secondary") => h("a", { className, href, "data-route": true }, iconName ? icon(iconName) : null, h("span", { text: label }));
 const doctorDate = (value, options = { dateStyle: "medium" }) => formatDate(value, { timeZone: "Europe/Rome", ...options });
 const timeOf = (value) => doctorDate(value, { timeStyle: "short" });
+// C11-QA Q-17: one birth-date format (gg/mm/aaaa) on every doctor screen; dateStyle "short" wrote «12/03/80».
+const birthDay = (value) => doctorDate(value, { day: "2-digit", month: "2-digit", year: "numeric" });
 const valueOf = (row) => formatClinicalDecimal(row.value_numeric) ?? row.value_text ?? (row.value_boolean === null || row.value_boolean === undefined ? "Non disponibile" : row.value_boolean ? "Sì" : "No");
 const ageOf = (dob) => {
   if (!dob) return null;
@@ -162,7 +165,7 @@ function doctorSafetyBanner(encounter, { reportFinalized = false } = {}) {
   const age = ageOf(encounter.patient.date_of_birth);
   const state = statusCopy(encounter.status).toUpperCase();
   return h("section", { className: "doctor-safety", "aria-label": "Contesto clinico del paziente" },
-    h("div", { className: "doctor-safety__patient" }, h("span", { className: "doctor-avatar doctor-avatar--large", text: initials(encounter.patient.display_name) }), h("div", {}, h("strong", { text: encounter.patient.display_name.toUpperCase() }), h("span", { text: `Data di nascita: ${doctorDate(encounter.patient.date_of_birth, { dateStyle: "short" })}${age !== null ? `  ·  ${age} anni` : ""}` }))),
+    h("div", { className: "doctor-safety__patient" }, h("span", { className: "doctor-avatar doctor-avatar--large", text: initials(encounter.patient.display_name) }), h("div", {}, h("strong", { text: encounter.patient.display_name.toUpperCase() }), h("span", { text: `Data di nascita: ${birthDay(encounter.patient.date_of_birth)}${age !== null ? `  ·  ${age} anni` : ""}` }))),
     h("div", { className: "doctor-safety__visit" }, icon("heart-pulse"), h("div", {}, h("strong", { text: encounter.appointment.service_name }), h("span", { text: `${doctorDate(encounter.appointment.starts_at, { dateStyle: "medium" })} · ${timeOf(encounter.appointment.starts_at)}` }), h("span", { text: encounter.location?.name || "Sede non disponibile" }))),
     h("div", { className: "doctor-safety__state" }, h("span", { className: `doctor-state-dot${encounter.status === "ENTERED_IN_ERROR" ? " doctor-state-dot--danger" : ""}` }), h("strong", { text: state }), reportFinalized ? h("span", { text: "Referto finalizzato" }) : null)
   );
@@ -206,7 +209,7 @@ function doctorWorklistRow(row, { withDate = false } = {}) {
   open.setAttribute("aria-label", `Apri accesso di ${person}`);
   return h("tr", { role: "row" },
     h("td", { role: "cell", dataset: { label: withDate ? "Data e ora" : "Orario" } }, h("strong", { text: worklistWhen(row.appointment.starts_at, { withDate }) })),
-    h("td", { role: "cell", dataset: { label: "Paziente" } }, h("div", { className: "doctor-person-cell" }, h("span", { className: "doctor-avatar", "aria-hidden": "true", text: initials(person) }), h("div", {}, h("strong", { text: person }), h("span", { text: `${doctorDate(row.patient.date_of_birth, { dateStyle: "short" })}${age !== null ? ` · ${age} anni` : ""}` })))),
+    h("td", { role: "cell", dataset: { label: "Paziente" } }, h("div", { className: "doctor-person-cell" }, h("span", { className: "doctor-avatar", "aria-hidden": "true", text: initials(person) }), h("div", {}, h("strong", { text: person }), h("span", { text: `${birthDay(row.patient.date_of_birth)}${age !== null ? ` · ${age} anni` : ""}` })))),
     h("td", { role: "cell", dataset: { label: "Prestazione e sede" } }, h("div", { className: "doctor-service-cell" }, icon("activity"), h("div", {}, h("strong", { text: row.appointment.service_name }), h("span", { text: row.location?.name || "Sede non disponibile" })))),
     h("td", { role: "cell", dataset: { label: "Stato" } }, statusBadge(row.status)),
     h("td", { role: "cell", dataset: { label: "Azione" } }, open)
@@ -272,7 +275,7 @@ export function doctorTodayPage({ api, todayOnly = true }) {
       const upcoming = doctorNextAccess(todayRows, now);
       const next = upcoming?.row;
       const nextCard = h("section", { className: "card doctor-card doctor-next" }, h("h2", { text: "Prossimo accesso" }));
-      if (next) nextCard.append(h("div", { className: "doctor-next__panel" }, h("strong", { className: "doctor-next__time", text: timeOf(next.appointment.starts_at) }), upcoming.late ? h("span", { className: "badge badge--warning doctor-next__late" }, icon("clock"), "In ritardo") : null, h("div", { className: "doctor-person-cell" }, h("span", { className: "doctor-avatar", text: initials(next.patient.display_name) }), h("div", {}, h("strong", { text: next.patient.display_name }), h("span", { text: `Data di nascita: ${doctorDate(next.patient.date_of_birth, { dateStyle: "short" })}` }))), h("span", {}, icon("heart-pulse"), next.appointment.service_name), h("span", {}, icon("map-pin"), next.location?.name || "Sede"), link(`/app/doctor/encounters/${next.public_id}`, "Apri", null, "button")));
+      if (next) nextCard.append(h("div", { className: "doctor-next__panel" }, h("strong", { className: "doctor-next__time", text: timeOf(next.appointment.starts_at) }), upcoming.late ? h("span", { className: "badge badge--warning doctor-next__late" }, icon("clock"), "In ritardo") : null, h("div", { className: "doctor-person-cell" }, h("span", { className: "doctor-avatar", text: initials(next.patient.display_name) }), h("div", {}, h("strong", { text: next.patient.display_name }), h("span", { text: `Data di nascita: ${birthDay(next.patient.date_of_birth)}` }))), h("span", {}, icon("heart-pulse"), next.appointment.service_name), h("span", {}, icon("map-pin"), next.location?.name || "Sede"), link(`/app/doctor/encounters/${next.public_id}`, "Apri", null, "button")));
       // C05.1 review PF-03: a failed request for today's accesses is an error, never a false «no access today».
       else if (!todayOnly && todayOutcome.status === "rejected") nextCard.append(serviceError(todayOutcome.reason, load));
       else nextCard.append(h("p", { className: "muted", text: "Nessun prossimo accesso per oggi." }));
@@ -300,7 +303,7 @@ export function doctorPatientsPage({ api }) {
       const map = new Map();
       for (const encounter of result.items) if (!map.has(encounter.patient.public_id)) map.set(encounter.patient.public_id, encounter);
       const rows = [...map.values()];
-      body.replaceChildren(h("header", { className: "doctor-page-heading" }, h("div", {}, h("h1", { text: "Pazienti assegnati" }), h("p", { text: "Pazienti presenti negli accessi clinici autorizzati." }))), h("section", { className: "card doctor-card" }, rows.length ? h("div", { className: "doctor-patient-list" }, ...rows.map((row) => h("article", { className: "doctor-patient-row" }, h("div", { className: "doctor-person-cell" }, h("span", { className: "doctor-avatar", text: initials(row.patient.display_name) }), h("div", {}, h("strong", { text: row.patient.display_name }), h("span", { text: `Data di nascita: ${doctorDate(row.patient.date_of_birth, { dateStyle: "short" })}` }))), h("span", { text: row.appointment.service_name }), link(`/app/doctor/encounters/${row.public_id}`, "Apri accesso")))) : emptyState("Nessun paziente", "Non risultano pazienti negli accessi assegnati.")));
+      body.replaceChildren(h("header", { className: "doctor-page-heading" }, h("div", {}, h("h1", { text: "Pazienti assegnati" }), h("p", { text: "Pazienti presenti negli accessi clinici autorizzati." }))), h("section", { className: "card doctor-card" }, rows.length ? h("div", { className: "doctor-patient-list" }, ...rows.map((row) => h("article", { className: "doctor-patient-row" }, h("div", { className: "doctor-person-cell" }, h("span", { className: "doctor-avatar", text: initials(row.patient.display_name) }), h("div", {}, h("strong", { text: row.patient.display_name }), h("span", { text: `Data di nascita: ${birthDay(row.patient.date_of_birth)}` }))), h("span", { text: row.appointment.service_name }), link(`/app/doctor/encounters/${row.public_id}`, "Apri accesso")))) : emptyState("Nessun paziente", "Non risultano pazienti negli accessi assegnati.")));
     } catch (error) { body.replaceChildren(serviceError(error, load)); }
   };
   load(); return node;
@@ -403,7 +406,7 @@ function doctorSummary({ encounter, dossier, report }) {
       h("dt", { text: "Sede" }), h("dd", { text: encounter.location?.name || "Non disponibile" }),
       h("dt", { text: "Stato" }), h("dd", {}, statusBadge(encounter.status)),
       h("dt", { text: "Paziente" }), h("dd", { text: encounter.patient.display_name }),
-      h("dt", { text: "Data di nascita" }), h("dd", { text: doctorDate(encounter.patient.date_of_birth, { dateStyle: "short" }) })
+      h("dt", { text: "Data di nascita" }), h("dd", { text: birthDay(encounter.patient.date_of_birth) })
     )
   );
 
@@ -644,7 +647,7 @@ function assertionDialog({ api, encounter, patient, kind, row, action, reload, l
   const title = `${ACTION_LABELS[action]}: ${assertionItemText(row)}`;
   const form = h("form", { method: "dialog", className: "stack", novalidate: true },
     h("div", { className: "dialog__body" }, h("h2", { text: title }),
-      h("p", { className: "doctor-dialog-patient", text: `Paziente: ${[patient?.first_name, patient?.last_name].filter(Boolean).join(" ") || "non disponibile"}${patient?.date_of_birth ? `, nato/a il ${doctorDate(patient.date_of_birth)}` : ""}` }),
+      h("p", { className: "doctor-dialog-patient", text: `Paziente: ${[patient?.first_name, patient?.last_name].filter(Boolean).join(" ") || "non disponibile"}${patient?.date_of_birth ? `, nato/a il ${birthDay(patient.date_of_birth)}` : ""}` }),
       ...fields),
     h("div", { className: "dialog__actions" }));
   const dialog = h("dialog", { "aria-label": title }, form);
@@ -739,14 +742,15 @@ function doctorConditions({ api, encounter, dossier, reload }) {
 function doctorNewReportDraft({ api, encounter, setLeaveGuard = () => {}, navigate = (path) => location.assign(path), onAccessLost = () => {} }) {
   const form = h("form", { className: "card doctor-card doctor-new-report" },
     h("div", { className: "doctor-card__header" }, h("h2", {}, icon("file-text"), "Nuovo referto")),
-    h("label", { className: "field" }, "Tipo", h("input", { name: "report_type", required: true, value: "VISIT_REPORT" })),
+    // C11-QA Q-20: the type is chosen by name (the catalogue type the server accepts), never typed as a code.
+    h("label", { className: "field" }, "Tipo", h("select", { name: "report_type", required: true }, h("option", { value: "VISIT_REPORT", text: reportLabel("VISIT_REPORT") }))),
     h("label", { className: "field doctor-report-editor__label" }, "Testo del referto", h("textarea", { name: "body", required: true, placeholder: "Inserisci anamnesi, esame obiettivo, conclusioni e indicazioni…" })),
     h("p", { className: "doctor-form-note" }, icon("info"), "La creazione salva una bozza. Il referto potrà essere finalizzato solo dopo un salvataggio coerente.")
   );
   const fields = () => JSON.stringify([form.elements.report_type.value, form.elements.body.value]);
   const state = reportEditState(fields, setLeaveGuard);
   // R01-A: the page moves to the saved draft after the create, so nothing may be typed while it is in flight.
-  const lock = (locked) => { form.elements.report_type.readOnly = form.elements.body.readOnly = locked; };
+  const lock = (locked) => { form.elements.report_type.disabled = locked; form.elements.body.readOnly = locked; };
   const submit = h("button", { className: "button", type: "submit", text: "Crea bozza" });
   const ops = createServerOperation({ api, operation: "report.create", targetType: "Encounter", targetId: encounter.public_id });  // C05.2-final ADR-049
   form.append(submit);
@@ -963,11 +967,13 @@ function reportDocumentRows(api, report, { acknowledgeInvalidated = false, onSou
       }
     });
 
+    // C11 D-FIG-54: the row reads the server summary (file_name, mime_type, size_bytes, created_at).
+    const facts = documentFacts(row, { reportVersion: row.version_no });
     list.append(h("div", { className: "doctor-document-row" },
       h("span", { className: "doctor-document-icon" }, icon("file-text")),
       h("div", {},
-        h("strong", { text: row.display_filename || row.category || "Documento clinico" }),
-        h("span", { text: row.byte_size ? String(row.byte_size) : `Versione ${row.version_no}` })
+        h("strong", { text: facts.title }),
+        h("span", { text: facts.details.join(" · ") })
       ),
       open
     ));
@@ -1482,7 +1488,7 @@ export function doctorReportsPage({ api }) {
             h("div", {}, h("strong", { text: who.patient }),
               h("span", { text: [reportLabel(row.report_type), who.version].filter(Boolean).join(" · ") }),
               h("span", { text: [doctorDate(row.created_at, { dateStyle: "medium", timeStyle: "short" }), who.author].filter(Boolean).join(" · ") }),
-              who.birthDate ? h("small", { text: `Data di nascita: ${doctorDate(who.birthDate, { dateStyle: "short" })}` }) : null),
+              who.birthDate ? h("small", { text: `Data di nascita: ${birthDay(who.birthDate)}` }) : null),
             statusBadge(row.status),
             open
           );

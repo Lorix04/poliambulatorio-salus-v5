@@ -53,12 +53,21 @@ test("C04-F40: after a reschedule or a cancellation the Patient detail confirms 
   const source = fs.readFileSync(new URL("../frontend/v2/js/workflow-pages.mjs", import.meta.url), "utf8");
   const page = source.slice(source.indexOf("export function patientAppointment("), source.indexOf("load(); return node;", source.indexOf("export function patientAppointment(")));
   assert.match(page, /const load = async \(notice\) =>/);
-  assert.match(page, /onSuccess: \(\) => load\("Appuntamento spostato\. Il nuovo orario è indicato qui sotto\."\)/);
-  assert.match(page, /await scheduling\.cancel\("PATIENT_REQUEST"\); await load\("Appuntamento annullato\."\);/);
-  assert.match(page, /if \(notice\) \{ const done = alertBox\(notice, "success"\); done\.tabIndex = -1; body\.prepend\(done\); done\.scrollIntoView\?\.\(\{ block: "start" \}\);[^\n]*\n\s*setTimeout\(\(\) => \{ if \(done\.isConnected\) done\.focus\(\); \}, 0\); \}/);
-  // the confirmation dialog is still modal while load() runs: focusing outside it is blocked until it closes
+  // C11 P1/P2/P3: the commands run in the change sheet (patient-change-sheet.mjs); the page reloads with the same notices
+  // C11 D-FIG-39: the notice is the title of the specific status box (Prima → Ora below it), no longer a sentence in a banner
+  assert.match(page, /onRescheduled: \(\) => load\("Appuntamento spostato"\)/);
+  assert.match(page, /onCancelled: \(\) => load\("Appuntamento annullato\."\)/);
+  const sheet = fs.readFileSync(new URL("../frontend/v2/js/patient-change-sheet.mjs", import.meta.url), "utf8");
+  assert.match(sheet, /await scheduling\.reschedule\("PATIENT_REQUEST"\);[^]*?await onRescheduled\(\);/);
+  assert.match(sheet, /await scheduling\.cancel\("PATIENT_REQUEST"\);\s*sheet\.close\(\); await onCancelled\(\);/);
+  // the notice (after a cancellation: the «Visita annullata» banner) is focusable, scrolled into view and focused
+  // C11 D-FIG-39: after a move the notice is the specific status box (outcomeBox: Prima → Ora), announced as a status
+  assert.match(page, /if \(notice\) \{ const done = cancelled && state \? state : outcomeBox\(notice, before, row\.starts_at\); done\.tabIndex = -1;[^\n]*\n\s*done\.setAttribute\("role", "status"\); if \(done !== state\) body\.insertBefore\(done, content\);\r?\n\s*done\.scrollIntoView\?\.\(\{ block: "start" \}\);[^\n]*\n\s*setTimeout\(\(\) => \{ if \(done\.isConnected\) done\.focus\(\); \}, 0\); \}/);
+  // the sheet is still modal while load() runs: focusing outside it is blocked, so the notice takes the focus when it closes
+  assert.match(page, /focusAfterSheet = sheet \? done : null;/);
+  assert.match(page, /onClose: \(\) => \{ if \(sheet === mine\) sheet = null; const done = focusAfterSheet; focusAfterSheet = null; if \(done\?\.isConnected\) done\.focus\(\); \}/);
   // review R4: if the refresh fails after a successful command, the outcome stays on screen and the retry keeps it
-  assert.match(page, /catch \(error\) \{ body\.replaceChildren\(\.\.\.\(notice \? \[alertBox\(notice, "success"\)\] : \[\]\), serviceError\(error, \(\) => load\(notice\)\)\); \}/);
+  assert.match(page, /catch \(error\) \{ body\.replaceChildren\(\.\.\.\(notice \? \[outcomeBox\(notice\)\] : \[\]\), serviceError\(error, \(\) => load\(notice\)\)\); \}/);
 });
 
 test("C04-F12: the route announcement follows a late h1 too (C04.1 F48: the tab title is static)", () => {

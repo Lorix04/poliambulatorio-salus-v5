@@ -41,8 +41,11 @@ test("F39 appointment views preserve patient-only actions and server scheduling 
   assert.match(workflow, /Passati/);
   assert.match(workflow, /Vedi tutti/);
   assert.match(workflow, /appointmentActions\(row, \{ actor: "PATIENT"/);
-  assert.match(workflow, /scheduling\.cancel\("PATIENT_REQUEST"\)/);
-  assert.match(workflow, /reschedulePanel\(\{ api, scheduling, row, actor: "PATIENT"/);
+  // C11 P1/P2/P3: the Patient commands run in the change sheet opened from the detail, with the same server contracts
+  const sheet = fs.readFileSync(new URL("../frontend/v2/js/patient-change-sheet.mjs", import.meta.url), "utf8");
+  assert.match(sheet, /scheduling\.cancel\("PATIENT_REQUEST"\)/);
+  assert.match(sheet, /scheduling\.reschedule\("PATIENT_REQUEST"\)/);
+  assert.match(workflow, /patientChangeSheet\(\{ kind, api, scheduling, row, /);
 });
 
 test("F39 reports expose only patient-visible finalized states and protected downloads", () => {

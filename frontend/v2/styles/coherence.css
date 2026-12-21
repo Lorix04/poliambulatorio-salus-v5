@@ -1,0 +1,83 @@
+/* C11-QA phase 5 – coherence layer, imported last by identity.css.
+   One variant per recurring component, with the values of artifacts/Mockup/REGOLE_DESIGN.txt §2–§4, measured on every
+   page of every role at 1280 and 390 px (artifacts/Mockup/coerenza/VARIANTI_PRIMA.md → VARIANTI_DOPO.md).
+   The prefix :root:not(#c11-coherence) gives these rules ID-level specificity, so they win over the page-specific rules
+   that produced the variants without the important flag. Colours come from tokens only (semantic variants stay:
+   primary filled, secondary outline, quiet, danger). */
+
+:root { --salus-page-title-size: 1.75rem; --salus-page-title-size-mobile: 1.25rem; --salus-section-title-size: 1.125rem; }
+
+/* Buttons (§2 raggi 10 px, §2 toccabili ≥ 44 px, §4.1): one shape and one type size for every button family. */
+:root:not(#c11-coherence) :is(.button, .nurse-button, .icon-button, .admin-pager, .gov-page-arrow, .gov-reset, .admin-clear-filters) {
+  border-radius: 10px;
+  min-height: 44px;
+}
+/* text buttons only: icon-only buttons (.admin-pager uses font-size 0 to hide its label) keep their own type. */
+:root:not(#c11-coherence) :is(.button, .nurse-button, .admin-clear-filters, .gov-reset) {
+  font-family: var(--font);
+  font-size: .875rem;
+  font-weight: 600;
+  padding-inline: .75rem;
+}
+:root:not(#c11-coherence) :is(.icon-button, .admin-pager, .gov-page-arrow) { min-width: 44px; padding-inline: .5rem; }
+
+/* Form fields (§2): the same control shape as the buttons. */
+:root:not(#c11-coherence) :is(input:not([type=checkbox], [type=radio], [type=range], [type=hidden], [type=file], [type=color]), select, textarea) {
+  border-radius: 10px;
+  font-size: .9375rem;
+  font-weight: 500;
+}
+/* the Agenda date input is laid over its label and takes the label's size (C03 RR1): it keeps its own height. */
+:root:not(#c11-coherence) :is(input:not([type=checkbox], [type=radio], [type=range], [type=hidden], [type=file], [type=color], .reception-date-control__input), select) { min-height: 44px; }
+
+/* Cards (§2 raggio 14, bordi sottili, nessuna ombra pesante; §4.3). */
+:root:not(#c11-coherence) :is(.card, .nurse-card, .admin-card) {
+  border-radius: 14px;
+  border: 1px solid var(--salus-border);
+  box-shadow: none;
+}
+
+/* Titles (§2): page title Manrope 700, 28 px desktop / 20 px mobile; section titles 18 px. */
+:root:not(#c11-coherence) main h1 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--salus-page-title-size);
+  line-height: 1.2;
+}
+:root:not(#c11-coherence) main h2:not(.auth-companion h2) {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--salus-section-title-size);
+  line-height: 1.3;
+}
+@media (max-width: 47.99rem) {
+  :root:not(#c11-coherence) main h1 { font-size: var(--salus-page-title-size-mobile); }
+  /* 16 px fields on the phone: below that iOS Safari zooms on focus (the phone rules already used 1rem; review F6). */
+  :root:not(#c11-coherence) :is(input:not([type=checkbox], [type=radio], [type=range], [type=hidden], [type=file], [type=color]), select, textarea) { font-size: 1rem; }
+  /* §2: touch targets on the phone (the notification filter tabs measured 40 px). */
+  :root:not(#c11-coherence) .reception-notification-tab { min-height: 44px; }
+}
+
+/* §2 pillole 999 px: 50 % turned the wider role pills into ellipses. */
+:root:not(#c11-coherence) :is(.admin-role-pill, .gov-info__badge) { border-radius: 999px; }
+
+/* Table headers: one label style. */
+:root:not(#c11-coherence) main th { font-size: .75rem; font-weight: 600; }
+
+/* §3: no coloured or thick line on the left of cards, alerts, notes or boxes; the tone stays in the background and icon. */
+:root:not(#c11-coherence) :is(.alert, .notification-item, .metadata-item, .nurse-review-note, .auth-card, .auth-card--staff) {
+  border-left-width: 1px;
+  border-left-color: var(--salus-border);
+}
+:root:not(#c11-coherence) .reception-slot-row.is-selected { box-shadow: none; }
+
+/* One staff sidebar entry shape in every role (measured 15 and 16 px, radius 8). */
+:root:not(#c11-coherence) .sidebar .nav-link { border-radius: 10px; font-size: .9375rem; font-weight: 500; }
+/* §3: the active sidebar entry is marked by the tinted background only, the same in every staff role. */
+:root:not(#c11-coherence) .sidebar .nav-link[aria-current=page] {
+  box-shadow: none;
+  background: var(--salus-light);
+  color: var(--salus-primary-strong);
+}
+/* Administration keeps its own selected tokens (palette of the shell); the shape stays the common one (review F15). */
+:root:not(#c11-coherence) .administration-shell .sidebar .nav-link[aria-current=page] { background: var(--salus-admin-navigation-selected-surface); color: var(--salus-admin-navigation-selected-text); }

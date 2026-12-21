@@ -4,7 +4,7 @@ import {
   setBusy, statusBadge, summaryList, validationSummary, staleDataAlert,
 } from "./components.mjs";
 import { collectAllPages } from "./pagination-state.mjs";
-import { documentErrorText, firstAvailabilityView, firstSearchRange, formatFileSize, patientBookingOutcome, patientGreeting, profileChanges, profileFieldErrors, profileSaveFailure, uniquePatientSlots } from "./patient-logic.mjs";
+import { documentErrorText, documentFacts, firstAvailabilityView, firstSearchRange, patientBookingOutcome, patientGreeting, profileChanges, profileFieldErrors, profileSaveFailure, uniquePatientSlots } from "./patient-logic.mjs";
 import { appointmentStatusCode, preferredReport } from "./clinical-projections.mjs";
 import { commandOutcome } from "./manager-logic.mjs";
 
@@ -292,8 +292,8 @@ export function patientReport({ id, api }) {
           );
           const service = reportServiceLabel(row);
           leftColumn.append(
-            service ? h("div", { className: "patient-report-paper__identity-block" }, h("strong", { text: "Prestazione" }), h("span", { text: service })) : null,
-            h("div", { className: "patient-report-paper__identity-block" }, h("strong", { text: "Stato" }), h("span", { text: version.status === "AMENDED" ? "Versione aggiornata" : "Referto finale" }))
+            // C11-QA Q-24: the status is said once, by the badge next to the version number.
+            service ? h("div", { className: "patient-report-paper__identity-block" }, h("strong", { text: "Prestazione" }), h("span", { text: service })) : null
           );
           const clinical = h("div", { className: "patient-report-paper__clinical" },
             ...sections.map((section) => h("section", { className: "patient-report-paper__section" }, h("h2", { text: section.title }), ...(section.lines.length ? section.lines : ["Non disponibile."]).map((line) => h("p", { text: line }))))
@@ -302,18 +302,19 @@ export function patientReport({ id, api }) {
             h("div", { className: "patient-report-paper__brand" },
               h("div", { className: "patient-report-paper__brand-lockup" },
                 h("img", { className: "patient-report-brand-logo", src: "/assets/brand/salus-mark.svg", alt: "", width: "52", height: "52" }),
-                h("div", {}, h("strong", { text: "Salus" }), h("span", { text: "Centro Medico Polispecialistico" }))
+                h("div", {}, h("strong", { text: "Salus" }))   // C11-QA Q-24: no invented organization name
               ),
               h("div", { className: "patient-report-paper__title" }, h("strong", { text: reportTitle(row) }), h("span", { text: `Data referto: ${formatDate(row.created_at, { dateStyle: "long", timeZone: ROME_TZ })}` }))
             ),
             h("div", { className: "patient-report-paper__meta" }, h("span", { text: `Versione ${version.version_no}` }), statusBadge(version.status)),
             h("div", { className: "patient-report-paper__body patient-report-paper__body--structured" }, leftColumn, clinical),
-            h("div", { className: "patient-report-paper__footer", text: "Referto finalizzato e disponibile nel tuo fascicolo Salus." })
+            h("div", { className: "patient-report-paper__footer", text: "Documento disponibile nel tuo fascicolo Salus." })
           );
           content.append(section); papers.push(section);
           if (version.documents?.length) {
             const documents = h("section", { className: "patient-report-documents" }, h("h2", { text: "Documenti allegati" }));
             for (const document of version.documents) {
+              const facts = documentFacts(document); // C11 D-FIG-54: same presentation as the Doctor (owner decision)
               // C04 D6 (C04-F14): busy state, explained failures, and a blob URL that outlives the new tab's load
               const status = h("p", { className: "patient-document-row__status", role: "status" });
               const openDocument = async (event, download = false) => {
@@ -334,8 +335,8 @@ export function patientReport({ id, api }) {
               documents.append(h("div", { className: "patient-document-row" },
                 h("span", { className: "patient-document-icon", "aria-hidden": "true" }, icon("file-text")),
                 h("div", { className: "patient-document-row__copy" },
-                  h("strong", { text: document.file_name || "Documento allegato" }),
-                  h("span", { className: "muted", text: [document.mime_type?.includes("pdf") ? "PDF" : "Documento clinico", formatFileSize(document.size_bytes)].filter(Boolean).join(" · ") || "Documento clinico protetto" })
+                  h("strong", { text: facts.title }),
+                  h("span", { className: "muted", text: facts.details.join(" · ") || "Documento clinico protetto" })
                 ),
                 h("div", { className: "patient-document-row__actions" },
                   h("button", { className: "button button--secondary", type: "button", onClick: (event) => openDocument(event, false) }, h("span", { text: "Apri" })),
@@ -525,10 +526,8 @@ export function patientBook({ api, scheduling, signal, navigate }) {
         firstButton,
         h("div", { className: "form-actions patient-booking-form__actions", "data-mobile-actions": true }, h("button", { className: "button button--secondary", type: "button", text: "Annulla", onClick: () => navigate("/app/patient/home") }), h("button",{ className: "button", type: "submit" }, h("span", { text: "Mostra disponibilità" }), icon("arrow-right")))
       );
-      const help = h("aside", { className: "card patient-booking-help" },
-        h("div", { className: "patient-booking-help__contact" }, icon("info"), h("div", {}, h("strong", { text: "Hai bisogno di aiuto?" }), h("p", { text: "Per qualsiasi dubbio puoi consultare i recapiti del centro." }), h("a", { className: "patient-inline-link", href: "/app/patient/profile", "data-route": true }, h("span", { text: "Vai ai contatti" }), icon("arrow-right"))))
-      );
-      const bookingLayout = h("div", { className: "patient-booking-layout" }, form, help);
+      // C11-QA phase 3: no help card beside the form (the profile holds no site contacts: it led nowhere).
+      const bookingLayout = h("div", { className: "patient-booking-layout patient-booking-layout--single" }, form);
       const results = h("section", { className: "patient-booking-results", "aria-live": "polite" });
       const review = h("section", { className: "patient-booking-review", hidden: true, "aria-live": "polite" });
       const values = () => Object.fromEntries(new FormData(form));
@@ -632,6 +631,9 @@ export function patientBook({ api, scheduling, signal, navigate }) {
             ));
             review.classList.add("is-complete");
             review.querySelector(".patient-confirmation-card").hidden = true;  // C04.1 QA: no stale confirm/back at any width
+            // C11-QA Q-10 (D-FIG-21): the page title no longer asks to confirm what is already confirmed.
+            if (heroTitle) heroTitle.textContent = "Prenota una visita";   // C11-QA Q-10: no longer «Conferma…»; the card h2 is the one «Prenotazione confermata»
+            if (heroIntro) heroIntro.textContent = "Trovi la visita in Appuntamenti.";
             showOutcome(review.querySelector(".patient-booking-success h2"));
           } catch (error) {
             setBusy(button, false);

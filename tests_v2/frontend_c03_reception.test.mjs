@@ -119,7 +119,8 @@ test("C03-F01: the Reception header shows operator, organization and site from t
   assert.deepEqual(receptionHeaderContext({ organization: { name: "Org" } }), { name: null, primary: "Org", secondary: null });
   const shells = read("../frontend/v2/js/shells.mjs");
   assert.match(shells, /receptionHeaderContext\(session\)/);
-  assert.match(shells, /roleCode === "RECEPTION" && receptionHeaderContext\(session\)\.name/);
+  // C11-QA Q-13: extended from Reception to every staff role; Reception still takes the name from the workplace.
+  assert.match(shells, /roleCode !== "PATIENT" && receptionHeaderContext\(session\)\.name/);
 });
 
 test("C03-F17: booking picker facts tell homonyms apart without exposing the full fiscal code", () => {

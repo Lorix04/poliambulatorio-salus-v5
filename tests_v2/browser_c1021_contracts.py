@@ -8,7 +8,7 @@ Node wrapper requires the targeted case to FAIL under it."""
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 import argparse
-import json, sys, traceback
+import json, re, sys, traceback
 from playwright.sync_api import sync_playwright, expect
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,7 +21,8 @@ base.MUTANTS.update({
     "M1021-STALE": ("js/workflow-pages.mjs", "const stale = changedSince(loaded, fresh, freshEtag) && (!own || changedSince(own, fresh, freshEtag));", "const stale = false;"),
     "M1021-SETTLED": ("js/workflow-pages.mjs", "if (settledNow || running) return;", "if (running) return;"),
     # C10.2.1 review R1021-08: the guards that a disabled button alone cannot prove
-    "M1021-SLOTGUARD": ("js/workflow-pages.mjs", "if (isSuspended()) throw suspendedError(isSuspended());", "if (false) throw suspendedError(isSuspended());"),
+    # C11 P1/P2/P3: the Patient commands run in the change sheet; its guard is the one the button state alone cannot prove
+    "M1021-SLOTGUARD": ("js/patient-change-sheet.mjs", "try { if (isSuspended()) throw suspendedError(isSuspended()); await command(); }", "try { if (false) throw suspendedError(isSuspended()); await command(); }"),
     "M1021-VERIFYLOCK": ("js/reception-pages.mjs", "if (verifyLock) { verifyLock.focus(); return; }", "if (false) { verifyLock.focus(); return; }"),
     "M1021-INFLIGHT": ("js/reception-pages.mjs", "if (inFlight) return;", "if (false) return;"),
     "M1021-SETTLEPANEL": ("js/workflow-pages.mjs", "reschedule.setSuspended(VERIFY_FIRST_TEXT);", "void VERIFY_FIRST_TEXT;"),
@@ -91,6 +92,9 @@ STATE = r"""(o) => {
     if (e.path.startsWith('/api/v2/locations')) return list([{ public_id: 'loc', name: 'Sede QA', address: 'Via QA 1' }]);
     if (e.path.startsWith('/api/v2/practitioners')) return list([{ public_id: 'pr1', first_name: 'Ada', last_name: 'Medico', specialty: 'QA' }]);
     if (e.path.startsWith('/api/v2/rooms')) return list([]);
+    // C11 P1/P2/P3: the change sheet reads the days with free times and the first free time before the slots
+    if (e.path.startsWith('/api/v2/availability/days')) return { body: { days: S.slots.map((s) => s.starts_at.slice(0, 10)) } };
+    if (e.path.startsWith('/api/v2/availability/first')) return { body: { data: S.slots[0] ?? null } };
     if (e.path.startsWith('/api/v2/availability')) return S.holdSlots ? { defer: true } : { body: { items: S.slots } };
     const m = e.path.match(/^\/api\/v2\/appointments\/([^/?]+)(\/[a-z-]+)?/);
     if (m && e.method === 'GET' && !m[2]) {
@@ -103,7 +107,7 @@ STATE = r"""(o) => {
 }"""
 
 DAY = 86400000
-# the date field of the panel has min = today (Rome): the fixtures follow the real day of the run
+# the calendar of the change sheet starts today (Rome): the fixtures follow the real day of the run
 NOW = datetime.now(UTC).replace(microsecond=0)
 FILL = (NOW + timedelta(days=10)).date().isoformat()
 
@@ -215,13 +219,48 @@ def f3_overlap(p):
 
 
 # --- EXT-C102-03 -------------------------------------------------------------------------------------------------------------
+# C11 P1/P2/P3: «Sposta» and «Annulla» open the change sheet (patient-change-sheet.mjs), a modal dialog: the page behind it is
+# inert, so its action area is checked by CSS class, and the sheet's own suspension notice offers the page's way out
+# («Ricarica i dettagli», «Aggiorna»). The kept value of the old panel (#reschedule-date) is the chosen day of the sheet.
+def sheet(p):
+    return p.locator("dialog.bottom-sheet[open]")
+
+
+def day_label(p, day=None):
+    return p.evaluate("(d)=>import('/js/patient-change-sheet.mjs').then(m=>m.sheetDayLabel(d))", day or FILL)
+
+
+def page_button(p, css):
+    return actions(p).locator(css)
+
+
 def fill_panel(p):
+    """«Sposta» → the sheet → the day FILL in the calendar → its free times (step 2)."""
     button(p, "Sposta appuntamento").click()
-    date = p.locator("#reschedule-date")
-    expect(date).to_be_visible()
-    date.fill(FILL)
-    p.get_by_role("button", name="Cerca nuovi orari").click()
-    expect(p.locator(".slot-button")).to_have_count(1)
+    expect(sheet(p)).to_be_visible()
+    day = sheet(p).locator(f'.inline-calendar__day[data-date="{FILL}"]')
+    for _ in range(3):
+        if day.count(): break
+        sheet(p).get_by_role("button", name="Mese successivo").click()
+    expect(day).to_be_enabled()
+    day.click()
+    expect(sheet(p).locator(".slot-picker__row")).to_have_count(1)
+    expect(sheet(p).locator(".change-sheet__subtitle")).to_contain_text(day_label(p))
+
+
+def kept_day(p):
+    expect(sheet(p).locator(".change-sheet__subtitle")).to_contain_text(day_label(p))
+
+
+def times_suspended(p):
+    """the list of times and «Continua» are disabled; a scripted click on a time changes nothing and advances nothing."""
+    expect(sheet(p).get_by_role("listbox")).to_have_attribute("aria-disabled", "true")
+    expect(sheet(p).get_by_role("button", name=re.compile(r"^Continua"))).to_be_disabled()
+    before = p.evaluate("()=>[...document.querySelectorAll('.slot-picker__row')].map(r=>r.getAttribute('aria-selected')).join()")
+    p.evaluate("()=>document.querySelectorAll('.slot-picker__row').forEach(r=>r.click())")
+    p.wait_for_timeout(200)
+    assert p.evaluate("()=>[...document.querySelectorAll('.slot-picker__row')].map(r=>r.getAttribute('aria-selected')).join()") == before
+    expect(sheet(p).get_by_role("button", name="Conferma spostamento")).to_have_count(0)
 
 
 def staff_change(p, extra):
@@ -229,56 +268,61 @@ def staff_change(p, extra):
 
 
 def e03_stale_panel(p):
-    """a staff reschedule while the panel is filled: the notice, suspended commands, kept values; reload makes it coherent."""
+    """a staff reschedule while the sheet is on its times: the notice, suspended commands, kept day; reload makes it coherent."""
     open_detail(p)
     fill_panel(p)
     new_start = p.evaluate("()=>window.__iso(window.__T0+5*%d)" % DAY)
     staff_change(p, {"starts_at": new_start})
     p.evaluate("()=>window.__visible()")
     wait_gets(p, 2)
-    expect(p.get_by_text(STALE).first).to_be_visible()
-    expect(button(p, "Annulla appuntamento")).to_have_count(0)
-    expect(button(p, "Sposta appuntamento")).to_have_count(0)
-    expect(p.locator(".slot-button")).to_be_disabled()
-    expect(p.get_by_role("button", name="Cerca nuovi orari")).to_be_disabled()
-    expect(p.locator("#reschedule-date")).to_have_value(FILL)
-    p.evaluate("()=>document.querySelector('.slot-button').click()")
-    expect(p.locator("dialog[open]")).to_have_count(0)
-    button(p, "Ricarica i dettagli").click()
+    expect(sheet(p).get_by_text(STALE).first).to_be_visible()
+    expect(page_button(p, ".visit-detail__cancel")).to_have_count(0)
+    expect(page_button(p, ".visit-detail__move")).to_have_count(0)
+    times_suspended(p)
+    kept_day(p)
+    sheet(p).get_by_role("button", name="Ricarica i dettagli").click()
     wait_gets(p, 3)
     assert [e["bg"] for e in gets(p)] == [None, "1", None]
     expect(p.get_by_text(STALE)).to_have_count(0)
-    # review R1021-04: the reload replaces the focused button; the focus goes to the detail heading, never to <body>
-    expect(p.locator(".patient-appointment-detail h2").first).to_be_focused()
+    # review R1021-04: the reload never leaves the focus on <body>; the sheet comes back on the new reading with its title focused
+    expect(sheet(p).locator(".bottom-sheet__title")).to_be_focused()
     expect(p.locator(".patient-appointment-detail")).to_contain_text(p.evaluate("(v)=>new Intl.DateTimeFormat('it-IT',{day:'numeric',month:'long',timeZone:'Europe/Rome'}).format(new Date(v))", new_start))
-    expect(p.locator("#reschedule-date")).to_have_value(FILL)
+    kept_day(p)
+    expect(sheet(p).get_by_role("listbox")).not_to_have_attribute("aria-disabled", "true")
+    sheet(p).get_by_role("button", name="Chiudi").click()
+    expect(sheet(p)).to_have_count(0)
     p.evaluate("()=>{window.__state.post=(e)=>({status:200,body:{data:{...window.__state.rows.A,status:'CANCELLED',version:3}},etag:'\"3\"'})}")
     button(p, "Annulla appuntamento").click()
-    p.locator("dialog[open]").get_by_role("button", name="Annulla appuntamento").click()
+    sheet(p).get_by_role("button", name="Sì, annulla la visita").click()
     p.wait_for_function("()=>window.__log.some(e=>e.method==='POST')")
     sent = posts(p)
     assert len(sent) == 1 and sent[0]["ifMatch"] == '"2"', sent
 
 
 def e03_stale_dialog(p):
-    """a staff cancellation while the Patient's cancel dialog is open: Confirm sends nothing, the exit stays."""
+    """a staff cancellation while the Patient's cancel sheet is open: Confirm sends nothing, the exit stays; reload focuses the detail."""
     open_detail(p)
     button(p, "Annulla appuntamento").click()
-    dialog = p.locator("dialog[open]")
+    dialog = sheet(p)
     expect(dialog).to_be_visible()
     staff_change(p, {"status": "CANCELLED", "patient_change_window": None})
     p.evaluate("()=>window.__visible()")
     wait_gets(p, 2)
-    expect(p.get_by_text(STALE).first).to_be_visible()
-    confirm = dialog.get_by_role("button", name="Annulla appuntamento")
+    expect(dialog.get_by_text(STALE).first).to_be_visible()
+    confirm = dialog.get_by_role("button", name="Sì, annulla la visita")
     if confirm.is_enabled():
         confirm.click()
     expect(confirm).to_be_disabled()
-    expect(dialog.get_by_text(STALE)).to_be_visible()
+    expect(dialog.get_by_text(STALE).first).to_be_visible()
     assert not posts(p)
-    dialog.get_by_role("button", name="Indietro").click()
-    expect(p.locator("dialog[open]")).to_have_count(0)
+    dialog.get_by_role("button", name="Mantieni la visita").click()
+    expect(sheet(p)).to_have_count(0)
     expect(button(p, "Ricarica i dettagli")).to_be_focused()
+    # review R1021-04: the reload replaces the focused button; the focus goes to the detail heading, never to <body>
+    button(p, "Ricarica i dettagli").click()
+    wait_gets(p, 3)
+    expect(p.locator(".patient-appointment-detail h2").first).to_be_focused()
+    assert not posts(p)
 
 
 def e03_window_409_cancel(p):
@@ -287,72 +331,73 @@ def e03_window_409_cancel(p):
     p.evaluate("()=>{window.__state.post=()=>({status:409,body:{code:'BOOKING_WINDOW_CLOSED'}})}")
     p.evaluate("()=>window.__state.next.push({body:{data:window.__closed()},etag:'\"1\"'})")
     button(p, "Annulla appuntamento").click()
-    dialog = p.locator("dialog[open]")
-    confirm = dialog.get_by_role("button", name="Annulla appuntamento")
+    dialog = sheet(p)
+    confirm = dialog.get_by_role("button", name="Sì, annulla la visita")
     confirm.click()
-    expect(dialog.get_by_text("24 ore prima")).to_be_visible()
+    expect(dialog.get_by_text("24 ore prima").first).to_be_visible()
     expect(confirm).to_be_disabled()
     wait_gets(p, 2)
     p.wait_for_timeout(2000)
     assert len(gets(p)) == 2, gets(p)
     assert len(posts(p)) == 1
-    dialog.get_by_role("button", name="Indietro").click()
+    dialog.get_by_role("button", name="Mantieni la visita").click()
     expect(p.get_by_role("note").filter(has_text=CLOSED)).to_have_count(1)
     expect(button(p, "Annulla appuntamento")).to_have_count(0)
 
 
 def e03_window_409_reschedule(p):
-    """409 BOOKING_WINDOW_CLOSED on the slot confirmation: Confirm blocked, the panel suspended with its values, one re-read."""
+    """409 BOOKING_WINDOW_CLOSED on the confirmation: Confirm blocked, the times suspended with the chosen day, one re-read."""
     open_detail(p)
     fill_panel(p)
     p.evaluate("()=>{window.__state.post=()=>({status:409,body:{code:'BOOKING_WINDOW_CLOSED'}})}")
     p.evaluate("()=>window.__state.next.push({body:{data:window.__closed()},etag:'\"1\"'})")
-    p.locator(".slot-button").click()
-    dialog = p.locator("dialog[open]")
-    confirm = dialog.get_by_role("button", name="Sposta appuntamento")
+    dialog = sheet(p)
+    dialog.locator(".slot-picker__row").click()
+    dialog.get_by_role("button", name=re.compile(r"^Continua")).click()
+    confirm = dialog.get_by_role("button", name="Conferma spostamento")
     confirm.click()
     expect(confirm).to_be_disabled()
     wait_gets(p, 2)
     dialog.get_by_role("button", name="Indietro").click()
-    expect(p.locator(".slot-button")).to_be_disabled()
-    expect(p.locator("#reschedule-date")).to_have_value(FILL)
-    expect(p.locator(".patient-reschedule-suspended")).to_contain_text(CLOSED)
+    times_suspended(p)
+    kept_day(p)
+    expect(dialog.locator(".patient-reschedule-suspended")).to_contain_text(CLOSED)
     p.wait_for_timeout(1500)
     assert len(gets(p)) == 2 and len(posts(p)) == 1
 
 
 def e03_window_closes_panel(p):
-    """the window closes (timer re-read) while the panel is filled: no stale slot, no submit, values visible, announced."""
+    """the window closes (timer re-read) while the sheet shows the times: no stale time, no submit, day visible, announced."""
     open_detail(p, starts_in=DAY + 500)
     fill_panel(p)
-    p.locator("#reschedule-date").focus()          # review R1021-05: the user is typing when the window closes
+    sheet(p).get_by_role("listbox").focus()          # review R1021-05: the user is choosing when the window closes
     p.evaluate("()=>window.__state.next.push({body:{data:window.__closed()},etag:'\"1\"'})")
     wait_gets(p, 2)
-    expect(p.locator(".patient-reschedule-suspended")).to_contain_text(CLOSED)
-    assert p.locator(".patient-reschedule-suspended").get_attribute("role") == "status"
-    expect(p.locator(".patient-reschedule-suspended")).to_be_focused()
-    expect(p.locator(".slot-button")).to_be_disabled()
-    expect(p.get_by_role("button", name="Cerca nuovi orari")).to_be_disabled()
-    expect(p.locator("#reschedule-date")).to_have_value(FILL)
-    p.evaluate("()=>document.querySelector('.slot-button').click()")
-    expect(p.locator("dialog[open]")).to_have_count(0)
+    notice = sheet(p).locator(".patient-reschedule-suspended")
+    expect(notice).to_contain_text(CLOSED)
+    assert notice.get_attribute("role") == "status"
+    expect(notice).to_be_focused()
+    times_suspended(p)
+    kept_day(p)
+    expect(sheet(p).locator(".inline-calendar__day")).to_have_count(0)     # still on the times, not back to the calendar
     assert not posts(p)
 
 
 def e03_reread_error(p):
-    """a re-read that fails suspends the commands and the panel (no reliable window); «Aggiorna» with an open window resumes."""
+    """a re-read that fails suspends the commands and the times (no reliable window); «Aggiorna» with an open window resumes."""
     open_detail(p)
     fill_panel(p)
     p.evaluate("()=>window.__state.next.push({status:503,body:{code:'SERVICE_UNAVAILABLE'}})")
     p.evaluate("()=>window.__visible()")
     wait_gets(p, 2)
-    expect(button(p, "Aggiorna")).to_be_visible()
-    expect(p.locator(".slot-button")).to_be_disabled()
-    button(p, "Aggiorna").click()
+    expect(page_button(p, "button").filter(has_text="Aggiorna")).to_have_count(1)
+    times_suspended(p)
+    sheet(p).get_by_role("button", name="Aggiorna").click()
     wait_gets(p, 3)
-    expect(button(p, "Annulla appuntamento")).to_be_visible()
-    expect(p.locator(".slot-button")).to_be_enabled()
-    expect(p.locator("#reschedule-date")).to_have_value(FILL)
+    expect(page_button(p, ".visit-detail__cancel")).to_have_count(1)
+    expect(sheet(p).get_by_role("listbox")).not_to_have_attribute("aria-disabled", "true")
+    expect(sheet(p).locator(".patient-reschedule-suspended")).to_have_count(0)
+    kept_day(p)
     assert not posts(p)
 
 
@@ -368,40 +413,43 @@ def e03_started(p):
 
 
 def e03_stale_slot_dialog(p):
-    """review R1021-08: the slot dialog is already open when a staff change arrives; its Confirm sends nothing."""
+    """review R1021-08: the confirmation is already shown when a staff change arrives; its Confirm sends nothing, even when the
+    click lands in the same moment as the suspension (scripted: the button re-enabled and clicked; only the guard stops it)."""
     open_detail(p)
     fill_panel(p)
-    p.locator(".slot-button").click()
-    dialog = p.locator("dialog[open]")
-    expect(dialog).to_be_visible()
+    dialog = sheet(p)
+    dialog.locator(".slot-picker__row").click()
+    dialog.get_by_role("button", name=re.compile(r"^Continua")).click()
+    confirm = dialog.get_by_role("button", name="Conferma spostamento")
+    expect(confirm).to_be_visible()
     staff_change(p, {"starts_at": p.evaluate("()=>window.__iso(window.__T0+5*%d)" % DAY)})
     p.evaluate("()=>window.__visible()")
     wait_gets(p, 2)
     p.evaluate("()=>{window.__state.post=()=>({status:200,body:{data:window.__state.rows.A},etag:'\"3\"'})}")
-    confirm = dialog.get_by_role("button", name="Sposta appuntamento")
-    confirm.click()
-    expect(dialog.get_by_text(STALE)).to_be_visible()
+    expect(confirm).to_be_disabled()
+    p.evaluate("()=>{const b=[...document.querySelectorAll('dialog[open] button')].find(x=>x.textContent.trim()==='Conferma spostamento');b.disabled=false;b.click()}")
+    expect(dialog.locator(".change-sheet__feedback").get_by_text(STALE)).to_be_visible()
     expect(confirm).to_be_disabled()
     p.wait_for_timeout(300)
     assert not posts(p), posts(p)
 
 
 def e03_reload_double(p):
-    """review R1021-06: a double click on «Ricarica i dettagli» reads once and keeps the typed values."""
+    """review R1021-06: a double click on «Ricarica i dettagli» reads once and keeps the chosen day."""
     open_detail(p)
     fill_panel(p)
     staff_change(p, {"starts_at": p.evaluate("()=>window.__iso(window.__T0+5*%d)" % DAY)})
     p.evaluate("()=>window.__visible()")
     wait_gets(p, 2)
-    expect(p.get_by_text(STALE).first).to_be_visible()
+    expect(sheet(p).get_by_text(STALE).first).to_be_visible()
     p.evaluate("()=>window.__state.next.push({defer:true})")
-    button(p, "Ricarica i dettagli").dblclick()
+    sheet(p).get_by_role("button", name="Ricarica i dettagli").dblclick()
     wait_gets(p, 3)
     p.wait_for_timeout(300)
     assert [e["bg"] for e in gets(p)] == [None, "1", None], gets(p)
     p.evaluate("()=>window.__resolve(0,{body:{data:window.__state.rows.A},etag:'\"2\"'})")
     expect(p.get_by_text(STALE)).to_have_count(0)
-    expect(p.locator("#reschedule-date")).to_have_value(FILL)
+    kept_day(p)
 
 
 def e03_own_change(p):
@@ -410,14 +458,17 @@ def e03_own_change(p):
     p.evaluate("""()=>{const S=window.__state;S.post=()=>{S.rows.A={...S.rows.A,status:'CANCELLED',version:2,patient_change_window:null};
       return {status:200,body:{data:S.rows.A},etag:'"2"'}};S.next.push({defer:true})}""")
     button(p, "Annulla appuntamento").click()
-    p.locator("dialog[open]").get_by_role("button", name="Annulla appuntamento").click()
+    sheet(p).get_by_role("button", name="Sì, annulla la visita").click()
     wait_gets(p, 2)                                   # the reload after the command, held
     p.evaluate("()=>window.__visible()")
     wait_gets(p, 3)                                   # the tab return re-read sees the Patient's own change
     p.wait_for_timeout(300)
     expect(p.get_by_text(STALE)).to_have_count(0)
     p.evaluate("()=>window.__resolve(0,{body:{data:window.__state.rows.A},etag:'\"2\"'})")
-    expect(p.get_by_text("Appuntamento annullato.")).to_be_visible()
+    # C04-F40 / C11: after a cancellation the notice is the «Visita annullata» banner, focused
+    banner = p.locator(".visit-detail__state")
+    expect(banner).to_have_text("Visita annullata")
+    expect(banner).to_be_focused()
     expect(p.get_by_text(STALE)).to_have_count(0)
 
 

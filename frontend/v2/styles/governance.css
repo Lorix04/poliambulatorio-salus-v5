@@ -392,13 +392,11 @@
 .gov-audit,
 .gov-audit-dialog {
   color: var(--salus-text);
-  font-family: Geist, system-ui, sans-serif;
 }
 .gov-audit .page-header h1,
 .gov-audit h2,
 .gov-audit-dialog :is(h2, h3) {
   color: var(--salus-heading);
-  font-family: Manrope, Geist, system-ui, sans-serif;
 }
 .gov-audit .page-header {
   display: grid;

@@ -141,7 +141,13 @@ def test_staff_changes_while_the_patient_card_is_open(runtime_settings, macro_da
         assert case["old_etag_refusal"]["status"] in (409, 412), (change, case["old_etag_refusal"])   # the API refuses the old reading
         assert case["gets"][:2] == [None, "1"] and case["gets"][2] is None, (change, case["gets"])     # load, tab return, reload
         assert case["after_reload"]["stale_text"] == 0, case
-        assert case["after_reload"]["focus"] == "Dettagli appuntamento", case["after_reload"]      # review R1021-04: not <body>
+        # review R1021-04: never <body>. C11: when the reloaded visit still offers «Sposta», the sheet reopens with the kept day
+        # and holds the focus (the page behind it is inert); otherwise the focus goes to the details heading
+        if change == "reschedule":
+            assert case["after_reload"]["focus_in_sheet"] is True and case["after_reload"]["focus"] not in ("BODY", ""), case["after_reload"]
+            assert case["after_reload"]["sheet_title"] == "Scegli l’orario", case["after_reload"]
+        else:
+            assert case["after_reload"]["focus"] == "Dettagli appuntamento" and case["after_reload"]["focus_in_sheet"] is False, case["after_reload"]
     moved, cancelled = cases["staff-reschedule"], cases["staff-cancel"]
     assert moved["after_reload"]["date_kept"] is True and moved["after_reload"]["cancel"] == 1, moved
     # review R1021-07: the real ETag is "appointment:<uuid>:<version>"; the cancel carries the one of the reload (version 2)

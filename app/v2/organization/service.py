@@ -230,6 +230,27 @@ class OrganizationService:
             page_size,
         )
 
+    @staticmethod
+    def definition_units(db: DbSession, principal: Principal, codes) -> dict[int, list[str]]:
+        """C11-QA Q-19: units accepted by the ACTIVE observation definition of the principal's organization, per code id
+        (ADR-048 §6: the client must send one of them, exact code). Other organizations' and INACTIVE definitions: nothing."""
+        from app.v2.clinical.models import ObservationDefinition, ObservationDefinitionUnit
+
+        code_ids = [row.id for row in codes]
+        if principal.organization_id is None or not code_ids:
+            return {}
+        rows = db.execute(
+            select(ObservationDefinition.clinical_code_id, ObservationDefinitionUnit.unit_code)
+            .join(ObservationDefinitionUnit, ObservationDefinitionUnit.definition_id == ObservationDefinition.id)
+            .where(ObservationDefinition.organization_id == principal.organization_id,
+                   ObservationDefinition.status == "ACTIVE",
+                   ObservationDefinition.clinical_code_id.in_(code_ids))
+        )
+        units: dict[int, list[str]] = {}
+        for code_id, unit in rows:
+            units.setdefault(code_id, []).append(unit)
+        return {code_id: sorted(values) for code_id, values in units.items()}  # code-point order, collation-independent
+
     def _moment(self) -> Moment:
         return Moment.at(self.clock.now(), self.organization_timezone)
 

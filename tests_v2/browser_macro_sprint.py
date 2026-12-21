@@ -57,7 +57,7 @@ class Rehearsal:
     def report(self):
         print("MACRO_JOURNEYS " + json.dumps(self.cases, ensure_ascii=False))
 
-    def open(self, actor, width=1440, role=None, timezone="Europe/Rome", fixed_time=None):
+    def open(self, actor, width=1440, role=None, timezone="Europe/Rome", fixed_time=None, clock_install=None):
         actual = role or {"SITE_B_RECEPTION": "RECEPTION", "OTHER_PATIENT": "PATIENT", "MANAGED": "NURSE"}.get(actor, actor)
         route = "/patient/login" if actual == "PATIENT" else "/administration/login" if actual == "SYSADMIN" else "/staff/login"
         context = self.browser.new_context(viewport={"width": width, "height": 900 if width > 500 else 844},
@@ -67,6 +67,8 @@ class Rehearsal:
         page.set_default_timeout(5500)
         if fixed_time:
             page.clock.set_fixed_time(fixed_time)
+        elif clock_install:                  # C11: fake timers the caller controls (pause_at / run_for) after the sign-in
+            page.clock.install(time=clock_install)
         page.goto(self.origin + route)
         page.locator("#login-email").fill(self.config["accounts"][actor])
         page.locator("#login-password").fill(self.config["password"])

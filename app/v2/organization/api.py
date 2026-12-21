@@ -282,7 +282,8 @@ def list_specialties(request: Request, pagination: PageParams = Depends(), db: D
 def list_clinical_codes(request: Request, pagination: PageParams = Depends(), db: DbSession = Depends(_db), authenticated: AuthenticatedSession = Depends(authenticated_session)) -> dict[str, object]:
     principal = _require(request, db, authenticated, "catalog.read")
     rows, total = _service(request).list_clinical_codes(db, principal, pagination.page, pagination.page_size)
-    return _list(request, [{"public_id": str(row.public_id), "category": row.category, "system": row.system, "code": row.code, "version_label": row.version_label, "display": row.display} for row in rows], pagination.page, pagination.page_size, total)
+    units = OrganizationService.definition_units(db, principal, rows)  # C11-QA Q-19
+    return _list(request, [{"public_id": str(row.public_id), "category": row.category, "system": row.system, "code": row.code, "version_label": row.version_label, "display": row.display, "unit_codes": units.get(row.id, [])} for row in rows], pagination.page, pagination.page_size, total)
 
 
 @router.get("/staff")

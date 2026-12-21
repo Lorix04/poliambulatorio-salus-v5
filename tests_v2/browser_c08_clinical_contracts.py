@@ -175,7 +175,7 @@ def case(p, key):
             p.locator(".doctor-upload-form input[type=file]").set_input_files(PDF)
             box = p.locator("#main-content .alert", has_text="File caricato"); expect(box).to_be_visible(); expect(box).to_contain_text("non caricarlo di nuovo"); expect(box).to_be_focused()
             expect(p.locator("#main-content .service-error")).to_be_visible(); quiet(p); assert "File caricato" in status(p), view
-            p.locator(".service-error").get_by_role("button", name="Riprova").click(); expect(p.locator(".doctor-document-row")).to_contain_text("esame.pdf"); assert len(calls(p, "uploadDocument")) == 1, view
+            p.locator(".service-error").get_by_role("button", name="Riprova").click(); expect(p.locator(".doctor-document-row")).to_contain_text("Documento PDF"); expect(p.locator(".doctor-document-row")).to_contain_text("2 KB"); assert len(calls(p, "uploadDocument")) == 1, view
         mount_doctor(p, "detail", {"report": "FINAL", "fail": {"uploadDocument": "network"}}); p.locator(".doctor-upload-form input[type=file]").set_input_files(PDF)
         expect(p.locator(".doctor-upload-form .alert")).to_contain_text("Esito non confermato"); expect(p.locator("#main-content")).not_to_contain_text("File caricato")
     elif key == "PARTICIPANT_REFUSED":

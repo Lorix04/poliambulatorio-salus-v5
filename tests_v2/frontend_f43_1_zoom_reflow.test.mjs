@@ -31,5 +31,6 @@ test('F43.1 actions: activation cards do not exceed their available column', () 
 test('F43.1 navigation: narrow pagination and 1024px patient header have reflow rules', () => {
   assert.match(css('components.css'), /@media\s*\(max-width:\s*27rem\)[\s\S]*?\.pagination\s*\{\s*display:\s*grid/);
   const shell = css('shells.css');
-  assert.match(shell, /@media\s*\(min-width:\s*64rem\) and \(max-width:\s*80rem\)[\s\S]*?\.patient-header\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, max-content\)/);
+  // C11: both sides still shrink to 0 (no overflow on this band); they are now equal, so the navigation is centred on every page
+  assert.match(shell, /@media\s*\(min-width:\s*64rem\) and \(max-width:\s*80rem\)[\s\S]*?\.patient-header\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/);
 });

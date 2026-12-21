@@ -11672,6 +11672,178 @@
         ]
       }
     },
+    "/api/v2/availability/days": {
+      "get": {
+        "description": "C11 calendar: the days with at least one free slot, for the month view of the booking and of the Patient change.\nSame rules as /availability (permission, scope, horizon, occupied time); dates only, no times, practitioners or\nrooms; `date_to - date_from` below AVAILABLE_DAYS_MAX_RANGE (else 409 INVALID_STATE).",
+        "operationId": "available_days_api_v2_availability_days_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "service_public_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Service Public Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "location_public_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Location Public Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date From",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date To",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "practitioner_public_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Practitioner Public Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Available Days Api V2 Availability Days Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "State or resource conflict"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Precondition failed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Precondition required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Internal error"
+          }
+        },
+        "summary": "Available Days",
+        "tags": [
+          "Scheduling V2"
+        ]
+      }
+    },
     "/api/v2/availability/first": {
       "get": {
         "description": "The earliest slot, a proposal only (booking re-checks it). C04.1 F61: without `location_public_id` the search runs\nacross the offering sites, with `date_to - date_from` below FIRST_SEARCH_HORIZON_DAYS (else 409 INVALID_STATE).",

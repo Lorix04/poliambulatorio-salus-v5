@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
-import { documentErrorText, formatFileSize } from "../frontend/v2/js/patient-logic.mjs";
+import { documentErrorText, documentFacts, formatFileSize } from "../frontend/v2/js/patient-logic.mjs";
 
 test("document open/download failures get a specific, non-technical text", () => {
   assert.match(documentErrorText({ status: 404 }), /non è più disponibile/);
@@ -42,7 +42,10 @@ test("C04-F41: a small attachment is never shown as 0 KB", () => {
   assert.equal(formatFileSize(0), null);
   assert.equal(formatFileSize("x"), null);
   const source = fs.readFileSync(new URL("../frontend/v2/js/patient-pages.mjs", import.meta.url), "utf8");
-  assert.match(source, /formatFileSize\(document\.size_bytes\)/);
+  // C11 D-FIG-54: the page shows the size through documentFacts, which keeps the same rule (never 0 KB).
+  assert.match(source, /documentFacts\(document\)/);
+  assert.deepEqual(documentFacts({ size_bytes: 45 }).details, ["1 KB"]);
+  assert.deepEqual(documentFacts({ size_bytes: 1_048_064 }).details, ["1 MB"]);
 });
 
 test("C04-F43: the report list does not read every report (no N+1, no self-access entries per list visit)", () => {

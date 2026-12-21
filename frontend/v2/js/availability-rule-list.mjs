@@ -1,4 +1,4 @@
-import { alertBox, dataTable, emptyState, formatDate, h, labelWithCode, loadingState, mountDialog, pagination, serviceError,
+import { alertBox, dataTable, emptyState, formatDate, h, loadingState, mountDialog, pagination, serviceError,
   setBusy, statusBadge } from "./components.mjs";
 import { blocksRetry, busyText, commandOutcome, confirmedText, rateLimitedText, sessionText } from "./manager-logic.mjs";
 
@@ -178,7 +178,7 @@ export function createAvailabilityRuleList({ api, signal, canManage = false }) {
     setLocations(locations) {
       const selected = site.value;
       site.replaceChildren(option("", "Tutte le sedi autorizzate"),
-        ...locations.map((row) => option(row.public_id, labelWithCode(row.name, row.code))));
+        ...locations.map((row) => option(row.public_id, row.name)));
       if (locations.some((row) => row.public_id === selected)) site.value = selected;
     },
     showCreated(type, locationId) {

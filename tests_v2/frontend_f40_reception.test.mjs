@@ -18,7 +18,7 @@ function functionBody(source, exportName, nextExport = null) {
 test("F40 keeps Reception primary navigation aligned to the approved workspace", () => {
   const nav = shells.match(/RECEPTION:\s*\[[\s\S]*?\],\n\s*DOCTOR:/)?.[0] || "";
   for (const [href, label] of [
-    ["/app/reception/today", "Panoramica"],
+    ["/app/reception/today", "Oggi"],   // C11-QA Q-29: REGOLE R1 renamed «Panoramica» to «Oggi»
     ["/app/reception/agenda", "Agenda"],
     ["/app/reception/patients", "Pazienti"],
     ["/app/reception/book", "Prenotazioni"],

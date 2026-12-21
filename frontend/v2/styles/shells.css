@@ -19,7 +19,8 @@
 /* Patient shell */
 .patient-header{position:sticky;z-index:var(--z-header);top:0;display:grid;grid-template-columns:minmax(18rem,1fr) auto minmax(18rem,1fr);height:var(--header-height);align-items:center;gap:1rem;border-bottom:1px solid var(--salus-border);background:var(--salus-surface-sticky);padding:0 2.5rem;backdrop-filter:blur(10px)}
 .patient-brand-lockup{display:flex;min-width:0;align-items:center;gap:1rem}.patient-brand-lockup .brand{font-size:2rem}.patient-brand-lockup .brand__mark{width:2.7rem;height:2.7rem}.patient-brand-lockup__tagline{color:var(--salus-secondary);font-size:.88rem;white-space:nowrap}
-.patient-nav{display:flex;align-self:stretch}.patient-nav .nav-list{display:flex;align-items:stretch;gap:.8rem}.patient-nav .nav-link{position:relative;min-height:100%;border-radius:0;padding-inline:.85rem;color:var(--salus-nav-text);font-size:.98rem;font-weight:var(--font-weight-medium);box-shadow:none}.patient-nav .nav-link>.icon{display:none}.patient-nav .nav-link:hover{background:transparent;color:var(--salus-primary)}.patient-nav .nav-link[aria-current=page]{background:transparent;color:var(--salus-primary-strong);font-weight:var(--font-weight-bold);box-shadow:inset 0 -.2rem 0 var(--salus-primary)}
+/* C11: one Patient navigation on every Patient page - icon 18 px + label; the current item is a rounded pill (10 px) in the primary tint, no underline */
+.patient-nav{display:flex;align-self:center}.patient-nav .nav-list{display:flex;align-items:center;gap:.35rem}.patient-nav .nav-link{position:relative;min-height:2.5rem;align-items:center;gap:.5rem;border-radius:.625rem;padding:.5rem .95rem;color:var(--salus-secondary);font-size:.98rem;font-weight:var(--font-weight-medium);box-shadow:none}.patient-nav .nav-link>.icon{display:block;width:1.125rem;height:1.125rem}.patient-nav .nav-link:hover{background:var(--salus-nav-hover);color:var(--salus-nav-text)}.patient-nav .nav-link[aria-current=page]{background:var(--salus-light);color:var(--salus-primary);box-shadow:none}
 .patient-header__account{justify-self:end}.patient-header__account .account-menu__button{min-width:0}.patient-main{width:min(var(--content-max),calc(100% - 3rem));flex:1;margin:0 auto;padding:2.6rem 0}.patient-content-column>.app-footer{margin-top:auto}
 
 /* Authentication fallback. F37's authentication.css intentionally overrides these values. */
@@ -29,7 +30,7 @@
   .mobile-menu-button{display:inline-grid}.app-header{height:4.25rem;backdrop-filter:none;padding-inline:.8rem;gap:.55rem}.app-header>.brand{font-size:1.55rem}.app-header>.brand .brand__mark{width:2.1rem;height:2.1rem}.app-header__context{display:none}.app-header__administration-brand{gap:.65rem}.app-header__administration-brand>.brand{font-size:1.5rem}.app-header__administration-brand>.brand .brand__mark{width:2.05rem;height:2.05rem}.app-header__administration-label{padding-left:.7rem;font-size:1rem}.app-header__actions{margin-left:auto}
   .staff-layout{grid-template-columns:1fr}.sidebar{position:fixed;z-index:var(--z-sidebar);top:4.25rem;left:0;width:min(18rem,calc(100% - 3.25rem));height:calc(100dvh - 4.25rem);visibility:hidden;transform:translateX(-105%);box-shadow:var(--shadow-drawer);transition:transform var(--motion-fast),visibility var(--motion-fast)}.sidebar[data-open=true]{visibility:visible;transform:translateX(0);transition-property:transform}.sidebar__close{display:flex;width:100%;align-items:center;justify-content:flex-start;gap:.65rem;margin-bottom:.75rem;border:0;border-radius:.5rem;background:transparent;padding:.65rem .75rem;color:var(--salus-strong);font-weight:var(--font-weight-semibold)}.sidebar-backdrop:not([hidden]){display:block;position:fixed;z-index:var(--z-sidebar-backdrop);inset:4.25rem 0 0;border:0;background:var(--salus-sidebar-overlay)}
   .app-content-column{min-height:calc(100dvh - 4.25rem)}.page-main{padding:1.5rem 1rem}.app-footer{padding-inline:1rem}
-  .patient-header{grid-template-columns:1fr auto;height:4.25rem;backdrop-filter:none;padding:0 .85rem}.patient-brand-lockup{gap:.55rem}.patient-brand-lockup .brand{font-size:1.55rem}.patient-brand-lockup .brand__mark{width:2.1rem;height:2.1rem}.patient-brand-lockup__tagline{display:none}.patient-header__account{grid-column:2}.patient-nav{position:fixed;z-index:var(--z-header);inset:auto 0 0;height:4.85rem;border-top:1px solid var(--salus-border);background:rgb(255 255 255 / 98%);box-shadow:0 -.35rem 1.2rem rgb(16 35 31 / 7%);overflow:visible}.patient-nav .nav-list{display:grid;width:100%;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}.patient-nav .nav-link{display:grid;min-width:0;min-height:4.85rem;place-items:center;align-content:center;gap:.28rem;padding:.4rem .15rem;color:var(--salus-nav-text);font-size:clamp(.74rem,3.15vw,.82rem);font-weight:var(--font-weight-semibold);line-height:1.05;text-align:center;overflow-wrap:anywhere}.patient-nav .nav-link>.icon{display:block;width:clamp(1.35rem,6vw,1.6rem);height:clamp(1.35rem,6vw,1.6rem);stroke-width:2}.patient-nav .nav-link[aria-current=page]{background:var(--salus-light);box-shadow:inset 0 .2rem 0 var(--salus-primary)}.patient-content-column{min-height:calc(100dvh - 4.25rem);padding-bottom:4.85rem}.patient-main{width:min(100% - 2rem,var(--content-max));padding:1.5rem 0}.patient-content-column .app-footer{display:none}html{scroll-padding-bottom:5.65rem}
+  .patient-header{grid-template-columns:1fr auto;height:4.25rem;backdrop-filter:none;padding:0 .85rem}.patient-brand-lockup{gap:.55rem}.patient-brand-lockup .brand{font-size:1.55rem}.patient-brand-lockup .brand__mark{width:2.1rem;height:2.1rem}.patient-brand-lockup__tagline{display:none}.patient-header__account{grid-column:2}.patient-nav{position:fixed;z-index:var(--z-header);inset:auto 0 0;height:4.85rem;border-top:1px solid var(--salus-border);background:rgb(255 255 255 / 98%);box-shadow:0 -.35rem 1.2rem rgb(16 35 31 / 7%);overflow:visible}.patient-nav .nav-list{display:grid;width:100%;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}.patient-nav .nav-link{display:grid;min-width:0;min-height:4.85rem;place-items:center;align-content:center;gap:.28rem;padding:.4rem .15rem;color:var(--salus-nav-text);font-size:clamp(.74rem,3.15vw,.82rem);font-weight:var(--font-weight-semibold);line-height:1.05;text-align:center;overflow-wrap:anywhere}.patient-nav .nav-link>.icon{display:block;width:clamp(1.35rem,6vw,1.6rem);height:clamp(1.35rem,6vw,1.6rem);stroke-width:2}.patient-nav .nav-link[aria-current=page]{background:var(--salus-light);color:var(--salus-primary);box-shadow:none}.patient-content-column{min-height:calc(100dvh - 4.25rem);padding-bottom:4.85rem}.patient-main{width:min(100% - 2rem,var(--content-max));padding:1.5rem 0}.patient-content-column .app-footer{display:none}html{scroll-padding-bottom:5.65rem}
 }
 
 @media(max-width:47.99rem){
@@ -38,14 +39,7 @@
   .auth-header{padding:var(--space-4)}.auth-header>span{display:none}.auth-footer{display:grid;padding:var(--space-4)}.auth-main{padding:var(--space-4);background:var(--salus-bg)}.auth-card{border-left-width:.35rem;padding:var(--space-5)}
 }
 
-/* F39 fidelity fix 2 — CURRENT mockup variants for appointment detail and profile footer. */
-@media(min-width:64rem){
-  .patient-shell--appointment-detail .patient-header{grid-template-columns:minmax(20rem,1fr) auto minmax(14rem,.7fr)}
-  .patient-shell--appointment-detail .patient-nav .nav-list{gap:.2rem}
-  .patient-shell--appointment-detail .patient-nav .nav-link{display:flex;gap:.6rem;padding-inline:1.05rem}
-  .patient-shell--appointment-detail .patient-nav .nav-link>.icon{display:block;width:1.25rem;height:1.25rem}
-  .patient-shell--appointment-detail .patient-nav .nav-link[aria-current=page]{border-radius:.45rem .45rem 0 0;background:var(--salus-light);box-shadow:inset 0 -.2rem 0 var(--salus-primary)}
-}
+/* F39 fidelity fix 2 — profile footer (C11: the appointment-detail navigation variant is gone, one Patient navigation). */
 .patient-profile-footer{min-height:4.5rem;padding-inline:3.25rem}
 .patient-profile-footer__brand{display:flex;align-items:center;gap:.85rem}
 .patient-profile-footer__brand strong{color:var(--salus-primary);font-size:1.25rem}
@@ -58,10 +52,6 @@
   .patient-brand-lockup .brand__mark{width:2.9rem;height:2.9rem}
   .patient-brand-lockup__tagline{font-size:.92rem}
   .patient-nav .nav-link{font-size:1rem;padding-inline:1rem}
-  .patient-shell--appointment-detail .patient-brand-lockup__tagline{display:none}
-  .patient-shell--appointment-detail .patient-header{grid-template-columns:minmax(13rem,.82fr) auto minmax(12rem,.65fr)}
-  .patient-shell--appointment-detail .patient-nav .nav-link{gap:.65rem;padding-inline:1.15rem}
-  .patient-shell--appointment-detail .patient-nav .nav-link>.icon{width:1.35rem;height:1.35rem}
 }
 
 /* F39 responsive fix — mobile shell safe-area and no-content-obscuring rules. */
@@ -170,7 +160,7 @@
 
 @media (min-width: 64rem) and (max-width: 80rem) {
   .patient-header {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, max-content);
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);   /* C11: equal sides, the navigation sits in the same place on every page */
     gap: .5rem;
     padding-inline: 1.25rem;
   }

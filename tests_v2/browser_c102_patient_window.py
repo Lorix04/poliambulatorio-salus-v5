@@ -25,6 +25,43 @@ EVIDENCE = Path(os.environ.get("SALUS_C102_EVIDENCE", "."))
 NOTE_CLOSED = "Mancano meno di 24 ore"
 NOTE_UNKNOWN = "Non è stato possibile verificare"
 MEASURE = """() => ({viewport: document.documentElement.clientWidth, width: document.documentElement.scrollWidth})"""
+# C11 P1/P2/P3: «Sposta» and «Annulla» open the change sheet (patient-change-sheet.mjs), a modal dialog in #overlay-root. While it
+# is open the page behind it is inert (no accessible roles), so the offered commands are counted in the action area by class;
+# the visible labels are «Sposta»/«Annulla» and the accessible names stay «Sposta appuntamento»/«Annulla appuntamento».
+ACCESSIBLE_NAME = "(node) => node ? (node.getAttribute('aria-label') || node.innerText || node.textContent || '').trim() : null"
+FOCUS_NAME = "() => (" + ACCESSIBLE_NAME + ")(document.activeElement)"
+
+
+def sheet(page):
+    return page.locator("dialog.bottom-sheet[open]")
+
+
+def offered(page):
+    """the commands the action area offers (by class: valid also behind the open sheet)."""
+    return {"reschedule": page.locator(".patient-appointment-detail__actions .visit-detail__move").count(),
+            "cancel": page.locator(".patient-appointment-detail__actions .visit-detail__cancel").count()}
+
+
+def day_label(page, iso):
+    return page.evaluate("(d) => import('/js/patient-change-sheet.mjs').then((m) => m.sheetDayLabel(d))", iso)
+
+
+def choose_day(page, iso):
+    """«Sposta» is open on step 1: the day `iso` in the calendar (moving forward month by month), then its free times."""
+    day = sheet(page).locator(f'.inline-calendar__day[data-date="{iso}"]')
+    for _ in range(4):
+        if day.count():
+            break
+        sheet(page).get_by_role("button", name="Mese successivo").click()
+    day.click()
+    sheet(page).locator(".change-sheet__subtitle").filter(has_text=day_label(page, iso)).wait_for()
+
+
+def first_time(page):
+    """step 2: the first free time, then «Continua» (step 3, the confirmation)."""
+    sheet(page).locator(".slot-picker__row").first.click()
+    sheet(page).get_by_role("button", name="Continua", exact=False).click()
+    sheet(page).get_by_role("button", name="Conferma spostamento").wait_for()
 
 
 class Lane(Rehearsal):
@@ -85,7 +122,7 @@ class Lane(Rehearsal):
         folder = EVIDENCE / "screenshots"
         folder.mkdir(parents=True, exist_ok=True)
         # the evidence is the action area (note, «Aggiorna» or the two commands): bring it into the viewport first
-        target = page.locator("[role=note], button:has-text('Annulla appuntamento'), [role=dialog][open], dialog[open]").last
+        target = page.locator("[role=note], .visit-detail__cancel, [role=dialog][open], dialog[open]").last
         if target.count():
             target.scroll_into_view_if_needed()
         page.screenshot(path=folder / f"{name}.png", animations="disabled")
@@ -154,16 +191,15 @@ def open_page_409(test, rows):
         if operation == "cancel":
             trigger = button(page, "Annulla appuntamento")
             trigger.click()
-            dialog = page.get_by_role("dialog")
-            confirm = button(dialog, "Annulla appuntamento")
+            dialog = sheet(page)
+            confirm = button(dialog, "Sì, annulla la visita")
         else:
-            button(page, "Sposta appuntamento").click()
-            page.locator("#reschedule-date").fill(test.config["far"])
-            button(page, "Cerca nuovi orari").click()
-            trigger = page.locator(".slot-button").first        # the confirmation dialog opens from the chosen slot
+            trigger = button(page, "Sposta appuntamento")      # C11: the sheet opens from «Sposta»; day, time, then the confirmation
             trigger.click()
-            dialog = page.get_by_role("dialog")
-            confirm = button(dialog, "Sposta appuntamento")
+            dialog = sheet(page)
+            choose_day(page, test.config["far"])
+            first_time(page)
+            confirm = button(dialog, "Conferma spostamento")
         test.server(starts - DAY + timedelta(seconds=1))
         with page.expect_response(lambda r: r.url.endswith("/" + operation) and r.request.method == "POST") as answer:
             confirm.click()
@@ -222,7 +258,7 @@ def tab_return(test, row):
     seen = test.counter(page, row["public_id"])
     before = test.detail(page, row["public_id"])
     button(page, "Sposta appuntamento").click()
-    page.locator("#reschedule-date").fill(test.config["far"])
+    choose_day(page, test.config["far"])          # C11: the chosen day of the sheet is the value that must survive the re-read
     test.server(starts - DAY + timedelta(seconds=1))
     other = page.context.new_page()
     other.bring_to_front()
@@ -236,7 +272,7 @@ def tab_return(test, row):
     if mechanism.startswith("SIMULATED"):
         page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => 'visible'});
                                  document.dispatchEvent(new Event('visibilitychange')); }""")
-    page.get_by_role("note").filter(has_text=NOTE_CLOSED).wait_for(timeout=5000)
+    page.locator("[role=note]").filter(has_text=NOTE_CLOSED).wait_for(timeout=5000)     # behind the sheet: located by role attribute
     gets_after_return = seen["get"]
     if mechanism.startswith("SIMULATED"):     # an immediate second return is throttled
         page.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
@@ -245,9 +281,10 @@ def tab_return(test, row):
     page.wait_for_timeout(1500)        # observation window for the throttled second return
     test.shot(page, "tab-return-closed")
     test.result["cases"].append({"case": "tab-return", "mechanism": mechanism, "before": before,
-                                 "after": {"reschedule": button(page, "Sposta appuntamento").count(), "cancel": button(page, "Annulla appuntamento").count()},
-                                 "typed_date": page.locator("#reschedule-date").input_value(), "expected_date": test.config["far"],
-                                 "panel_visible": page.locator("#reschedule-date").is_visible(),
+                                 "after": offered(page),
+                                 "typed_date": sheet(page).locator(".change-sheet__subtitle").inner_text().split(" · ")[0],
+                                 "expected_date": day_label(page, test.config["far"]),
+                                 "panel_visible": sheet(page).is_visible(),
                                  "gets_after_return": gets_after_return, "gets_after_second_return": seen["get"], "posts": seen["post"]})
     page.context.close()
 
@@ -298,7 +335,7 @@ def focus_after_reread(test, rows):
     seen = test.counter(page, closing["public_id"])
     test.detail(page, closing["public_id"])
     button(page, "Annulla appuntamento").click()
-    page.locator("dialog[open]").wait_for()
+    sheet(page).wait_for()
     test.server(starts - DAY + timedelta(seconds=2))               # the threshold passes while the dialog is open
     page.wait_for_function("() => !document.querySelector('.patient-appointment-detail__actions .button--danger')", timeout=12000)
     in_dialog = page.evaluate("() => Boolean(document.querySelector('dialog[open]')?.contains(document.activeElement))")
@@ -314,7 +351,7 @@ def focus_after_reread(test, rows):
 def focused(page):
     return page.evaluate("""() => { const node = document.activeElement;
         return {tag: node ? node.tagName.toLowerCase() : null, role: node?.getAttribute('role') || null,
-                text: (node?.innerText || node?.textContent || '').trim().slice(0, 120)}; }""")
+                text: (node?.getAttribute('aria-label') || node?.innerText || node?.textContent || '').trim().slice(0, 120)}; }""")
 
 
 def dedicated(test):
@@ -363,7 +400,7 @@ def responsive(test):
                 order = []
                 for _ in range(40):
                     page.keyboard.press("Tab")
-                    order.append(page.evaluate("document.activeElement && (document.activeElement.textContent || '').trim().slice(0, 40)"))
+                    order.append((page.evaluate(FOCUS_NAME) or "")[:40])
                     if order[-1] == "Annulla appuntamento":
                         break
                 keyboard = {"reached": order[-1], "has_move": "Sposta appuntamento" in order, "steps": len(order)}

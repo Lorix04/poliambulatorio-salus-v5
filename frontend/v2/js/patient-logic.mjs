@@ -140,6 +140,23 @@ export function formatFileSize(value) {
   return `${kilobytes} KB`;
 }
 
+const DOCUMENT_TYPES = new Map([["application/pdf", "Documento PDF"], ["image/jpeg", "Immagine JPEG"], ["image/png", "Immagine PNG"]]);
+const GENERIC_STORED_NAME = /^document\.[a-z0-9]+$/i;
+const uploadedDay = new Intl.DateTimeFormat("it-IT", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: ROME_TZ });
+const uploadedTime = new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: ROME_TZ });
+
+/** C11 D-FIG-54: title and facts of an attached document from the server summary (file_name, mime_type, size_bytes,
+ * created_at). The server stores every file as the generic «document.<ext>» (C04 D6), so the type, size and upload time
+ * are what tell two attachments apart; a real display name, when present, is kept as the title. */
+export function documentFacts(document, { reportVersion = null } = {}) {
+  const name = String(document?.file_name || "").trim();
+  const title = name && !GENERIC_STORED_NAME.test(name) ? name : (DOCUMENT_TYPES.get(document?.mime_type) || "Documento clinico");
+  const created = document?.created_at ? new Date(document.created_at) : null;
+  const uploaded = created && !Number.isNaN(created.getTime()) ? `Caricato il ${uploadedDay.format(created)} alle ${uploadedTime.format(created)}` : null;
+  const version = reportVersion ? `Versione ${reportVersion} del referto` : null;
+  return { title, details: [formatFileSize(document?.size_bytes), uploaded, version].filter(Boolean) };
+}
+
 /** C04 D6 (C04-F14): text for a failed document open/download (GET /documents/{id}/content). */
 export function documentErrorText(error) {
   if (TRANSPORT_ABORTS.has(error?.name)) return "Il documento non è stato scaricato in tempo. Controlla la connessione e riprova.";

@@ -1,31 +1,13 @@
-@font-face {
-  font-family: Manrope;
-  src: url("/assets/fonts/manrope-latin.woff2") format("woff2");
-  font-weight: 200 800;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: Geist;
-  src: url("/assets/fonts/geist-sans.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
 
 :is(.patient-header, .patient-home-page, .patient-book-page,
     .staff-shell--reception .app-header, .reception-agenda-page, .reception-appointment-page) {
-  --font: Geist, ui-sans-serif, system-ui, sans-serif;
-  --font-display: Manrope, var(--font);
   --premium-surface: var(--salus-surface);
   --premium-quiet: var(--salus-green-100);
   --premium-radius: var(--radius-lg);
-  font-family: var(--font);
   font-weight: 400;
   line-height: 1.5;
 }
 :is(.patient-home-page, .patient-book-page, .reception-agenda-page, .reception-appointment-page) :is(h1, h2, h3) {
-  font-family: var(--font-display);
   font-weight: 700;
   line-height: 1.18;
   letter-spacing: -.025em;
@@ -65,8 +47,10 @@
     gap: 0;
   }
   .patient-shell .patient-nav .nav-link {
-    min-height: 100%;
-    border-radius: 0;
+    /* C11: the same pill as on desktop (10 px radius), inset in its cell; the target stays taller than 44 px */
+    min-height: calc(100% - .7rem);
+    margin: .35rem .2rem;
+    border-radius: .625rem;
     gap: .25rem;
     padding: .4rem .1rem;
     font-size: clamp(.7rem, 3vw, .83rem);
@@ -77,9 +61,9 @@
     height: 1.26rem;
   }
   .patient-shell .patient-nav .nav-link[aria-current="page"] {
-    background: var(--salus-green-100);
-    box-shadow: inset 0 2px 0 var(--salus-green-600);
-    color: var(--salus-green-700);
+    background: var(--salus-light);
+    box-shadow: none;
+    color: var(--salus-primary);
     font-weight: 650;
   }
   .patient-shell .patient-content-column {
@@ -158,53 +142,20 @@
 .patient-header--home .account-menu__button:hover {
   background-color: var(--salus-nav-hover);
 }
-html:has(.patient-shell) .notification-drawer {
-  font-family: Geist, ui-sans-serif, system-ui, sans-serif;
-}
-html:has(.patient-shell) .notification-drawer h2 {
-  font-family: Manrope, Geist, ui-sans-serif, system-ui, sans-serif;
-  font-weight: 700;
-}
 @media (max-width: 63.99rem) {
   .patient-header--home {
     --home-header-gutter: max(clamp(1rem, 5.6vw, 2rem), calc((100% - 39rem) / 2));
     padding-inline-start: max(var(--home-header-gutter), env(safe-area-inset-left, 0px));
     padding-inline-end: max(var(--home-header-gutter), env(safe-area-inset-right, 0px));
   }
-  .patient-shell--home .patient-nav .nav-list {
-    max-width: 39rem;
-    height: calc(var(--premium-nav-height) - 1px);
-    margin-inline: auto;
-  }
-  .patient-shell--home .patient-nav .nav-link {
-    gap: .18rem;
-    font-size: clamp(.7rem, 2.95vw, .8rem);
-    font-weight: 500;
-  }
-  .patient-shell--home .patient-nav .nav-link > .icon {
-    box-sizing: content-box;
-    width: 1.2rem;
-    height: 1.2rem;
-    padding: .26rem .66rem;
-    border-radius: var(--radius-pill);
-    stroke-width: 1.8;
-  }
-  .patient-shell--home .patient-nav .nav-link[aria-current="page"] {
-    background: transparent;
-    box-shadow: none;
-    color: var(--salus-green-700);
-    font-weight: 650;
-  }
-  .patient-shell--home .patient-nav .nav-link[aria-current="page"] > .icon {
-    background: var(--salus-green-100);
-    stroke-width: 2.25;
-  }
-  .patient-shell--home .patient-nav .nav-link:focus-visible {
-    outline-offset: -3px;
-  }
 }
-@media (max-width: 63.99rem) and (forced-colors: active) {
-  .patient-shell--home .patient-nav .nav-link[aria-current="page"] > .icon {
+/* C11: the scrollbar space is always reserved on Patient pages, so the navigation does not shift between short and long pages */
+html:has(.patient-shell) {
+  scrollbar-gutter: stable;
+}
+/* C11: the current Patient destination keeps a non-background indicator when colours are forced */
+@media (forced-colors: active) {
+  .patient-nav .nav-link[aria-current="page"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -577,13 +528,6 @@ html:has(.patient-shell) .notification-drawer h2 {
 .reception-agenda-page .reception-agenda-layout:has(.reception-agenda-rail[data-has-notices="false"]) {
   grid-template-columns: minmax(0, 1fr);
 }
-.reception-filter-sheet {
-  font-family: Geist, ui-sans-serif, system-ui, sans-serif;
-}
-.reception-filter-sheet h2 {
-  font-family: Manrope, Geist, ui-sans-serif, system-ui, sans-serif;
-  font-weight: 650;
-}
 @media (min-width: 56.251rem) {
   .reception-agenda-page .reception-agenda-controls {
     display: flex;
@@ -853,14 +797,7 @@ html:has(.patient-shell) .notification-drawer h2 {
 }
 
 /* Premium typography and surfaces for the Doctor workflows. */
-:is(.doctor-today-page, .doctor-encounter-page, .doctor-main:has(.doctor-report-page)),
-.staff-shell--doctor:has(:is(.doctor-today-page, .doctor-encounter-page, .doctor-report-page)) .app-header {
-  --font: Geist, ui-sans-serif, system-ui, sans-serif;
-  --font-display: Manrope, var(--font);
-  font-family: var(--font);
-}
 :is(.doctor-today-page, .doctor-encounter-page, .doctor-report-page) :is(h1, h2, h3) {
-  font-family: Manrope, var(--font);
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: -.025em;
@@ -1082,18 +1019,11 @@ html:has(.patient-shell) .notification-drawer h2 {
 }
 
 /* Premium Nurse worklist and observation editor. */
-.nurse-main,
-.staff-shell--nurse .app-header,
-.nurse-review-dialog {
-  --font: Geist, ui-sans-serif, system-ui, sans-serif;
-  font-family: var(--font);
-}
 .nurse-main {
   background: var(--salus-canvas);
 }
 .nurse-main :is(h1, h2, h3),
 .nurse-review-dialog h2 {
-  font-family: Manrope, var(--font);
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: -.025em;
@@ -1270,13 +1200,7 @@ html:has(.patient-shell) .notification-drawer h2 {
 }
 
 /* Keep the premium treatment local to Health Manager surfaces. */
-.gov-manager-page,
-.staff-shell:has(.gov-manager-page) .app-header {
-  --font: Geist, ui-sans-serif, system-ui, sans-serif;
-  font-family: var(--font);
-}
 .gov-manager-page :is(h1, h2, h3) {
-  font-family: Manrope, var(--font);
   color: var(--salus-heading);
   font-weight: 700;
   line-height: 1.2;
@@ -1419,6 +1343,9 @@ html:has(.patient-shell) .notification-drawer h2 {
   .reception-agenda-page .reception-table--agenda td[data-label="Stato"] { min-width: 7.5rem; }
 }
 @media (min-width: 56.251rem) and (max-width: 80rem) {
+  /* C11-QA Q-01: the Oggi queue gets the full width (Azioni column was clipped at 1280 px); the rail moves below. */
+  .reception-dashboard__grid { grid-template-columns: minmax(0, 1fr); }
+  .reception-dashboard__rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .reception-agenda-page .reception-agenda-layout { grid-template-columns: minmax(0, 1fr); }
   .reception-agenda-page .reception-table--agenda th, .reception-agenda-page .reception-table--agenda td { padding-inline: .6rem; }
   .reception-agenda-page .reception-table--agenda th { width: auto; }

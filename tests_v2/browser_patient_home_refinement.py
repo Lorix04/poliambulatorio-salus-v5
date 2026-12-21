@@ -160,11 +160,16 @@ def verify_previous_destinations(run, page, cfg):
     move = page.get_by_role("button", name="Sposta appuntamento", exact=True)
     expect(move).to_be_enabled()
     move.click()
-    expect(page.locator("input[type=date]:visible")).to_be_focused()
+    # C11: «Sposta» opens the change sheet; its heading takes the focus (was: the inline date field); Escape returns to «Sposta»
+    sheet = page.get_by_role("dialog", name="Scegli il giorno")
+    expect(sheet).to_be_visible()
+    expect(sheet.get_by_role("heading", name="Scegli il giorno")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(move).to_be_focused()
     cancel = page.get_by_role("button", name="Annulla appuntamento", exact=True)
     expect(cancel).to_be_enabled()
     cancel.click()
-    expect(page.get_by_role("dialog", name="Annullare l’appuntamento?")).to_be_visible()
+    expect(page.get_by_role("dialog", name="Annullare la visita?")).to_be_visible()
     page.keyboard.press("Escape")
     expect(cancel).to_be_focused()
     assert data(run.get(page, "/appointments/" + cfg["booked"]))["status"] == "BOOKED"
@@ -219,8 +224,10 @@ def assert_refinement(run, page, empty, measured):
         assert any(name.startswith("Geist") for name in row["actionFonts"]), row
         if AXE:
             assert not row["axe"]["violations"] and not row["axe"]["incomplete"], row
-        assert row["headingWeight"] == 650 and row["reportWeight"] == 550, row
-        assert row["activeTab"] == "rgba(0, 0, 0, 0)" and row["activeIcon"] == "rgb(232, 244, 241)", row
+        # C11-QA D-QA-10: REGOLE_DESIGN §2 «Titoli: Manrope 700» for every page title (was 650 from 0061ebb, before REGOLE).
+        assert row["headingWeight"] == 700 and row["reportWeight"] == 550, row
+        # C11: one Patient navigation - the current item is the tinted pill itself (was: a pill behind the Home icon only)
+        assert row["activeTab"] == "rgb(232, 244, 241)" and row["activeIcon"] == "rgba(0, 0, 0, 0)", row
         assert row["ctaContrast"] >= 4.5 and row["activeIconContrast"] >= 3 and row["ctaChevron"], row
         assert row["headerHeight"] <= 60, row
         if row["state"] == "con-appuntamento":

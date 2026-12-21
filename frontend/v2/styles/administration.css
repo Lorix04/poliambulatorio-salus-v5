@@ -165,17 +165,6 @@
 }
 
 /* Premium typography and scope review are limited to Administration. */
-.administration-shell,
-.administration-main,
-body:has(.administration-shell) .state-dialog {
-  --font: Geist, ui-sans-serif, system-ui, sans-serif;
-  font-family: var(--font);
-}
-.administration-main :is(h1,h2),
-body:has(.administration-shell) .state-dialog h2 {
-  font-family: Manrope, var(--font);
-  font-weight: 700;
-}
 .administration-main h1 { font-size: clamp(1.65rem,4vw,2.35rem); line-height: 1.18; overflow-wrap: anywhere; }
 .administration-main .admin-card,
 .administration-main .admin-info-banner { border-radius: var(--radius-lg); box-shadow: none; }

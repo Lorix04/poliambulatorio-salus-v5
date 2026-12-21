@@ -3,7 +3,7 @@ import {
   alertBox, confirmationDialog, emptyState, formatDate, h, loadingState, pagination,
   pageHeader, serviceError, setBusy, staleDataAlert, statusBadge, validationSummary,
 } from "./components.mjs";
-import { consentView, closureState, contactSaveFailure, daySummary, dayTotalDetail, greeting, homonymMatches, isVisitDay, patientChoiceFacts, portalAccessView, portalConflictNotice, patientCreateFailure, portalFailure, receptionStatusCode, romeDay, welcomeQueue, workplaceFacts } from "./reception-logic.mjs";
+import { consentView, closureState, contactSaveFailure, daySummary, dayTotalDetail, greeting, homonymMatches, isVisitDay, sameIdentityRows, maskFiscalCode, patientChoiceFacts, portalAccessView, portalConflictNotice, patientCreateFailure, portalFailure, receptionStatusCode, romeDay, welcomeQueue, workplaceFacts } from "./reception-logic.mjs";
 import { commandOutcome } from "./manager-logic.mjs";
 
 const ROME_TZ = "Europe/Rome";
@@ -41,10 +41,6 @@ function practitionerName(catalog, id) {
   const row = catalog?.practitioners?.find((item) => item.public_id === id);
   return row ? `${row.first_name} ${row.last_name}` : "Professionista assegnato";
 }
-function practitionerDiscipline(catalog, id) {
-  const row = catalog?.practitioners?.find((item) => item.public_id === id);
-  return row?.registration_scheme || "";
-}
 async function loadCatalog(api) {
   try {
     const [services, locations, practitioners] = await Promise.all([api.listServices(1, 100), api.listLocations(1, 100), api.listPractitioners(1, 100)]);
@@ -63,15 +59,19 @@ function receptionAppointmentTable(rows, catalog, { canCheckIn = false, now = Da
       h("th", { scope: "col", text: "Stato" }),
       h("th", { scope: "col", text: "Azioni" })
     )), h("tbody"));
+  const lookAlike = sameIdentityRows(rows);   // C11-QA Q-03
   for (const row of rows) {
     // The agenda projection carries name and date of birth only; the appointment detail links to the patient.
     const checkIn = canCheckIn && row.status === "BOOKED" && isVisitDay(row.starts_at, now);
     const label = checkIn ? "Check-in" : "Apri";
     table.tBodies[0].append(h("tr", { className: row.overdue ? "reception-table__late" : "" },
       h("td", { "data-label": withDate ? "Data e ora" : "Ora" }, withDate ? h("span", { className: "reception-cell-stack" }, h("strong", { text: appointmentTime(row.starts_at) }), h("small", { text: appointmentDate(row.starts_at) })) : h("strong", { text: appointmentTime(row.starts_at) })),
-      h("td", { "data-label": "Paziente" }, row.patient ? personChip(row.patient, { compact: true }) : h("span", { text: "Paziente" })),
-      h("td", { "data-label": "Prestazione" }, h("strong", { text: row.service_name || "Prestazione" })),
-      h("td", { "data-label": "Professionista" }, h("span", { className: "reception-cell-stack" }, h("strong", { text: practitionerName(catalog, row.practitioner_public_id) }), practitionerDiscipline(catalog, row.practitioner_public_id) ? h("small", { text: practitionerDiscipline(catalog, row.practitioner_public_id) }) : null)),
+      h("td", { "data-label": "Paziente" }, row.patient ? personChip(row.patient, { compact: true }) : h("span", { text: "Paziente" }),
+        lookAlike.has(row.public_id) ? h("small", { className: "reception-late reception-homonym", text: "Stessi nome e data di nascita di un’altra visita di oggi: verifica il codice fiscale" }) : null),
+      h("td", { "data-label": "Prestazione" }, h("span", { className: "reception-cell-stack" }, h("strong", { text: row.service_name || "Prestazione" }),
+        // C11-QA Q-04: the site of the visit, as in the agenda table.
+        catalog?.locations?.find((location) => location.public_id === row.location_public_id)?.name ? h("small", { text: catalog.locations.find((location) => location.public_id === row.location_public_id).name }) : null)),
+      h("td", { "data-label": "Professionista" }, h("span", { className: "reception-cell-stack" }, h("strong", { text: practitionerName(catalog, row.practitioner_public_id) }))),
       h("td", { "data-label": "Stato" }, statusBadge(receptionStatusCode(row)), row.overdue ? h("small", { className: "reception-late", text: "Oltre l’orario" }) : null),
       h("td", { "data-label": "Azioni" }, h("div", { className: "reception-row-actions" }, h("a", {
         className: `button button--secondary button--compact${checkIn ? " reception-row-checkin" : ""}`,
@@ -365,7 +365,7 @@ export function receptionPatientDetail({ id, reception, portal, api, store }) {
       const save = h("button", { className: "button", type: "submit", text: "Salva contatti" });
       // C03 re-review RR5: update_patient answers 409 for a patient who is not ACTIVE, so "Modifica" is offered to active patients only.
       const editButton = h("button", { className: "button button--secondary reception-patient-edit", type: "button", "aria-expanded": "false", "aria-controls": form.id }, icon("pencil"), h("span", { text: "Modifica" }));
-      const header = h("section", { className: "reception-patient-hero reception-patient-hero--detail" }, h("span", { className: "reception-avatar reception-avatar--xl", text: initials(patient) }), h("div", {}, h("h1", { text: fullName(patient) }), h("p", { text: [formatDate(patient.date_of_birth), age(patient.date_of_birth), patient.fiscal_code ? `${patient.fiscal_code.slice(0,10)}••••${patient.fiscal_code.slice(-1)}` : null].filter(Boolean).join(" · ") })), statusBadge(patient.status || "ACTIVE"), patient.status === "ACTIVE" ? editButton : null);
+      const header = h("section", { className: "reception-patient-hero reception-patient-hero--detail" }, h("span", { className: "reception-avatar reception-avatar--xl", text: initials(patient) }), h("div", {}, h("h1", { text: fullName(patient) }), h("p", { text: [formatDate(patient.date_of_birth), age(patient.date_of_birth), maskFiscalCode(patient.fiscal_code)].filter(Boolean).join(" · ") })), statusBadge(patient.status || "ACTIVE"), patient.status === "ACTIVE" ? editButton : null);
       const contactCard = h("section", { className: "card reception-patient-card" }, sectionTitle("Contatti"), h("dl", { className: "reception-contact-list" }, h("div", {}, icon("mail"), h("dt", { text: "E-mail" }), h("dd", { text: patient.email || "Non disponibile" })), h("div", {}, icon("phone"), h("dt", { text: "Telefono" }), h("dd", { text: patient.phone || "Non disponibile" })), h("div", {}, icon("map-pin"), h("dt", { text: "Indirizzo" }), h("dd", { text: patient.address || "Non disponibile" }))));
       // C03-F24: one edit state, explicit exit, and the saved values are shown at once.
       const setEditing = (value) => {

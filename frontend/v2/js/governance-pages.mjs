@@ -398,7 +398,7 @@ export function governanceOrganization({api,store,session},{commands=false}={}){
       h('strong',{text:'Governance organizzativa'}),
       h('p',{text:'Questa sezione permette di consultare i dati organizzativi e di configurazione del poliambulatorio, inclusi sedi, stanze, prestazioni e personale.'}),
       h('p',{text:'Non contiene dati clinici dei pazienti.'}),
-      h('p',{text:manage?'Le modifiche vengono registrate. Gli appuntamenti già presenti non vengono annullati né spostati.':'Le operazioni di modifica richiedono le autorizzazioni e le API dedicate.'}))),
+      h('p',{text:manage?'Le modifiche vengono registrate. Gli appuntamenti già presenti non vengono annullati né spostati.':'Puoi consultare questi dati: le modifiche spettano a chi gestisce l’organizzazione.'}))),
     card('',sectionHeading('door-open','Stanze','Elenco delle stanze operative e relativa destinazione d’uso.'),rooms)));
   return node;
 }

@@ -57,7 +57,8 @@ def verify(browser, chromium, config):
             expect(button(results, "Esporta JSON")).to_be_in_viewport()
             button(results, "Esporta JSON").click(trial=True)
             assert page.evaluate("(function(){let s=document.querySelector('.gov-audit');return {body:getComputedStyle(s).fontFamily,title:getComputedStyle(s.querySelector('h1')).fontFamily}})()") == {
-                "body": "Geist, system-ui, sans-serif", "title": "Manrope, Geist, system-ui, sans-serif",
+                # C11 D-FIG-23: the Auditor uses the shared tokens (--font, --font-display), no local stack.
+                "body": "Geist, ui-sans-serif, system-ui, sans-serif", "title": "Manrope, Geist, ui-sans-serif, system-ui, sans-serif",
             }
             page.evaluate("document.fonts.ready")
             assert page.evaluate("""() => ['Geist', 'Manrope'].every(family => [...document.fonts]

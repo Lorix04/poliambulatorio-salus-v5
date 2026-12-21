@@ -6,7 +6,7 @@ import { receptionHeaderContext } from "./reception-logic.mjs";
 
 const ROLE_NAV = Object.freeze({
   RECEPTION: [
-    ["/app/reception/today", "house", "Panoramica", "appointment.manage"],
+    ["/app/reception/today", "house", "Oggi", "appointment.manage"],   // C11-QA Q-29: REGOLE R1
     ["/app/reception/agenda", "calendar-days", "Agenda", "appointment.manage"],
     ["/app/reception/patients", "users", "Pazienti", "patient.read.demographics"],
     ["/app/reception/book", "calendar-plus", "Prenotazioni", "appointment.create"],
@@ -59,6 +59,7 @@ const PATIENT_NAV = Object.freeze([
 
 function patientNavIsCurrent(path, href) {
   if (href === "/app/patient/profile" && path === "/app/patient/privacy") return true;
+  if (href === "/app/patient/appointments" && path === "/app/patient/book") return true;     // C11: booking is part of Appuntamenti
   return path === href || path.startsWith(`${href}/`);
 }
 
@@ -84,16 +85,16 @@ let accountMenuSequence = 0;
 function shellFooter(kind = "staff") {
   const legal = h("div", { className: "app-footer__legal" }, h("span", { text: "© 2026 Salus." }), h("span", { text: kind === "patient" ? "Un’organizzazione più sana, insieme." : "Tutti i diritti riservati." }));
   const meta = h("div", { className: "app-footer__links" });
-  // Only supported routes are interactive; informational copy is not a fake link list.
+  // Only supported routes are interactive. C11-QA phase 3: the information text without a page behind it is removed;
+  // the Patient «Privacy» link stays (real page).
   if (kind === "patient") meta.append(h("a", { href: "/app/patient/privacy", "data-route": true, text: "Privacy" }));
-  meta.append(h("span", { className: "app-footer__information", text: "Informazioni su accessibilità e assistenza" }));
   return h("footer", { className: `app-footer app-footer--${kind}` }, legal, meta);
 }
 
 function accountMenu(session, logout, { signal, showHeaderRole = true, compactHeaderName = false, avatarOnly = false, profileHref } = {}) {
-  // C03-F01 / ADR-043 D5: Reception shows the staff name from the session workplace (other roles: backlog).
+  // C03-F01 / ADR-043 D5, C11-QA Q-13: every staff role shows the staff name from the session workplace (not the e-mail).
   const roleCode = session.active_role?.role_code;
-  const name = (roleCode === "RECEPTION" && receptionHeaderContext(session).name) || displayName(session);
+  const name = (roleCode !== "PATIENT" && receptionHeaderContext(session).name) || displayName(session);
   const triggerName = compactHeaderName ? (name.trim().split(/\s+/)[0] || name) : name;
   const role = session.active_role.role_display_name || session.active_role.role_code;
   const avatarText = initials(name);
@@ -308,17 +309,15 @@ function notificationButton(api, { allHref, showCount = false, signal } = {}) {
   return trigger;
 }
 
-function sidebarHelp() {
-  return h("div", { className: "sidebar__help" }, icon("circle-help"), h("div", {}, h("strong", { text: "Supporto" }), h("p", { text: "Hai bisogno di aiuto?" })));
-}
 
 function staffContext(session) {
   const role = session.active_role.role_code;
-  // C03-F01: for Reception the header shows the real organization and site (or every site) of the active role.
-  const reception = role === "RECEPTION" ? receptionHeaderContext(session) : null;
-  const primary = reception?.primary || session.organization?.name || "Centro Salus";
-  const secondary = reception?.secondary || session.location?.name || (role === "HEALTH_MANAGER" ? "Governance organizzativa" : role === "RECEPTION" ? "Poliambulatorio" : role === "DOCTOR" ? "Poliambulatorio Salus" : "Workspace staff");
-  return h("div", { className: "app-header__context" }, icon(role === "HEALTH_MANAGER" || role === "RECEPTION" || role === "DOCTOR" || role === "NURSE" ? "map-pin" : "building"), h("div", {}, h("strong", { text: primary }), h("span", { className: "profile-role", text: secondary })));
+  // C03-F01, C11-QA Q-13: every staff role shows the real organization and site (or every site) of its active role,
+  // from the session workplace; no generic placeholder labels.
+  const place = receptionHeaderContext(session);
+  const primary = place.primary || "Salus";
+  const secondary = place.secondary || session.location?.name || null;
+  return h("div", { className: "app-header__context" }, icon(role === "HEALTH_MANAGER" || role === "RECEPTION" || role === "DOCTOR" || role === "NURSE" ? "map-pin" : "building"), h("div", {}, h("strong", { text: primary }), secondary ? h("span", { className: "profile-role", text: secondary }) : null));
 }
 
 function administrationBrand() {
@@ -336,7 +335,8 @@ export function staffShell({ session, store, api, signal, path, logout, content 
   for (const [href, iconName, label, capability] of navigation.filter((item) => store.hasCapability(item[3]))) {
     list.append(h("li", {}, h("a", { className: "nav-link", href, "data-route": true, "aria-current": staffNavIsCurrent(role, path, href) ? "page" : undefined }, icon(iconName), h("span", { text: label }))));
   }
-  sidebar.append(h("nav", { "aria-label": isAdmin ? "Administration" : "Area staff" }, list), sidebarHelp());
+  // C11-QA phase 3: no «Supporto» card (it led nowhere).
+  sidebar.append(h("nav", { "aria-label": isAdmin ? "Administration" : "Area staff" }, list));
 
   const menuButton = h("button", { className: "icon-button mobile-menu-button", type: "button", "aria-controls": "staff-navigation", "aria-expanded": "false", "aria-label": "Apri navigazione" }, icon("menu"));
   const backdrop = h("button", { className: "sidebar-backdrop", type: "button", tabindex: "-1", hidden: true, "aria-label": "Chiudi navigazione", "aria-hidden": "true" });
@@ -423,7 +423,6 @@ export function patientShell({ session, store, api, signal, path, logout, conten
   const isAppointmentDetail = /^\/app\/patient\/appointments\/[^/]+$/.test(path);
   const isProfile = path === "/app/patient/profile";
   const nav = h("nav", { className: "patient-nav", "aria-label": "Portale Paziente" }, h("ul", { className: "nav-list" }, ...PATIENT_NAV.map(([href, iconName, label]) => h("li", {}, h("a", { className: "nav-link", href, "data-route": true, "aria-current": patientNavIsCurrent(path, href) ? "page" : undefined }, icon(iconName), h("span", { text: label }))))));
-  if (isAppointmentDetail) nav.classList.add("patient-nav--iconic");
   const brandNode = patientBrand();
   const header = h("header", { className: `patient-header${isHome ? " patient-header--home" : ""}` }, brandNode, nav,
     h("div", { className: "patient-header__account" },
@@ -519,8 +518,8 @@ function authBrandHeader(context, variant) {
 }
 export function authShell(content, context = "staff", variant = "login") {
   const motto = context === "administration" && variant === "login" ? "Affidabilità oggi. Una sanità migliore domani." : context === "patient" && variant === "login" ? "Un futuro più sano, insieme." : variant === "login" ? "Persone, cure, comunità." : "Persone, salute, comunità.";
-  const footerMeta = h("span", { className: "auth-footer__meta" },
-    h("span", { className: "auth-footer__links", text: "Informazioni su privacy, accessibilità e assistenza" }));
+  // C11-QA phase 3: no information text without a page behind it.
+  const footerMeta = h("span", { className: "auth-footer__meta" });
   // The portal has no alternate locale: do not suggest a non-existent dropdown.
   if (context === "patient" && variant === "login") footerMeta.append(h("span", { className: "auth-footer__locale", text: "Lingua: Italiano" }));
   return h("div", { className: `auth-shell auth-shell--${context} auth-shell--${variant}${context === "administration" ? " administration-auth" : ""}` },

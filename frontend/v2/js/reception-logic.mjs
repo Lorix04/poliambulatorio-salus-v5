@@ -95,7 +95,8 @@ export function agendaTitle(day, today = romeDay()) {
 
 export function greeting(now = Date.now(), displayName = null) {
   const hour = Number(hourPart.format(new Date(instant(now))));
-  const salutation = hour < 13 ? "Buongiorno" : hour < 18 ? "Buon pomeriggio" : "Buonasera";
+  // C11-QA Q-26: same rule as patientGreeting (C04 D1): before 05:00 it is still «Buonasera».
+  const salutation = hour >= 5 && hour < 13 ? "Buongiorno" : hour >= 13 && hour < 18 ? "Buon pomeriggio" : "Buonasera";
   const first = String(displayName || "").trim().split(/\s+/)[0];
   return first ? `${salutation}, ${first}` : salutation;
 }
@@ -123,6 +124,15 @@ export function maskFiscalCode(code) {
   return `${value.slice(0, 3)}${"•".repeat(value.length - 7)}${value.slice(-4)}`;
 }
 
+/** C11 D-FIG-17: birth date and fiscal code as staff screens show them; the code is always masked with maskFiscalCode
+ * (the full code appears only in the edit field; the Patient sees their own code in full, owner decision 2026-12-20). */
+export function staffPatientIdentity(patient) {
+  return [
+    patient?.date_of_birth ? birthDate.format(new Date(`${patient.date_of_birth}T00:00:00Z`)) : null,
+    maskFiscalCode(patient?.fiscal_code),
+  ].filter(Boolean).join(" · ");
+}
+
 /** Facts that tell two patients with the same name apart in the booking picker (C03-F17). */
 export function patientChoiceFacts(patient) {
   const masked = maskFiscalCode(patient?.fiscal_code);
@@ -136,6 +146,19 @@ export function patientChoiceFacts(patient) {
 const normalizeName = (value) => String(value || "").normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("it-IT").replace(/\s+/g, " ").trim();
 
 /** Same first and last name (accent and case insensitive), flagging the same birth date (C03-F20). */
+/** C11-QA Q-03: public ids of the rows whose patients share first name, last name and date of birth, so that a list
+ * carrying only those facts (the agenda projection) can warn before the wrong person is welcomed. */
+export function sameIdentityRows(rows) {
+  const groups = new Map();
+  for (const row of rows || []) {
+    const first = normalizeName(row?.patient?.first_name); const last = normalizeName(row?.patient?.last_name);
+    if (!first || !last) continue;
+    const key = `${first}|${last}|${row.patient.date_of_birth || ""}`;
+    groups.set(key, [...(groups.get(key) || []), row.public_id]);
+  }
+  return new Set([...groups.values()].filter((ids) => ids.length > 1).flat());
+}
+
 export function homonymMatches(candidates, draft) {
   const first = normalizeName(draft?.first_name); const last = normalizeName(draft?.last_name);
   if (!first || !last) return [];

@@ -24,7 +24,7 @@ from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser_c102_patient_window import DAY, NOTE_CLOSED, RESIDUALS, SKEWS, Lane as WindowLane
+from browser_c102_patient_window import DAY, FOCUS_NAME, NOTE_CLOSED, RESIDUALS, SKEWS, Lane as WindowLane, choose_day, day_label, first_time, offered, sheet
 from browser_macro_sprint import button
 
 STALE = "L’appuntamento è stato aggiornato. Ricarica i dettagli prima di continuare."
@@ -67,8 +67,8 @@ class Lane(WindowLane):
 
     @staticmethod
     def detail_now(page):
-        return {"reschedule": button(page, "Sposta appuntamento").count(), "cancel": button(page, "Annulla appuntamento").count(),
-                "card": page.locator(".patient-appointment-detail").inner_text()}
+        # C11: counted by class in the action area (a reopened sheet makes the page behind it inert)
+        return {**offered(page), "card": page.locator(".patient-appointment-detail").inner_text()}
 
     def reads(self, page, public_id):
         """Every GET of the visit with its X-Salus-Background header, and the POST count, as the browser sent them."""
@@ -163,18 +163,17 @@ def matrix18(test):
             case["mechanism"] = "UI"                        # the page offers the command: the user sends it from the page
             if operation == "cancel":
                 button(page, "Annulla appuntamento").click()
-                dialog = page.locator("dialog[open]")
+                dialog = sheet(page)
                 with page.expect_response(lambda r: r.url.endswith("/cancel") and r.request.method == "POST") as answer:
-                    button(dialog, "Annulla appuntamento").click()
+                    button(dialog, "Sì, annulla la visita").click()
             else:
-                button(page, "Sposta appuntamento").click()
-                page.locator("#reschedule-date").fill(far.isoformat())
-                button(page, "Cerca nuovi orari").click()
-                page.locator(".slot-button").first.click()
-                case["target_label"] = page.locator("dialog[open] .state-dialog__summary, dialog[open] p").first.inner_text()
-                dialog = page.locator("dialog[open]")
+                button(page, "Sposta appuntamento").click()          # C11: the sheet - day, time, confirmation
+                choose_day(page, far.isoformat())
+                first_time(page)
+                case["target_label"] = sheet(page).locator(".change-sheet__compare").inner_text()
+                dialog = sheet(page)
                 with page.expect_response(lambda r: r.url.endswith("/reschedule") and r.request.method == "POST") as answer:
-                    button(dialog, "Sposta appuntamento").click()
+                    button(dialog, "Conferma spostamento").click()
                 case["target_starts_at"] = answer.value.json()["data"]["starts_at"] if answer.value.ok else None
             case["command"] = {"status": answer.value.status, "code": None if answer.value.ok else answer.value.json().get("code")}
             page.wait_for_timeout(800)
@@ -211,9 +210,8 @@ def staff(test):
         before = test.detail(page, row["public_id"])
         old_etag = test.get(page, "/appointments/" + row["public_id"]).headers.get("etag")
         button(page, "Sposta appuntamento").click()
-        page.locator("#reschedule-date").fill(far.isoformat())
-        button(page, "Cerca nuovi orari").click()
-        expect(page.locator(".slot-button").first).to_be_visible()
+        choose_day(page, far.isoformat())                          # C11: the sheet is on step 2 with the times of that day
+        expect(sheet(page).locator(".slot-picker__row").first).to_be_visible()
         staff_page = test.open("RECEPTION")
         current = test.get(staff_page, "/appointments/" + row["public_id"])
         headers = {"If-Match": current.headers.get("etag")}
@@ -229,31 +227,39 @@ def staff(test):
         staff_page.context.close()                         # after reading the answer (a closed context disposes it)
         page.evaluate(VISIBLE)                             # the Patient comes back to the tab: an automatic (background) read
         page.get_by_text(STALE).first.wait_for(timeout=8000)
-        case["stale"] = {"commands": button(page, "Annulla appuntamento").count() + button(page, "Sposta appuntamento").count(),
-                         "slot_disabled": page.locator(".slot-button").first.is_disabled(),
-                         "search_disabled": button(page, "Cerca nuovi orari").is_disabled(),
-                         "date_kept": page.locator("#reschedule-date").input_value() == far.isoformat(),
-                         "panel_notice": page.locator(".patient-reschedule-suspended").inner_text()}
-        page.evaluate("() => document.querySelector('.slot-button')?.click()")
-        case["stale"]["dialog_after_slot_click"] = page.locator("dialog[open]").count()
+        # C11 mapping: the times list is the listbox (aria-disabled), the step's command is «Continua», the kept value is the
+        # sheet's day; a scripted click on a time and on «Continua» must not reach the confirmation (step 3)
+        commands = offered(page)
+        case["stale"] = {"commands": commands["reschedule"] + commands["cancel"],
+                         "slot_disabled": sheet(page).locator(".slot-picker__scroll").get_attribute("aria-disabled") == "true",
+                         "search_disabled": sheet(page).locator(".change-sheet__primary").is_disabled(),
+                         "date_kept": sheet(page).locator(".change-sheet__subtitle").inner_text().startswith(day_label(page, far.isoformat())),
+                         "panel_notice": sheet(page).locator(".patient-reschedule-suspended").inner_text()}
+        page.evaluate("""() => { document.querySelector('dialog[open] .slot-picker__row')?.click();
+                                 document.querySelector('dialog[open] .change-sheet__primary')?.click(); }""")
+        case["stale"]["dialog_after_slot_click"] = sheet(page).locator(".change-sheet__compare").count()
         test.shot(page, f"E03-staff-{change}-stale")
         # the API refuses the superseded reading separately (old If-Match from the page's first reading)
         refused = test.write(page, f"/appointments/{row['public_id']}/cancel", {"reason_code": "PATIENT_REQUEST"}, {"If-Match": old_etag})
         case["old_etag_refusal"] = {"status": refused.status, "code": refused.json().get("code")}
         with page.expect_response(lambda r: r.url.endswith("/api/v2/appointments/" + row["public_id"]) and r.request.method == "GET") as reload:
-            button(page, "Ricarica i dettagli").click()
+            button(sheet(page), "Ricarica i dettagli").click()      # C11: the sheet's own action (the page behind has one too)
         case["reload_etag"] = reload.value.headers.get("etag")
         page.locator(".patient-appointment-detail").wait_for()
         page.wait_for_timeout(500)
         case["after_reload"] = {**test.detail_now(page), "stale_text": page.get_by_text(STALE).count(),
-                                "focus": page.evaluate("() => document.activeElement === document.body ? 'BODY' : document.activeElement.textContent.trim().slice(0, 60)"),
-                                "date_kept": page.locator("#reschedule-date").count() == 1 and page.locator("#reschedule-date").input_value() == far.isoformat()}
+                                "focus": page.evaluate("() => document.activeElement === document.body ? 'BODY' : (" + FOCUS_NAME[6:] + ").slice(0, 60)"),
+                                "focus_in_sheet": page.evaluate("() => Boolean(document.querySelector('dialog.bottom-sheet[open]')?.contains(document.activeElement))"),
+                                "sheet_title": sheet(page).locator(".bottom-sheet__title").inner_text() if sheet(page).count() else None,
+                                "date_kept": sheet(page).count() == 1 and sheet(page).locator(".change-sheet__subtitle").inner_text().startswith(day_label(page, far.isoformat()))}
         test.shot(page, f"E03-staff-{change}-reloaded")
         if change == "reschedule" and case["after_reload"]["cancel"]:
+            page.keyboard.press("Escape")                      # C11: the reopened «Sposta» sheet is closed, then «Annulla»
+            page.wait_for_function("() => !document.querySelector('dialog.bottom-sheet[open]')")
             button(page, "Annulla appuntamento").click()
-            dialog = page.locator("dialog[open]")
+            dialog = sheet(page)
             with page.expect_response(lambda r: r.url.endswith("/cancel") and r.request.method == "POST") as answer:
-                button(dialog, "Annulla appuntamento").click()
+                button(dialog, "Sì, annulla la visita").click()
             case["cancel_after_reload"] = {"status": answer.value.status, "if_match": answer.value.request.headers.get("if-match")}
         case["gets"] = seen["gets"]; case["ui_posts"] = seen["post"]
         test.result["cases"].append(case)
@@ -261,7 +267,7 @@ def staff(test):
 
 
 # --- responsive / keyboard / axe of the states this lot adds (shared by the Patient and Reception lanes) ----------------------
-AXE_RUN = """async () => { const r = await axe.run('main', {resultTypes: ['violations', 'incomplete']});
+AXE_RUN = """async () => { const r = await axe.run({include: [['main'], ...(document.querySelector('dialog.bottom-sheet[open]') ? [['dialog.bottom-sheet[open]']] : [])]}, {resultTypes: ['violations', 'incomplete']});
   return {violations: r.violations.map(v => [v.id, v.impact, v.nodes.length]), incomplete: r.incomplete.map(v => [v.id, v.nodes.length])}; }"""
 MEASURE = "() => ({viewport: document.documentElement.clientWidth, width: document.documentElement.scrollWidth})"
 WIDTHS = (320, 390, 768, 1440)
@@ -273,7 +279,7 @@ def tab_to(page, target, limit=45):
     order = []
     for _ in range(limit):
         page.keyboard.press("Tab")
-        order.append(page.evaluate("document.activeElement && (document.activeElement.textContent || '').trim().slice(0, 40)"))
+        order.append((page.evaluate(FOCUS_NAME) or "")[:40])
         if order[-1] == target:
             break
     return {"target": target, "reached": order[-1] if order else None, "steps": len(order)}
@@ -315,9 +321,8 @@ def responsive(test):
     page = test.open("PATIENT", 1440)
     test.detail(page, stale_row["public_id"])
     button(page, "Sposta appuntamento").click()
-    page.locator("#reschedule-date").fill(far.isoformat())
-    button(page, "Cerca nuovi orari").click()
-    expect(page.locator(".slot-button").first).to_be_visible()
+    choose_day(page, far.isoformat())
+    expect(sheet(page).locator(".slot-picker__row").first).to_be_visible()
     staff_page = test.open("RECEPTION")
     current = test.get(staff_page, "/appointments/" + stale_row["public_id"])
     sent = test.write(staff_page, f"/appointments/{stale_row['public_id']}/cancel", {"reason_code": "ORGANIZZAZIONE_C1021"},

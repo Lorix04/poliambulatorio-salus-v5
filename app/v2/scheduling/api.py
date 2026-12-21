@@ -113,6 +113,34 @@ def availability(
     return {"items": [slot_data(row, with_room=with_room) for row in rows], "count": len(rows)}
 
 
+@router.get("/availability/days")
+def available_days(
+    request: Request,
+    service_public_id: UUID,
+    location_public_id: UUID,
+    date_from: date,
+    date_to: date,
+    practitioner_public_id: UUID | None = None,
+    db: DbSession = Depends(_db),
+    authenticated: AuthenticatedSession = Depends(authenticated_session),
+) -> dict[str, object]:
+    """C11 calendar: the days with at least one free slot, for the month view of the booking and of the Patient change.
+    Same rules as /availability (permission, scope, horizon, occupied time); dates only, no times, practitioners or
+    rooms; `date_to - date_from` below AVAILABLE_DAYS_MAX_RANGE (else 409 INVALID_STATE)."""
+    principal = _principal(request, db, authenticated, "appointment.search")
+    days = _service(request).available_days(
+        db,
+        principal,
+        service_public_id=service_public_id,
+        location_public_id=location_public_id,
+        date_from=date_from,
+        date_to=date_to,
+        practitioner_public_id=practitioner_public_id,
+        timezone_name=request.app.state.settings.organization_timezone,
+    )
+    return {"days": [str(day) for day in days]}
+
+
 @router.get("/availability/locations")
 def offering_locations(
     request: Request,

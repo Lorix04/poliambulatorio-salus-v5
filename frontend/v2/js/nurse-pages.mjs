@@ -220,6 +220,23 @@ export function mapVitalCodes(codes) {
   };
 }
 
+// C11-QA Q-19: send the unit the organization's catalog accepts (ADR-048 §6, exact code); the fixed label is only the default
+// when the catalog declares no unit or accepts the label itself.
+/** C11-QA Q-19 follow-up: a readable label for a UCUM unit code (display only; the payload keeps the exact code). */
+// "/min" stays "/min": it is any per-minute value (heart or respiratory rate), never relabelled as beats (review F3).
+const UNIT_LABELS = { "mm[Hg]": "mmHg" };
+export function unitLabel(code) {
+  return code ? UNIT_LABELS[code] || code : "";
+}
+
+const UNIT_SYNONYMS = { mmHg: ["mm[Hg]"], bpm: ["/min"] };
+export function vitalUnit(code, fallback) {
+  const units = code?.unit_codes || [];
+  if (!units.length || units.includes(fallback)) return fallback;
+  // Only a known UCUM synonym of the typed unit (review F4); anything else keeps the default and the server refuses it.
+  return (UNIT_SYNONYMS[fallback] || []).find((unit) => units.includes(unit)) || fallback;
+}
+
 function vitalInput(label, name, suffix, { max, min = 1, disabled = false } = {}) {
   const id = `nurse-${name}`;
   const unitId = `${id}-unit`;
@@ -255,7 +272,7 @@ function observationReview(encounter, readings, submit, onConfirm, { homonym = f
       ]),
       h("h3", { className: "nurse-review-subtitle", text: "Da registrare" }),
       summaryList(readings.map(({ label, payload }) => [
-        label, [payload.value_numeric != null ? formatClinicalDecimal(String(payload.value_numeric)) : payload.value_text, payload.unit_code].filter(value => value != null).join(" "),
+        label, [payload.value_numeric != null ? formatClinicalDecimal(String(payload.value_numeric)) : payload.value_text, unitLabel(payload.unit_code)].filter(value => value != null && value !== "").join(" "),
       ])),
       ...notes.map((text) => h("p", { className: "nurse-review-note", text }))
     ),
@@ -605,7 +622,7 @@ function clinicalObservationEditor(api, encounter, onSaved, onRefresh, { session
     for (const [key, label, unit] of [["systolic", "Sistolica", "mmHg"], ["diastolic", "Diastolica", "mmHg"],
       ["heart", "Frequenza cardiaca", "bpm"], ["saturation", "Saturazione", "%"]]) {
       const ctrl = form.elements[key]; if (ctrl.disabled || ctrl.value === "") continue;
-      pending.push({ key, label, control: ctrl, payload: { clinical_code_public_id: mapped[key].public_id, value_type: "QUANTITY", value_numeric: Number(ctrl.value), unit_code: unit, status: "FINAL" } });
+      pending.push({ key, label, control: ctrl, payload: { clinical_code_public_id: mapped[key].public_id, value_type: "QUANTITY", value_numeric: Number(ctrl.value), unit_code: vitalUnit(mapped[key], unit), status: "FINAL" } });
     }
     if (extraSelect.value && extraValue.value !== "") pending.push({ label: extraSelect.selectedOptions[0].textContent, control: extraValue,
       payload: { clinical_code_public_id: extraSelect.value, value_type: "QUANTITY", value_numeric: Number(extraValue.value), unit_code: form.elements.extra_unit.value || null, status: "FINAL" } });
@@ -682,7 +699,7 @@ export function nurseActivityDetail({ api, session = null, encounter, dossier, e
     recent.hidden = !visible.length && !missing.length;
     list.replaceChildren(...visible.map((row) => h("li", {},
       h("strong", { text: row.display || row.code || "Parametro" }),
-      h("span", { text: `${formatClinicalDecimal(row.value_numeric) ?? row.value_text ?? "—"} ${row.unit_code || ""}` }),
+      h("span", { text: `${formatClinicalDecimal(row.value_numeric) ?? row.value_text ?? "—"} ${unitLabel(row.unit_code)}` }),
       row.status === "PRELIMINARY" ? h("span", { className: "badge badge--warning", text: "Preliminare" }) : null)));
   };
   if (encounter.status === "IN_PROGRESS") {

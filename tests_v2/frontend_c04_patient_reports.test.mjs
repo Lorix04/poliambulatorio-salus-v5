@@ -23,7 +23,8 @@ test("the report list never shows the record lock counter as a version (C04-F17,
 test("report pages: explicit filter reset, safe blob lifetime, error handling, one status vocabulary", () => {
   const list = fs.readFileSync(new URL("../frontend/v2/js/workflow-pages.mjs", import.meta.url), "utf8");
   assert.equal(list.includes("`Versione ${row.version}`"), false);
-  assert.match(list, /filters\.elements\.year\.value = ""/);
+  // C11 mockup 02 v2: «Azzera filtri» clears the period and the type (they replace the year and type selects)
+  assert.match(list, /const resetFilters = \(\) => \{ period\.reset\(\); type\.value = ""; render\(\);/);
   // C04-F43 supersedes the list label of C04-F17: the list no longer reads each report (version shown on the detail page only)
   assert.equal(list.includes(".replace(/^Referto\\s*/i, \"\")"), false);
   const detail = fs.readFileSync(new URL("../frontend/v2/js/patient-pages.mjs", import.meta.url), "utf8");

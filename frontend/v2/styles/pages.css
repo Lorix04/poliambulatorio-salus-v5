@@ -2642,6 +2642,166 @@
   .visit-detail__heading h1{font-size:26px}
 }
 
+/* C11 Paziente › Referti (owner mockup 02_paziente_referti_v2, 2026-12-21): filters, month groups, period calendar
+   (report-period.mjs in the shared bottom sheet). The two smaller section titles are in coherence.css. */
+.patient-main.report-archive{width:min(52rem,calc(100% - 3rem));padding:2rem 0 3rem}
+.report-archive>.page-header{margin-bottom:0}
+.report-archive>.page-header h1{margin:0}
+.report-archive__filters{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}
+.report-archive__field{display:grid;gap:6px;min-width:0}
+.report-archive__field>:first-child{color:var(--salus-heading);font-size:13px;font-weight:600}
+.report-archive__control{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 12px;border:1px solid var(--salus-control-border);border-radius:10px;background:var(--salus-surface);color:var(--salus-text);font-size:15px;font-weight:500;text-align:left}
+.report-archive__control:hover{border-color:var(--salus-primary)}
+.report-archive__control .icon{flex:none;width:18px;height:18px;color:var(--salus-primary)}
+.report-archive__control .icon:last-child,.report-archive__select .icon{width:16px;height:16px;color:var(--salus-text-secondary)}
+.report-archive__value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.report-archive__select{position:relative}
+.report-archive__select select{padding:0 40px 0 12px;appearance:none;cursor:pointer}
+.report-archive__select .icon{position:absolute;top:14px;right:12px;pointer-events:none}
+.report-archive__note{margin:14px 0 0;color:var(--salus-text-secondary);font-size:14px}
+.report-archive__found{display:flex;align-items:center;justify-content:space-between;min-height:44px;margin-top:8px}
+.report-archive__found[hidden]{display:none}
+.report-archive__found p{margin:0;color:var(--salus-text-secondary);font-size:14px}
+.report-archive__found .button{margin-right:-12px}
+.report-archive .button--quiet{color:var(--salus-primary);white-space:nowrap}
+.report-archive__month{margin-top:20px}
+.report-archive__month:first-child{margin-top:4px}
+.report-archive__month>h2{margin:0 0 8px}
+.report-archive__month>ul{margin:0;padding:0;border:1px solid var(--salus-border);border-radius:14px;background:var(--salus-surface);list-style:none}
+.report-archive__row{display:grid;grid-template-columns:2.75rem minmax(0,1fr) minmax(0,1.15fr) 7.25rem auto;align-items:center;column-gap:16px;min-height:64px;padding:8px 8px 8px 16px}
+.report-archive__row+.report-archive__row{border-top:1px solid var(--salus-border)}
+.report-archive__row>*{grid-row:1/3;margin:0}
+.report-archive__day{line-height:1.1;text-align:center}
+.report-archive__day strong{display:block;color:var(--salus-heading);font-family:var(--font-display);font-size:20px;font-weight:700;line-height:1.1}
+.report-archive__day small{color:var(--salus-text-secondary);font-size:12px}
+.report-archive__row h3{grid-column:2;font-family:var(--font);font-size:15px;font-weight:600;line-height:1.35}
+.report-archive__row:has(.report-archive__invalid) h3{grid-row:1}
+.report-archive__service{grid-column:3;color:var(--salus-text-secondary);font-size:15px}
+.report-archive__row .badge{grid-column:4;justify-self:start;padding:4px 10px;font-size:13px;font-weight:600;line-height:1.4;white-space:nowrap}
+.report-archive__row .badge[data-status=ENTERED_IN_ERROR]{background:var(--salus-badge-neutral-surface);color:var(--salus-badge-neutral-text)}
+.report-archive__row .badge[data-status=ENTERED_IN_ERROR]:before{background:var(--salus-danger)}
+.report-archive__invalid{grid-area:2/2;font-size:14px}
+.report-archive__row .button{grid-column:5}
+.report-archive__row .button .icon{width:18px;height:18px}
+.report-archive__empty{margin-top:20px;padding:28px 20px 16px;border:1px solid var(--salus-border);border-radius:14px;background:var(--salus-surface);text-align:center}
+.report-archive__empty>.icon{width:28px;height:28px;color:var(--salus-primary)}
+.report-archive__empty>h2{margin:8px 0 0}
+.report-archive__empty p{margin:4px 0 8px;color:var(--salus-text-secondary)}
+
+/* Patient pages reserve the scrollbar space (premium.css), which the dark backdrop cannot cover: while the calendar is open the
+   body keeps that width instead, so the whole window is dark and nothing moves sideways. */
+html:has(dialog.report-period[open]){overflow:hidden;scrollbar-gutter:auto}
+html:has(dialog.report-period[open]) body{padding-right:var(--report-period-scrollbar,0);transition-property:none}
+dialog.bottom-sheet.report-period{max-height:calc(100dvh - 16px);transition-property:none;background:var(--salus-surface);line-height:var(--line-height-body)}
+.report-period .bottom-sheet__panel{max-height:inherit}
+.report-period .bottom-sheet__head{position:absolute;top:10px;right:0;min-height:0;padding:0 8px}
+.report-period .bottom-sheet__close{width:44px;height:44px}
+.report-period .bottom-sheet__title{padding:6px 60px 8px 16px;font-size:18px}
+.report-period .bottom-sheet__body{display:flex;flex-direction:column;padding:0}
+.report-period button:disabled{opacity:1}
+.report-period__quick{display:grid;flex:none;grid-template-columns:1fr 1fr;gap:8px;padding:4px 16px 8px}
+.report-period__quick button{min-height:44px;padding:0 8px;border:1px solid var(--salus-border);border-radius:10px;background:none;color:var(--salus-text);font-size:14px;font-weight:500;white-space:nowrap}
+.report-period__quick button:hover{background:var(--salus-nav-hover)}
+.report-period__quick button[aria-pressed=true]{border-color:var(--salus-primary);background:var(--salus-light);color:var(--salus-primary-strong);font-weight:600}
+.report-period__calendar{flex:none;padding:0 16px 8px}
+.report-period__head{display:grid;grid-template-columns:44px 1fr 44px;align-items:center}
+.report-period__head button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:44px;padding:0;border:0;border-radius:10px;background:none;color:var(--salus-heading)}
+.report-period__head button:hover:not(:disabled),.report-period__months button:hover:not(:disabled){background:var(--salus-nav-hover)}
+.report-period__head button:disabled{color:var(--salus-notification-border)}
+.report-period__head .icon{width:18px;height:18px}
+.report-period__head .report-period__month{justify-self:center;padding:0 12px;font-family:var(--font-display);font-size:16px;font-weight:700;line-height:1}
+.report-period__month .icon{width:16px;height:16px;color:var(--salus-primary)}
+.report-period__area{height:288px}
+.report-period__area table{width:100%;height:100%;border-collapse:collapse;table-layout:fixed}
+.report-period__area th{height:24px;padding:0;color:var(--salus-text-secondary);font-size:12px;font-weight:500;text-align:center}
+.report-period__area td{position:relative;padding:0;text-align:center}
+.report-period__area td:before{content:"";position:absolute;inset:50% 0 auto;height:42px;transform:translateY(-50%)}
+.report-period__area td.is-inside:before{background:var(--salus-light)}
+.report-period__area td.is-start:before{left:50%}
+.report-period__area td.is-end:before{right:50%}
+.report-period__area td.is-inside:is(:first-child,.is-first):before{border-top-left-radius:10px;border-bottom-left-radius:10px}
+.report-period__area td.is-inside:is(:last-child,.is-last):before{border-top-right-radius:10px;border-bottom-right-radius:10px}
+.report-period__area :is(td.is-start.is-end,td.is-end:first-child,td.is-start:last-child):before{display:none}
+.report-period__day{position:relative;display:grid;place-items:center;width:44px;height:44px;margin:auto;padding:0 0 3px;border:0;border-radius:10px;background:none;color:var(--salus-text);font-size:16px;font-weight:500}
+.report-period__day:hover:not(:disabled,.is-selected){background:var(--salus-nav-hover);box-shadow:inset 0 0 0 1px var(--salus-border)}
+.report-period__day.is-today{box-shadow:inset 0 0 0 1px var(--salus-control-border)}
+.report-period :is(.report-period__day,.report-period__months button):disabled{color:var(--salus-notification-border);font-weight:400}
+.report-period__day.is-selected{background:var(--salus-primary);box-shadow:none;color:var(--salus-on-primary);font-weight:600}
+.report-period__dots{position:absolute;right:0;bottom:6px;left:0;display:flex;justify-content:center;gap:3px}
+.report-period :is(.report-period__dots,.report-period__legend) i{width:5px;height:5px;border-radius:50%;background:var(--salus-primary)}
+.report-period :is(.report-period__dots,.report-period__legend) i.is-invalidated{background:var(--salus-danger)}
+.report-period__day.is-selected .report-period__dots{right:auto;bottom:3px;left:50%;padding:2px 3px;border-radius:9px;background:var(--salus-surface);transform:translateX(-50%)}
+.report-period__day.is-selected:has(.report-period__dots){padding-bottom:7px}
+.report-period__months{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;height:100%;padding:6px 0}
+.report-period__months button{position:relative;padding:0;border:0;border-radius:10px;background:none;color:var(--salus-text);font-size:15px;font-weight:500}
+.report-period__months button[aria-current]{background:var(--salus-light);color:var(--salus-primary-strong);font-weight:600}
+.report-period__months .report-period__dots{bottom:8px}
+.report-period__legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0 0;color:var(--salus-text-secondary);font-size:13px}
+.report-period__legend span{display:inline-flex;align-items:center;gap:6px}
+.report-period .report-period__legend i{width:7px;height:7px}
+.report-period__foot{position:sticky;bottom:0;display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--salus-border);background:var(--salus-surface)}
+.report-period__foot p{flex:0 0 100%;min-width:0;margin:0;font-size:14px;font-weight:500;text-align:center}
+.report-period__foot .button{flex:1}
+.report-period__foot .button--quiet{border:1px solid var(--salus-control-border);color:var(--salus-primary)}
+.report-period__foot .button:disabled{background:var(--salus-skeleton);color:var(--salus-text-secondary)}
+
+@media (min-width:40.0625rem){
+  dialog.bottom-sheet.report-period{position:fixed;inset:auto;top:var(--report-period-top,12px);left:var(--report-period-left,12px);width:min(408px,calc(100% - 24px));max-height:calc(100dvh - 24px);margin:0;border:1px solid var(--salus-border);border-radius:16px}
+  dialog.bottom-sheet.report-period[open]{animation:report-period-in .16s ease-out}
+  .report-period :is(.bottom-sheet__handle,.bottom-sheet__head){display:none}
+  .report-period .bottom-sheet__title{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .report-period__quick{display:flex;justify-content:space-between;gap:6px;padding:16px 16px 4px}
+  .report-period__quick button{flex:auto;min-height:36px;font-size:13px}
+  .report-period__calendar{padding:4px 16px 10px}
+  .report-period__head{grid-template-columns:40px 1fr 40px}
+  .report-period__head button{height:40px}
+  .report-period__area{height:252px}
+  .report-period__area td:before{height:34px}
+  .report-period__day{width:36px;height:36px;font-size:14px}
+  .report-period__dots{bottom:4px}
+  .report-period__legend{margin-top:8px}
+  .report-period__foot{flex-wrap:nowrap;padding:12px 16px}
+  .report-period__foot p{flex:1;text-align:left}
+  .report-period__foot .button{flex:none}
+  .report-period__foot .button--quiet{border-color:transparent}
+}
+/* Low windows (small laptops): the calendar gets shorter and still opens under the field. */
+@media (min-width:40.0625rem) and (max-height:45rem){
+  .report-period__quick{padding:10px 16px 2px}
+  .report-period__quick button{min-height:32px}
+  .report-period__calendar{padding:2px 16px 6px}
+  .report-period__head button{height:34px}
+  .report-period__area{height:206px}
+  .report-period__area th{height:22px}
+  .report-period__area td:before{height:28px}
+  .report-period__day{width:32px;height:30px;border-radius:9px}
+  .report-period__dots{bottom:2px}
+  .report-period__day.is-selected .report-period__dots{bottom:1px}
+  .report-period__months{gap:4px;padding:4px 0}
+  .report-period__months .report-period__dots{bottom:5px}
+  .report-period__legend{margin-top:4px}
+  .report-period__foot{padding:8px 16px}
+}
+@keyframes report-period-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@media (max-width:40rem){
+  .patient-main.report-archive{width:calc(100% - 32px);padding-top:20px}
+  .report-archive__filters{grid-template-columns:1fr;gap:12px;margin-top:14px}
+  .report-archive__control{font-size:16px}
+  .report-archive__row{grid-template-columns:36px auto minmax(0,1fr) auto;column-gap:12px;padding:12px 4px 12px 12px}
+  .report-archive__row h3{grid-area:1/2/2/4}
+  .report-archive__service{grid-area:2/2/3/4;font-size:14px}
+  .report-archive__row .badge{grid-area:3/2;margin-top:6px}
+  .report-archive__invalid{grid-area:3/3;margin-top:6px;font-size:13px}
+  .report-archive__day{grid-row:1/4;align-self:start;padding-top:1px}
+  .report-archive__row .button{grid-area:1/4/4/5}
+}
+@media (max-width:26.25rem){
+  .report-archive__invalid{grid-area:4/2/5/4;margin-top:4px}
+  .report-archive__day,.report-archive__row .button{grid-row:1/5}
+}
+@media (prefers-reduced-motion:reduce){dialog.bottom-sheet.report-period[open]{animation:none}}
+/* end C11 Paziente › Referti */
+
 /* C03 FASE J polish (real-Chrome findings J-UI-01/02/07/10), Reception selectors only */
 .reception-table .reception-row-actions .button{white-space:nowrap}
 .reception-search-input:focus-within{border-color:var(--salus-focus);outline:var(--focus-width,2px) solid var(--salus-focus);outline-offset:2px}

@@ -4,7 +4,8 @@ import {
 } from "./components.mjs";
 import { collectAllPages, normalizePage } from "./pagination-state.mjs";
 import { icon } from "./icons.mjs";
-import { datePicker, stripDayLabel } from "./date-picker.mjs";
+import { datePicker, monthTitle, stripDayLabel } from "./date-picker.mjs";
+import { filterReports, groupByMonth, reportPeriodField } from "./report-period.mjs";
 import { patientChangeSheet, visitDateBox, visitFacts } from "./patient-change-sheet.mjs";
 import { NOTIFICATIONS_CHANGED, notificationTarget } from "./audit-notifications.mjs";
 import { appointmentFacts, iconFacts, patientCatalog, reportServiceLabel, reportTitle } from "./patient-pages.mjs";
@@ -1416,56 +1417,64 @@ export function patientAppointment({ id, scheduling, api, store, signal }) {
 }
 
 export function patientReports({ api }) {
-  const node = main("patient-main patient-reports-page", "Referti", "Visualizza e scarica i tuoi referti.");
-  const body = h("section", { className: "patient-reports", "aria-live": "polite" }, loadingState()); node.append(body);
+  // C11 (owner mockup 02_paziente_referti_v2, 2026-12-21): filters «Periodo» and «Tipo», list grouped by month.
+  const node = main("patient-main report-archive", "Referti", "");
+  const body = h("section", { className: "report-archive__body" }, loadingState()); node.append(body);
+  const empty = (title, message, action) => h("div", { className: "report-archive__empty", role: "status" }, icon("file-text"), h("h2", { text: title }), h("p", { text: message }), action);
   const load = async () => {
     body.replaceChildren(loadingState());
     try {
       const data = await collectAllPages((page, size) => api.listReports(page, size));
-      const rows = data.items.filter((row) => ["FINAL", "AMENDED", "ENTERED_IN_ERROR"].includes(row.status));
+      const rows = data.items.filter((row) => ["FINAL", "AMENDED", "ENTERED_IN_ERROR"].includes(row.status)).map((row) => ({ ...row, day: dayInRome(new Date(row.created_at)) }));
       if (!rows.length) {
-        body.replaceChildren(h("div", { className: "patient-reports-empty" },
-          h("span", { className: "patient-reports-empty__icon", "aria-hidden": "true" }, icon("file-text")),
-          h("h2", { text: "Nessun referto disponibile" }),
-          h("p", { text: "Quando un referto finalizzato sarà disponibile, lo troverai qui." }),
-          h("a", { className: "button", href: "/app/patient/home", "data-route": true }, icon("house"), h("span", { text: "Torna alla Home" }))));
+        body.replaceChildren(empty("Nessun referto disponibile", "Quando un referto finalizzato sarà disponibile, lo troverai qui.",
+          h("a", { className: "button button--quiet", href: "/app/patient/home", "data-route": true, text: "Torna alla Home" })));
         return;
       }
-      const years = [...new Set(rows.map((row) => new Date(row.created_at).getFullYear()).filter(Number.isFinite))].sort((a, b) => b - a);
-      const types = [...new Set(rows.map((row) => row.report_type).filter(Boolean))];
-      const filters = h("form", { className: "patient-report-filters" },
-        h("label", { className: "field", for: "report-year" }, "Anno", h("select", { id: "report-year", name: "year" }, h("option", { value: "", text: "Tutti" }), ...years.map((year, index) => h("option", { value: year, text: year, selected: index === 0 || undefined })) )),
-        h("label", { className: "field", for: "report-type" }, "Tipo", h("select", { id: "report-type", name: "type" }, h("option", { value: "", text: "Tutti" }), ...types.map((type) => h("option", { value: type, text: reportTitle({ report_type: type }) })) )),
-        h("button", { className: "button button--quiet patient-report-reset", type: "reset" }, icon("rotate-ccw"), h("span", { text: "Azzera filtri" }))
-      );
-      const note = h("aside", { className: "patient-reports-note" }, h("span", { className: "patient-round-icon", "aria-hidden": "true" }, icon("info")), h("div", {}, h("strong", { text: "I tuoi referti" }), h("p", { text: "Qui trovi i referti finalizzati del tuo account; un referto invalidato resta elencato con lo stato «Invalidato» e non è clinicamente valido." }), h("p", { text: "Per qualsiasi dubbio sui contenuti dei referti puoi rivolgerti al tuo medico o alla nostra segreteria." })));
-      const list = h("div", { className: "patient-report-list" });
-      const render = () => {
-        const year = filters.elements.year.value; const type = filters.elements.type.value;
-        const visible = rows.filter((row) => (!year || String(new Date(row.created_at).getFullYear()) === year) && (!type || row.report_type === type));
-        list.replaceChildren();
-        if (!visible.length) { list.append(emptyState("Nessun referto disponibile", "Modifica i filtri oppure riprova più tardi.")); return; }
-        for (const row of visible) {
-          // C04-F43: the list is built from the summary only; reading every report here filled the Patient access log
-          // with consultations never made (N+1). Version and attachments are on the detail page (C04-F17: never row.version).
-          // C04 D6 (C04-F23): the badge uses the same words as the «Stato» field
-          const badge = statusBadge(row.status); badge.textContent = reportStatusText(row.status);
-          list.append(h("article", { className: "card patient-report-row" },
-            h("span", { className: `patient-round-icon patient-round-icon--document patient-report-row__icon patient-report-row__icon--${String(row.report_type || "clinical").toLowerCase()}`, "aria-hidden": "true" }, icon("file-text")),
-            h("div", { className: "patient-report-row__copy" }, h("h2", { text: reportTitle(row) }), reportServiceLabel(row) ? h("span", { className: "muted", text: reportServiceLabel(row) }) : null),
-            h("div", { className: "patient-report-row__meta" },
-              h("span", {}, icon("calendar-days"), h("span", {}, h("small", { text: "Data referto" }), h("strong", { text: formatDate(row.created_at, { dateStyle: "long", timeZone: ROME_TZ }) }))),
-              h("span", {}, icon("shield-check"), h("span", {}, h("small", { text: "Stato" }), h("strong", { text: reportStatusText(row.status) })))
-            ),
-            badge,
-            h("a", { className: "button", href: `/app/patient/reports/${row.public_id}`, "data-route": true }, h("span", { text: "Apri" }), icon("external-link"))
-          ));
-        }
+      const type = h("select", { id: "report-type", name: "type", onChange: () => render() }, h("option", { value: "", text: "Tutti i tipi" }),
+        ...[...new Set(rows.map((row) => row.report_type).filter(Boolean))].map((code) => h("option", { value: code, text: reportTitle({ report_type: code }) })));
+      const period = reportPeriodField({ id: "report-period", labelId: "report-period-label", today: todayInRome(),
+        oldest: rows.reduce((day, row) => (row.day < day ? row.day : day), rows[0].day), rows: () => filterReports(rows, {}, type.value), onChange: () => render() });
+      const count = h("p", { role: "status" });
+      const resetFilters = () => { period.reset(); type.value = ""; render(); period.element.focus(); };
+      const reset = h("button", { className: "button button--quiet", type: "button", text: "Azzera filtri", onClick: resetFilters });
+      const found = h("div", { className: "report-archive__found" }, count, reset);
+      const list = h("div", { className: "report-archive__list" });
+      const reportRow = (row) => {
+        // C04-F43: the list is built from the summary only; reading every report here filled the Patient access log with
+        // consultations never made (N+1). Version and attachments are on the detail page (C04-F17: never the lock counter).
+        // C04 D6 (C04-F23): the badge uses the same words as the «Stato» field.
+        // The Patient summary says that a report is invalidated, not when: the row states only that it is no longer valid.
+        const badge = statusBadge(row.status); badge.textContent = reportStatusText(row.status);
+        badge.id = `report-status-${row.public_id}`;
+        const service = reportServiceLabel(row); const date = new Date(row.created_at);
+        const part = (options) => new Intl.DateTimeFormat("it-IT", { ...options, timeZone: ROME_TZ }).format(date);
+        return h("li", { className: "report-archive__row" },
+          h("time", { className: "report-archive__day", id: `report-day-${row.public_id}`, datetime: row.day }, h("strong", { "aria-hidden": "true", text: part({ day: "numeric" }) }), h("small", { "aria-hidden": "true", text: part({ weekday: "short" }) }),
+            h("span", { className: "sr-only", text: part({ weekday: "long", day: "numeric", month: "long", year: "numeric" }) })),
+          h("h3", { id: `report-title-${row.public_id}`, text: reportTitle(row) }), service ? h("p", { className: "report-archive__service", text: service }) : null, badge,
+          row.status === "ENTERED_IN_ERROR" ? h("p", { className: "report-archive__invalid", text: "Non più valido" }) : null,
+          h("a", { className: "button button--quiet", href: `/app/patient/reports/${row.public_id}`, "data-route": true,
+            "aria-describedby": ["title", "day", "status"].map((part) => `report-${part}-${row.public_id}`).join(" ") }, h("span", { text: "Apri" }), icon("arrow-right")));
       };
-      // C04 D6 (C04-F16): «Azzera filtri» clears every filter (the year select defaults to the latest year at load)
-      filters.addEventListener("change", render);
-      filters.addEventListener("reset", () => setTimeout(() => { filters.elements.year.value = ""; filters.elements.type.value = ""; render(); }));
-      body.replaceChildren(h("div", { className: "patient-reports-toolbar" }, filters, note), h("h2", { className: "patient-section-heading", text: "Referti disponibili" }), list); render();
+      const render = () => {
+        const visible = filterReports(rows, period.value, type.value);
+        count.textContent = visible.length === 1 ? "1 referto" : `${visible.length} referti`;
+        reset.hidden = !(period.value.from || type.value); found.hidden = !visible.length;
+        if (!visible.length) {
+          const what = type.value ? `Nessun «${reportTitle({ report_type: type.value })}»` : "Nessun referto";
+          list.replaceChildren(empty(`${what} in questo periodo`, "Prova con un periodo più ampio.", h("button", { className: "button button--quiet", type: "button", text: "Azzera filtri", onClick: resetFilters })));
+          return;
+        }
+        list.replaceChildren(...groupByMonth(visible).map(([month, items]) => h("section", { className: "report-archive__month" }, h("h2", { text: monthTitle(month) }), h("ul", {}, ...items.map(reportRow)))));
+      };
+      body.replaceChildren(
+        h("div", { className: "report-archive__filters" },
+          h("div", { className: "report-archive__field" }, h("span", { id: "report-period-label", text: "Periodo" }), period.element),
+          h("div", { className: "report-archive__field" }, h("label", { for: "report-type", text: "Tipo" }), h("div", { className: "report-archive__select" }, type, icon("chevron-down")))),
+        h("p", { className: "report-archive__note", text: "Un referto invalidato resta in elenco ma non è più valido. Per dubbi, chiedi al tuo medico o alla segreteria." }),
+        found, list);
+      render();
     } catch (error) { body.replaceChildren(serviceError(error, load)); }
   };
   load(); return node;

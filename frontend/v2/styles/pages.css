@@ -2802,6 +2802,105 @@ dialog.bottom-sheet.report-period{max-height:calc(100dvh - 16px);transition-prop
 @media (prefers-reduced-motion:reduce){dialog.bottom-sheet.report-period[open]{animation:none}}
 /* end C11 Paziente › Referti */
 
+/* C11 Medico › Referto clinico (owner mockup 03, 2026-12-21): one patient header, the report as a sheet, actions beside it. */
+.doctor-report-page.doctor-sheet{display:flex;flex-direction:column;gap:0}
+.doctor-report-detail-page .doctor-sheet{width:100%;max-width:65rem;margin-inline:auto}
+.doctor-sheet>.button--quiet{align-self:flex-start;margin:-.6rem 0 4px -10px;padding-inline:10px;color:var(--salus-primary)}
+.doctor-sheet .icon{width:18px;height:18px;flex:none;stroke-width:1.75}
+/* Manrope has a narrow space (.2em) and premium.css tightens the letters: «Esame obiettivo» read as one word. */
+.doctor-main .doctor-report-page :is(h1,h2,h3){letter-spacing:normal;word-spacing:.08em}
+.doctor-sheet-context__patient strong{word-spacing:.08em}
+.doctor-sheet-context{position:sticky;z-index:var(--z-clinical-context);top:var(--header-height);display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:16px 32px;margin-bottom:20px;border:1px solid var(--salus-border);border-radius:14px;background:var(--salus-surface);padding:18px 24px}
+.doctor-sheet-context__patient strong{display:flex;align-items:center;gap:8px;color:var(--salus-heading);font:700 18px/1.3 var(--font-display);overflow-wrap:anywhere}
+.doctor-sheet-context__patient>span{display:block;margin-top:2px;color:var(--salus-text-secondary);font-size:15px}
+.doctor-sheet-context .icon{color:var(--salus-primary)}
+.doctor-sheet-context dl{display:flex;min-width:0;margin:0}
+.doctor-sheet-context dl>div{min-width:0;border-left:1px solid var(--salus-border);padding:0 24px}
+.doctor-sheet-context dl>div:last-child{padding-right:0}
+.doctor-sheet-context dt{display:flex;align-items:center;gap:6px;color:var(--salus-text-secondary);font-size:13px;font-weight:400}
+.doctor-sheet-context dt .icon{width:16px;height:16px}
+.doctor-sheet-context dd{margin:2px 0 0;color:var(--salus-heading);font-size:15px;font-weight:500;overflow-wrap:anywhere}
+.doctor-sheet .doctor-report-final-layout{grid-template-columns:minmax(0,1fr) 304px;gap:20px}
+.doctor-sheet .doctor-report-paper{display:block;padding:32px 40px 40px}
+.doctor-sheet .doctor-report-title--final{flex-direction:row;align-items:flex-start;gap:4px 16px;border-bottom:1px solid var(--salus-border);padding-bottom:20px}
+.doctor-sheet .doctor-report-title--final>div{min-width:0;gap:4px;overflow-wrap:anywhere}
+.doctor-sheet .doctor-report-title--final p{font-size:15px}
+.doctor-sheet .badge{flex:none;padding:4px 10px;font-size:13px;font-weight:600;line-height:1.4}
+.doctor-sheet .badge[data-status]{margin-top:4px}
+.doctor-sheet .badge[data-status=FINAL]{background:var(--salus-badge-success-surface);color:var(--salus-success)}
+.doctor-sheet .badge[data-status=AMENDED]{background:var(--salus-badge-info-surface);color:var(--salus-info)}
+.doctor-sheet .badge[data-status=ENTERED_IN_ERROR]{background:var(--salus-badge-neutral-surface);color:var(--salus-badge-neutral-text)}
+.doctor-sheet .badge[data-status=ENTERED_IN_ERROR]:before{background:var(--salus-danger)}
+.doctor-sheet .doctor-report-paper>.alert{gap:10px;margin-top:20px;border:0;border-radius:10px;background:var(--salus-badge-neutral-surface);padding:12px 14px;color:var(--salus-badge-neutral-text);font-size:15px;font-weight:500}
+.doctor-sheet .doctor-report-paper>.alert .icon{margin-top:2px;color:var(--salus-danger)}
+.doctor-sheet .doctor-report-section{max-width:68ch;border:0;margin-top:28px;padding:0;overflow-wrap:anywhere}
+.doctor-sheet .doctor-report-section h2{margin:0 0 6px}
+.doctor-sheet .doctor-report-section p{font-size:17px;line-height:1.65}
+.doctor-sheet .doctor-report-section p+p{margin-top:8px}
+.doctor-sheet--invalidated .doctor-report-section :is(h2,p){color:var(--salus-text-secondary)}
+.doctor-sheet .doctor-side-stack{grid-template-columns:minmax(0,1fr);gap:20px}
+.doctor-sheet .doctor-side-stack .doctor-card{min-width:0;padding:16px}
+.doctor-sheet .doctor-card__header{margin-bottom:12px}
+.doctor-sheet .doctor-card__header h2{align-items:flex-start;gap:8px}
+.doctor-sheet .doctor-card__header h2>.icon{width:18px;height:18px;margin-top:2px;color:var(--salus-primary)}
+.doctor-sheet-hint{margin:8px 0 0;color:var(--salus-text-secondary);font-size:13px}
+.doctor-sheet-versions+.doctor-sheet-hint{border-top:1px solid var(--salus-border);margin-top:12px;padding-top:12px}
+.doctor-card__header+.doctor-sheet-hint{margin:-8px 0 12px}
+.doctor-sheet .muted{margin:0;font-size:15px}
+.doctor-sheet-versions{display:block;list-style:none;margin:0;padding:0}
+.doctor-sheet-versions .doctor-version{grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;min-height:0;padding:0 0 20px 24px}
+.doctor-sheet-versions .doctor-version:last-child{padding-bottom:0}
+.doctor-sheet-versions .doctor-version:before,.doctor-sheet-versions .doctor-version:last-child:before{content:"";position:absolute;top:8px;bottom:auto;left:2px;display:block;box-sizing:border-box;width:11px;height:11px;border:2px solid var(--salus-control-border);border-radius:50%;background:var(--salus-surface)}
+.doctor-sheet-versions .doctor-version--current:before,.doctor-sheet-versions .doctor-version--current:last-child:before{border-color:var(--salus-primary);background:var(--salus-primary)}
+.doctor-sheet-versions .doctor-version:not(:last-child):after{content:"";position:absolute;top:22px;bottom:-5px;left:7px;width:1px;background:var(--salus-control-border)}
+.doctor-sheet-versions strong{align-self:center;min-height:27px;color:var(--salus-heading);font-size:15px;font-weight:600;line-height:27px}
+.doctor-sheet-versions .doctor-version>span:not(.badge){grid-column:1/-1;color:var(--salus-text-secondary);font-size:13px}
+.doctor-sheet-versions .badge{align-self:center;background:var(--salus-primary-surface);color:var(--salus-primary-strong)}
+.doctor-sheet-versions .badge:before{content:none}
+.doctor-sheet .doctor-document-row{grid-template-columns:minmax(0,1fr) auto;gap:0 8px;border:0;border-radius:0;margin:0;padding:12px 0}
+.doctor-sheet .doctor-document-row:first-child{padding-top:0}
+.doctor-sheet .doctor-document-row:last-child{padding-bottom:0}
+.doctor-sheet .doctor-document-row+.doctor-document-row{border-top:1px solid var(--salus-border)}
+.doctor-sheet .doctor-document-icon{display:none}
+.doctor-sheet .doctor-document-row>div{min-width:0;overflow-wrap:anywhere}
+.doctor-sheet .doctor-document-row strong{color:var(--salus-heading);font-size:15px;font-weight:600}
+.doctor-sheet .doctor-document-row span{font-size:13px}
+.doctor-sheet .doctor-document-row .button{grid-column:auto;width:auto;border-color:transparent;margin-right:-12px;background:none;color:var(--salus-primary)}
+.doctor-sheet .doctor-document-row .button:hover{background:var(--salus-primary-surface)}
+.doctor-sheet .doctor-upload-form{margin-top:16px}
+.doctor-sheet .doctor-file-button{width:100%}
+.doctor-sheet-danger{border-top:1px solid var(--salus-border);margin-top:4px;padding-top:24px}
+.doctor-sheet-danger .button.doctor-invalidate-action{color:var(--salus-danger)}
+/* Narrow: the box opens on two rows. display:contents lets the patient row alone stay on screen while the report scrolls (CS-07). */
+@media(max-width:75rem){
+  .doctor-sheet-context{display:contents}
+  .doctor-sheet-context__patient{position:sticky;z-index:var(--z-clinical-context);top:var(--header-height);border:1px solid var(--salus-border);border-radius:14px 14px 0 0;background:var(--salus-surface);padding:14px 24px}
+  .doctor-sheet-context dl{border:1px solid var(--salus-border);border-top:0;border-radius:0 0 14px 14px;margin-bottom:20px;background:var(--salus-surface);padding:14px 24px 18px}
+  .doctor-sheet-context dl>div:first-child{border:0;padding-left:0}
+}
+@media(max-width:63.99rem){
+  .doctor-sheet-context__patient{top:calc(3.75rem + env(safe-area-inset-top,0px))}
+  .doctor-sheet .doctor-report-final-layout{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:40rem){
+  .doctor-sheet-context__patient{padding:12px 16px}
+  .doctor-sheet-context dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;margin-bottom:16px;padding:12px 16px 16px}
+  .doctor-sheet-context dl>div{border:0;padding:0}
+  .doctor-sheet .doctor-report-final-layout,.doctor-sheet .doctor-side-stack{gap:16px}
+  .doctor-sheet .doctor-report-paper{padding:20px 16px 24px}
+  .doctor-sheet .doctor-report-title--final{display:grid;grid-template-columns:minmax(0,1fr) auto;padding-bottom:16px}
+  .doctor-sheet .doctor-report-title--final>div{display:contents}
+  .doctor-sheet .doctor-report-title--final p{grid-area:2/1/auto/-1;overflow-wrap:anywhere}
+  .doctor-sheet .badge[data-status]{margin-top:0}
+  .doctor-sheet .doctor-report-section{margin-top:20px}
+  .doctor-sheet .doctor-report-section p{font-size:16px;line-height:1.6}
+}
+@media(max-height:20rem){
+  .doctor-sheet-context,.doctor-sheet-context__patient{top:0}
+  html:has(.doctor-sheet-context){scroll-padding-top:4.75rem}
+}
+/* end C11 Medico › Referto clinico */
+
 /* C03 FASE J polish (real-Chrome findings J-UI-01/02/07/10), Reception selectors only */
 .reception-table .reception-row-actions .button{white-space:nowrap}
 .reception-search-input:focus-within{border-color:var(--salus-focus);outline:var(--focus-width,2px) solid var(--salus-focus);outline-offset:2px}

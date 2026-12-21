@@ -186,7 +186,9 @@ export function bookingFailure(error) {
   if (status === 409) return { message: "L’orario non è più disponibile. Scegli un altro orario.", clearSlot: true };
   // A patient no longer ACTIVE, or a service/site no longer offered, is not found for booking (server 404).
   if (status === 404) return { message: "Il paziente, la prestazione o la sede non sono più prenotabili. Aggiorna la ricerca e riprova.", clearSlot: false };
-  if (status === 401 || status === 403) return { message: "Non hai l’autorizzazione per completare la prenotazione. Accedi di nuovo o contatta l’amministratore.", clearSlot: false };
+  // R1021F-11: signing in again fixes the first, only the administrator the second.
+  if (status === 401 || code === "INVALID_CSRF") return { message: SESSION_TEXT, clearSlot: false };
+  if (status === 403) return { message: "Non hai l’autorizzazione per completare la prenotazione. Se ritieni che sia un errore, contatta l’amministratore.", clearSlot: false };
   if (status === 422) return { message: "Alcuni dati della prenotazione non sono validi. Ricontrolla prestazione, sede e orario.", clearSlot: false };
   return { message: "Prenotazione non confermata dal server. Puoi riprovare senza creare duplicati.", clearSlot: false };
 }

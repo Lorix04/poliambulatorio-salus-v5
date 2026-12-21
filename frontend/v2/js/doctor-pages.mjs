@@ -6,7 +6,7 @@ import { createDraftSession, draftStatusText, reportEditState } from "./report-e
 import { nurseAssignmentPanel } from "./doctor-nurse-assignments.mjs";
 import { clinicalPatientContext } from "./clinical-patient-context.mjs";
 import { allergyAlerts, allergyOverview, allergyTier, isCurrentAssertion, allergyStatementText, assertionStatusCode, isSourceInvalidated, historicalValueProvenance, lastValidHistoricalValue, missingCurrentValues, missingValueNotice, summaryObservations, observationStatusCode, preferredReport, reportLabel, reportViewKind } from "./clinical-projections.mjs";
-import { REPORT_BODY_LIMIT_TEXT, ENCOUNTER_INVALIDATION_REASONS, OBSERVATION_CORRECTION_REASONS, amendmentOutcome, REPORT_AMENDMENT_REASONS, accessesQuery, allergyCodeRequired, announceStatus, assertionFailure, createServerOperation, dialogOutcome, performWrite, serverOperationNotice, refreshFailed, replayNotice, doctorNextAccess, encounterCommandFailure, outcomeText, reasonLabel, recordMutationFailure, reportBodySections, reportMutationFailure, reportListIdentity, reportStatusLabel, todayWorklistQuery, worklistWhen } from "./doctor-logic.mjs";
+import { REPORT_BODY_LIMIT_TEXT, ENCOUNTER_INVALIDATION_REASONS, OBSERVATION_CORRECTION_REASONS, amendmentOutcome, REPORT_AMENDMENT_REASONS, accessesQuery, allergyCodeRequired, announceStatus, assertionFailure, createServerOperation, dialogOutcome, performWrite, serverOperationNotice, refreshFailed, replayNotice, doctorNextAccess, encounterCommandFailure, outcomeText, reasonLabel, recordMutationFailure, reportBodySections, reportMutationFailure, reportListIdentity, todayWorklistQuery, worklistWhen } from "./doctor-logic.mjs";
 // C05.1: the Start/Complete classifier moved to doctor-logic (pure, with the EXT-C05-01 taxonomy); re-exported for callers.
 export { encounterCommandFailure };
 import { isConflict } from "./manager-logic.mjs";
@@ -892,8 +892,8 @@ export function doctorEncounterPage({ api, session = null, id, section = "summar
           content = kind === "draft"
             ? (encounter.status === "ENTERED_IN_ERROR" ? doctorLockedDraft({ report: fullReport, encounter }) : doctorDraftReport({ api, report: fullReport, encounter, etag: reportEtag, setLeaveGuard, reload: load, refreshContext, onAccessLost }))
             : kind === "invalidated"
-              ? doctorInvalidatedReportWithNew({ api, report: fullReport, encounter, setLeaveGuard, navigate, onAccessLost })
-              : doctorFinalReport({ api, report: fullReport, encounter, etag: reportEtag, reload: load });
+              ? doctorInvalidatedReportWithNew({ api, report: fullReport, encounter, author: report.author?.display_name, setLeaveGuard, navigate, onAccessLost })
+              : doctorFinalReport({ api, report: fullReport, encounter, etag: reportEtag, reload: load, author: report.author?.display_name });
         } else {
           content = doctorNewReportDraft({ api, encounter, setLeaveGuard, navigate, onAccessLost });
         }
@@ -943,13 +943,13 @@ export function doctorEncounterPage({ api, session = null, id, section = "summar
 // Lotto 2 / MB-15: only the invalidated report view asks for the historical consultation; any other view that meets a
 // server refusal (the report was invalidated after the page loaded) reloads so the invalidated view and its warning appear.
 function reportDocumentRows(api, report, { acknowledgeInvalidated = false, onSourceInvalidated = null } = {}) {
-  const documents = (report.versions || []).flatMap((version) =>
+  const documents = [...(report.versions || [])].reverse().flatMap((version) =>
     (version.documents || []).map((document) => ({ ...document, version_no: version.version_no }))
   );
   const list = h("div", { className: "doctor-document-list" });
 
   for (const row of documents) {
-    const open = h("button", { className: "button button--secondary", type: "button", text: "Apri" });
+    const open = h("button", { className: "button button--secondary", type: "button", text: "Apri", "aria-describedby": `document-${row.public_id} document-${row.public_id}-facts` });
     open.addEventListener("click", async () => {
       setBusy(open, true);
       try {
@@ -972,8 +972,8 @@ function reportDocumentRows(api, report, { acknowledgeInvalidated = false, onSou
     list.append(h("div", { className: "doctor-document-row" },
       h("span", { className: "doctor-document-icon" }, icon("file-text")),
       h("div", {},
-        h("strong", { text: facts.title }),
-        h("span", { text: facts.details.join(" · ") })
+        h("strong", { id: `document-${row.public_id}`, text: facts.title }),
+        h("span", { id: `document-${row.public_id}-facts`, text: facts.details.join(" · ") })
       ),
       open
     ));
@@ -1022,9 +1022,57 @@ function doctorUploadForm(api, current, onUploaded) {
   return form;
 }
 
+// C11 mockup 03 (owner, 2026-12-21): a released or invalidated report is one sheet under one patient header.
+function doctorReportContext(encounter) {
+  const age = ageOf(encounter.patient.date_of_birth);
+  const [state, stateIcon] = { COMPLETED: ["Completato", "check"], ENTERED_IN_ERROR: ["Invalidato", "triangle-alert"] }[encounter.status] || [statusCopy(encounter.status), "clock"];
+  const fact = ([iconName, label, value]) => h("div", {}, h("dt", {}, icon(iconName), label), h("dd", { text: value }));
+  return h("section", { className: "doctor-sheet-context", "aria-label": "Paziente e visita" },
+    h("div", { className: "doctor-sheet-context__patient" },   // CS-07: this part stays on screen while the report scrolls
+      h("strong", {}, icon("user-round"), encounter.patient.display_name),
+      h("span", { text: `Data di nascita: ${birthDay(encounter.patient.date_of_birth)}${age !== null ? ` · ${age} anni` : ""}` })),
+    h("dl", {}, ...[
+      ["heart-pulse", "Prestazione", encounter.appointment.service_name],
+      ["calendar-days", "Data e ora", doctorDate(encounter.appointment.starts_at, { dateStyle: "medium", timeStyle: "short" })],
+      ["map-pin", "Sede", encounter.location?.name],
+      [stateIcon, "Stato dell’accesso", state],
+    ].filter(([, , value]) => value).map(fact)));
+}
+// Who and when: the date is the version's; only the author may finalize or correct a report (reports/service.py `authorized`),
+// so the author of the report list is who did it. Without a name (list not readable) the date stands alone.
+function reportReleasedLine(version, author) {
+  const verb = { FINAL: "Finalizzato", AMENDED: "Corretto" }[version?.status];
+  return verb ? h("p", { text: `${verb}${author ? ` da ${author}` : ""} il ${doctorDate(version.provenance?.recorded_at, { dateStyle: "medium", timeStyle: "short" })}` }) : null;
+}
+function doctorReportSheet({ report, encounter, context, author, state, notice = null, label = null }, ...side) {
+  const current = report.versions?.at(-1); const sections = reportBodySections(current?.body);
+  return h("div", { className: `doctor-report-page doctor-report-page--final doctor-sheet${report.status === "ENTERED_IN_ERROR" ? " doctor-sheet--invalidated" : ""}` },
+    backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"), context,
+    h("div", { className: "doctor-report-final-layout" },
+      h("article", { className: "card doctor-card doctor-report-paper", "aria-label": label },
+        h("div", { className: "doctor-report-title doctor-report-title--final" },
+          h("div", {}, h("h1", { text: reportLabel(report.report_type) }), reportReleasedLine(current, author)),
+          h("span", { className: "badge", dataset: { status: report.status }, text: state })),
+        notice,
+        // Text before the first known heading has no title of its own: none is shown.
+        ...sections.map((section) => h("section", { className: "doctor-report-section" }, section.title === "Referto" ? null : h("h2", { text: section.title }),
+          ...(section.paragraphs.length ? reportParagraphs(section) : [h("p", { className: "muted", text: "Il referto non contiene testo." })])))),
+      h("aside", { className: "doctor-side-stack", "aria-label": "Azioni, versioni e documenti" }, ...side)));
+}
+const sheetBox = (iconName, title, ...content) => h("section", { className: "card doctor-card" }, h("div", { className: "doctor-card__header" }, h("h2", {}, icon(iconName), h("span", { text: title }))), ...content);
+
 function doctorVersionTimeline(report, { invalidated = false } = {}) {
   const versions = [...(report.versions || [])].reverse();
-  return h("div", { className:"doctor-version-timeline" }, ...versions.map((version, index) => h("article", { className:index===0?"doctor-version doctor-version--current":"doctor-version" }, h("span", { className:"doctor-version__number", text:`v${version.version_no}` }), h("span", { className:"doctor-version__dot" }), h("div", {}, h("strong", { text:version.status === "AMENDED" ? "Correzione" : version.status === "FINAL" ? "Finale" : "Bozza" }), index===0 ? (invalidated ? statusBadge("ENTERED_IN_ERROR") : h("span", { className:"badge badge--success", text:"Corrente" })) : null, h("span", { text:doctorDate(version.provenance?.recorded_at, { dateStyle:"medium", timeStyle:"short" }) }), version.provenance?.reason_code ? h("small", { text:`Motivo: ${reasonLabel(version.provenance.reason_code)}` }) : null))));
+  return h("ol", { className: "doctor-version-timeline doctor-sheet-versions" }, ...versions.map((version, index) => h("li", { className: index === 0 && !invalidated ? "doctor-version doctor-version--current" : "doctor-version" },
+    h("strong", { text: `Versione ${version.version_no}` }), index === 0 && !invalidated ? h("span", { className: "badge", text: "Corrente" }) : null,
+    h("span", { text: `${versionKind(version)} · ${doctorDate(version.provenance?.recorded_at, { dateStyle: "medium", timeStyle: "short" })}` }),
+    version.provenance?.reason_code ? h("span", { text: `Motivo: ${reasonLabel(version.provenance.reason_code)}` }) : null)));
+}
+const versionKind = (version) => (version.status === "AMENDED" ? "Correzione" : version.status === "FINAL" ? "Finale" : "Bozza");
+// «Storico versioni» beside the correction form.
+function doctorVersionHistory(report) {
+  const versions = [...(report.versions || [])].reverse();
+  return h("div", { className:"doctor-version-timeline" }, ...versions.map((version, index) => h("article", { className:index===0?"doctor-version doctor-version--current":"doctor-version" }, h("span", { className:"doctor-version__number", text:`v${version.version_no}` }), h("span", { className:"doctor-version__dot" }), h("div", {}, h("strong", { text:versionKind(version) }), index===0 ? h("span", { className:"badge badge--success", text:"Corrente" }) : null, h("span", { text:doctorDate(version.provenance?.recorded_at, { dateStyle:"medium", timeStyle:"short" }) }), version.provenance?.reason_code ? h("small", { text:`Motivo: ${reasonLabel(version.provenance.reason_code)}` }) : null))));
 }
 
 function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload, refreshContext = async () => encounter, onAccessLost = () => {} }) {
@@ -1247,41 +1295,28 @@ function doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload
 
 // FE-40 / ADR-037: an invalidated report stays in the history for authorized staff, clearly marked as invalid,
 // with no amendment or upload actions.
-function doctorInvalidatedReport({ api, report, encounter }) {
-  const current = report.versions?.at(-1); const sections = reportBodySections(current?.body); const docs = reportDocumentRows(api, report, { acknowledgeInvalidated: true });
-  return h("div", { className:"doctor-report-page doctor-report-page--final" },
-    backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"),
-    h("div", { className:"doctor-report-final-layout" },
-      h("div", { className:"doctor-content-stack" },
-        h("div", { className:"doctor-report-title doctor-report-title--final" },
-          h("div", {}, h("h1", { text:reportLabel(report.report_type) }), h("p", { text:"Invalidato: referto inserito per errore" })),
-          statusBadge("ENTERED_IN_ERROR")),
-        alertBox("Documento invalidato. Non deve essere utilizzato per assumere decisioni cliniche.", "danger"),
-        h("article", { className:"card doctor-card doctor-report-paper", "aria-label":"Contenuto del referto invalidato" },
-          ...sections.map((section) => h("section", { className:"doctor-report-section" }, h("h2", { text:section.title }), ...reportParagraphs(section))))),
-      h("aside", { className:"doctor-side-stack" },
-        h("section", { className:"card doctor-card" },
-          h("div", { className:"doctor-card__header" }, h("h2", {}, icon("clock"), "Versioni")),
-          doctorVersionTimeline(report, { invalidated: true }),
-          alertBox("Nessuna correzione o caricamento di documenti è possibile su un referto invalidato.", "info")),
-        h("section", { className: "card doctor-card" },
-          h("div", { className: "doctor-card__header" }, h("h2", {}, icon("external-link"), "Allegati storici di un documento invalidato")),
-          docs.documents.length ? alertBox("Allegati conservati nello storico: appartengono a un documento invalidato e non devono essere utilizzati per assumere decisioni cliniche.", "warning") : null,
-          docs.documents.length ? docs.list : h("p", { className: "muted", text: "Nessun documento." })))));
+function doctorInvalidatedReport({ api, report, encounter, context = null, author = null }) {
+  const docs = reportDocumentRows(api, report, { acknowledgeInvalidated: true });
+  return doctorReportSheet({ report, encounter, context, author, state: "Invalidato", label: "Contenuto del referto invalidato",
+    notice: alertBox("Documento invalidato. Non deve essere utilizzato per assumere decisioni cliniche.", "danger") },
+    sheetBox("clock", "Versioni", doctorVersionTimeline(report, { invalidated: true }),
+      h("p", { className: "doctor-sheet-hint", text: "Nessuna correzione o caricamento di documenti è possibile su un referto invalidato." })),
+    sheetBox("file-text", "Allegati storici di un documento invalidato",
+      docs.documents.length ? h("p", { className: "doctor-sheet-hint", text: "Conservati nello storico: appartengono a un documento invalidato e non devono essere utilizzati per assumere decisioni cliniche." }) : null,
+      docs.documents.length ? docs.list : h("p", { className: "muted", text: "Nessun documento." })));
 }
 
 // ADR-037 (C01.2 final): an invalidated report stays in history; when the encounter still allows reporting, the
 // responsible doctor can write a new report with its own identity (same encounter, next sequence).
-function doctorInvalidatedReportWithNew({ api, report, encounter, setLeaveGuard, navigate, onAccessLost }) {
+function doctorInvalidatedReportWithNew({ api, report, encounter, author, setLeaveGuard, navigate, onAccessLost }) {
   const writable = ["IN_PROGRESS", "COMPLETED"].includes(encounter.status);
   return h("div", { className: "doctor-content-stack" },
-    doctorInvalidatedReport({ api, report, encounter }),
+    doctorInvalidatedReport({ api, report, encounter, author }),
     writable ? doctorNewReportDraft({ api, encounter, setLeaveGuard, navigate, onAccessLost }) : alertBox("L'accesso clinico non consente nuovi referti.", "info"));
 }
 
-function doctorFinalReport({ api, report, encounter, etag, reload }) {
-  const current=report.versions?.at(-1); const sections=reportBodySections(current?.body); const docs=reportDocumentRows(api,report,{ onSourceInvalidated: reload });
-  const label = reportStatusLabel(report.status);
+function doctorFinalReport({ api, report, encounter, etag, reload, context = null, author = null }) {
+  const current=report.versions?.at(-1); const docs=reportDocumentRows(api,report,{ onSourceInvalidated: reload });
   // C05 FE-42 (ADR-037): a released report registered by mistake is invalidated (never deleted) with a closed-list reason.
   const invalidate = h("button", { className:"button button--secondary button--block doctor-invalidate-action", type:"button",
     onClick: () => reasonDialog({
@@ -1292,7 +1327,12 @@ function doctorFinalReport({ api, report, encounter, etag, reload }) {
       errorMessage: (error) => dialogOutcome(reportMutationFailure(error, "entered-in-error")),
       onConfirm: async (reason) => { await whileWriting(() => api.changeReport(report.public_id, "entered-in-error", { reason_code: reason }, etag)); refreshAfterWrite(reload, "Referto invalidato."); },
     }) }, icon("triangle-alert"), h("span", { text: "Invalida referto" }));
-  return h("div", { className:"doctor-report-page doctor-report-page--final" }, backLink(`/app/doctor/encounters/${encounter.public_id}`, "Riepilogo accesso"), h("div", { className:"doctor-report-final-layout" }, h("div", { className:"doctor-content-stack" }, h("div", { className:"doctor-report-title doctor-report-title--final" }, h("div", {}, h("h1", { text:reportLabel(report.report_type) }), h("p", { text:`${label} ${doctorDate(current?.provenance?.recorded_at, { dateStyle:"medium", timeStyle:"short" })}` })), h("span", { className:"badge badge--success" }, icon("circle-check-big"), label)), report.versions?.length>1 ? alertBox(`Stai visualizzando la versione più recente del referto (v${current.version_no}).`,"info") : null, h("article", { className:"card doctor-card doctor-report-paper" }, ...sections.map(section=>h("section", { className:"doctor-report-section" }, h("h2", { text:section.title }), ...reportParagraphs(section))))), h("aside", { className:"doctor-side-stack" }, h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("clock"), "Versioni")), doctorVersionTimeline(report), link(`/app/doctor/reports/${report.public_id}/amend`, "Crea correzione", "file-text", "button button--block"), alertBox("Le versioni precedenti restano conservate. La correzione creerà una nuova versione del referto.","info"), invalidate), h("section", { className:"card doctor-card" }, h("div", { className:"doctor-card__header" }, h("h2", {}, icon("external-link"), "Documenti")), docs.documents.length?docs.list:h("p",{className:"muted",text:"Nessun documento."}),doctorUploadForm(api,current,reload)))));
+  return doctorReportSheet({ report, encounter, context, author, state: report.status === "AMENDED" ? "Corretto" : "Finale" },
+    h("div", { className: "doctor-sheet-action" }, link(`/app/doctor/reports/${report.public_id}/amend`, "Crea correzione", "pencil", "button button--block"),
+      h("p", { className: "doctor-sheet-hint", text: "Crea una nuova versione. Le precedenti restano conservate." })),
+    sheetBox("clock", "Versioni", doctorVersionTimeline(report)),
+    sheetBox("file-text", "Documenti", docs.documents.length ? docs.list : h("p", { className: "muted", text: "Nessun documento." }), doctorUploadForm(api, current, reload)),
+    h("div", { className: "doctor-sheet-danger" }, invalidate));
 }
 
 // C05 CS-11 (state-machines.md:96, ADR-037 §2): the draft of an invalidated access is kept, readable and not editable.
@@ -1372,7 +1412,7 @@ function doctorAmendReport({ api, report, encounter, etag, setLeaveGuard, naviga
 
   const history = h("section", { className: "card doctor-card" },
     h("div", { className: "doctor-card__header" }, h("h2", {}, icon("clock"), "Storico versioni")),
-    doctorVersionTimeline(report)
+    doctorVersionHistory(report)
   );
 
   const next = h("section", { className: "card doctor-card doctor-what-next" },
@@ -1419,10 +1459,13 @@ export function doctorReportDetailPage({ api, session = null, id, amendment = fa
     try {
       const result = await api.getReport(id);
       const report = result.payload.data;
-      const encounter = (await api.getEncounter(report.encounter_public_id)).payload.data;
-      const etag = result.headers.get("ETag");
       const kind = reportViewKind(report);
       const released = ["FINAL", "AMENDED"].includes(report.status);
+      const sheet = kind === "invalidated" || (released && !amendment);   // C11 mockup 03: read-only sheet with its own patient header
+      // The detail has no author; the list has it. Its failure never blocks the report: the name is left out.
+      const authorOf = async () => (await api.listReports(1, 25, report.encounter_public_id)).payload.items.find((row) => row.public_id === report.public_id)?.author?.display_name;
+      const [encounter, author] = await Promise.all([api.getEncounter(report.encounter_public_id).then((found) => found.payload.data), sheet ? authorOf().catch(() => null) : null]);
+      const etag = result.headers.get("ETag");
       const locked = kind === "draft" && encounter.status === "ENTERED_IN_ERROR";
       const editing = kind !== "invalidated" && !locked && ((amendment && released) || kind === "draft");
       const warningDossier = editing ? await api.getDossier(encounter.patient.public_id) : null;
@@ -1431,7 +1474,7 @@ export function doctorReportDetailPage({ api, session = null, id, amendment = fa
         ...[warningDossier ? doctorAllergyWarning(warningDossier) : null].filter(Boolean),
         clinicalPatientContext(encounter.patient, hasConfirmedAllergy(warningDossier)),
       ];
-      let context = contextNodes({ encounter, warningDossier });
+      let context = sheet ? [] : contextNodes({ encounter, warningDossier });
       const onAccessLost = (detail) => showAccessLost(body, detail);
       // R01-A: after a draft save the safety context is read again and replaced around the editor, which stays as it is.
       const refreshContext = async (live) => {
@@ -1441,12 +1484,12 @@ export function doctorReportDetailPage({ api, session = null, id, amendment = fa
         return fresh;
       };
       const view = kind === "invalidated"
-        ? doctorInvalidatedReport({ api, report, encounter })
+        ? doctorInvalidatedReport({ api, report, encounter, author, context: doctorReportContext(encounter) })
         : amendment
         ? (released ? doctorAmendReport({ api, report, encounter, etag, setLeaveGuard, navigate, onAccessLost }) : doctorAmendRefused({ report }))
         : kind === "draft"
           ? (locked ? doctorLockedDraft({ report, encounter }) : doctorDraftReport({ api, report, encounter, etag, setLeaveGuard, reload: load, refreshContext, onAccessLost }))
-          : doctorFinalReport({ api, report, encounter, etag, reload: load });
+          : doctorFinalReport({ api, report, encounter, etag, reload: load, author, context: doctorReportContext(encounter) });
       body.replaceChildren(...context, view);
       return true;  // C05.2 EXT-C051-02
     } catch (error) {

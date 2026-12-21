@@ -128,10 +128,11 @@ export async function routed(path, enabled) {
 }
 
 /** Mount a Doctor route inside the real staff shell. */
+// C11 mockup 03 (documented fixture extension): options.reportPatch replaces single fields of the synthetic report (body, documents).
 export async function mountDoctor(view, options = {}) {
   const shells = await import("/js/shells.mjs");
   const pages = await import("/js/doctor-pages.mjs");
-  const state = { encounter: encounter(options.status), dossier: { ...dossier(options), ...(options.allergies ? { allergies: options.allergies } : {}) }, report: options.report ? report(options.report) : null, encounters: options.encounters, reports: options.reports, nurseOptions: options.nurseOptions, nurseAssignments: options.nurseAssignments, replayed: options.replayed, assessLost: options.assessLost, assessStale: options.assessStale, moreCodes: options.moreCodes, ops: [...(options.pendingOps || [])] };
+  const state = { encounter: encounter(options.status), dossier: { ...dossier(options), ...(options.allergies ? { allergies: options.allergies } : {}) }, report: options.report ? { ...report(options.report), ...(options.reportPatch || {}) } : null, encounters: options.encounters, reports: options.reports, nurseOptions: options.nurseOptions, nurseAssignments: options.nurseAssignments, replayed: options.replayed, assessLost: options.assessLost, assessStale: options.assessStale, moreCodes: options.moreCodes, ops: [...(options.pendingOps || [])] };
   // options.fail = { methodName: "412" | "409" | "network" }: that method rejects like the real api-client would.
   const rejection = (kind) => kind === "network" ? new TypeError("Failed to fetch") : Object.assign(new Error(`HTTP ${kind}`), { status: Number(String(kind).split(":")[0]), code: String(kind).split(":")[1] || "UNKNOWN_ERROR" });
   const overrides = Object.fromEntries(Object.entries(options.fail || {}).map(([name, kind]) => [name, () => Promise.reject(rejection(kind))]));

@@ -155,6 +155,14 @@ test("C03-F19: booking failures are explained and say whether the chosen slot is
   assert.match(bookingFailure({ status: 0, name: "TypeError" }).message, /senza creare duplicati/);
 });
 
+test("R1021F-11: an expired session and a denied permission are two different booking messages", () => {
+  const expired = bookingFailure({ status: 401, code: "UNAUTHENTICATED" }), denied = bookingFailure({ status: 403, code: "FORBIDDEN" });
+  assert.match(expired.message, /sessione non è più valida: accedi di nuovo/); assert.doesNotMatch(expired.message, /autorizzazione|amministratore/);
+  assert.match(denied.message, /Non hai l’autorizzazione per completare la prenotazione.*contatta l’amministratore/); assert.doesNotMatch(denied.message, /sessione|Accedi di nuovo/i);
+  assert.equal(bookingFailure({ status: 403, code: "INVALID_CSRF" }).message, expired.message);   // a stale session token, not a permission
+  assert.deepEqual([expired.clearSlot, denied.clearSlot], [false, false]);   // refused before any change: the chosen time stays
+});
+
 test("appointment command failures say what changed and what to do", () => {
   assert.match(commandFailure({ status: 412 }), /cambiati nel frattempo/);
   assert.match(commandFailure({ status: 409, code: "INVALID_STATE_TRANSITION" }), /non consente più questa operazione/);
